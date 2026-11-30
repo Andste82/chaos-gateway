@@ -72,6 +72,16 @@ func probeEntries(addrs []netip.Addr, macs []string, neighbors []domain.Neighbor
 	return out
 }
 
+// failedAny reports whether one of the addresses has a FAILED neighbor entry.
+func failedAny(addrs, failed []netip.Addr) bool {
+	for _, a := range failed {
+		if containsAddr(addrs, a) {
+			return true
+		}
+	}
+	return false
+}
+
 func containsFold(l []string, s string) bool {
 	for _, x := range l {
 		if strings.EqualFold(x, s) {
@@ -83,8 +93,9 @@ func containsFold(l []string, s string) bool {
 
 // onlineAt decides whether a device is online at `at` (plan §2.3): last is its last sign of life, interval the probe
 // interval of its network (0: no probes), probeable whether the gateway can ask it (it has a neighbor entry), probed
-// when the executor last handed a probe of it to the kernel.
-func (t *tracker) onlineAt(at, last, probed time.Time, interval time.Duration, probeable bool) bool {
+// when the executor last handed a probe of it to the kernel, failed when a reading first found a neighbor entry of it
+// FAILED.
+func (t *tracker) onlineAt(at, last, probed, failed time.Time, interval time.Duration, probeable bool) bool {
 	if last.IsZero() {
 		return false
 	}
@@ -96,6 +107,12 @@ func (t *tracker) onlineAt(at, last, probed time.Time, interval time.Duration, p
 	quiet := at.Sub(last)
 	if interval <= 0 {
 		return quiet < t.offlineAfter
+	}
+	if failed.After(last) {
+		// the kernel asked on its own (the gateway had something to send to it) and got no answer: what a probe at the
+		// interval would find. Not before the interval, so that a sign of life that the conntrack read brings late does
+		// not make a device that just went offline online again.
+		return quiet < interval
 	}
 	if !probeable {
 		return quiet < max(t.offlineAfter, interval+probeTimeout)

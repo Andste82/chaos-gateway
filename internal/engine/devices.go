@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"net/netip"
 	"sort"
 	"strings"
@@ -91,6 +92,9 @@ type observation struct {
 	// Probed is when the executor last handed a probe of each device's neighbor entries to the kernel, by device id
 	// (issue #164): a device asked since its last sign of life is offline unless it answers.
 	Probed map[string]time.Time
+	// Failed are the addresses whose neighbor entry on a test bridge is FAILED: the kernel asked for them, because the
+	// gateway had something to send, and got no answer. It is an unanswered probe the kernel made on its own.
+	Failed []netip.Addr
 }
 
 // FlowCounters is one tracked connection's cumulative counters: Up is what Src sent, Down what it
@@ -148,10 +152,19 @@ type tracker struct {
 	traffic map[string][]trafficSample
 	// leases is the expiry of each MAC's active lease as last seen: a new or renewed lease is evidence.
 	leases map[string]time.Time
+	// failed is when a reading first found a FAILED neighbor entry of each device after its last sign of life, and the
+	// network the device was in then (issue #164), by device id.
+	failed map[string]failedEntry
 	// flowsActive is the number of tracked connections that have a device as a party, each counted once, and flowsKnown
 	// whether it is known (the same conditions as DeviceState.TrafficKnown).
 	flowsActive int
 	flowsKnown  bool
+}
+
+// failedEntry is when a reading first found a FAILED neighbor entry of a device, and the network the device was in.
+type failedEntry struct {
+	at      time.Time
+	network string
 }
 
 // trafficSample is what one device sent and received between two conntrack reads.
@@ -171,7 +184,7 @@ type addrDelta struct {
 
 func newTracker() *tracker {
 	return &tracker{registry: map[string]*domain.DiscoveredDevice{}, devices: map[string]*DeviceState{}, offlineAfter: offlineAfter, flows: map[string]FlowCounters{},
-		traffic: map[string][]trafficSample{}, leases: map[string]time.Time{}}
+		traffic: map[string][]trafficSample{}, leases: map[string]time.Time{}, failed: map[string]failedEntry{}}
 }
 
 // discovered returns every device the registry holds, whatever configuration covers it, by id: the
@@ -612,7 +625,22 @@ func (t *tracker) step(cfg *model.Configuration, obs observation) (domain.Identi
 			st.LastSeen = obs.At
 		}
 		probeable := len(probeEntries(st.Addresses, st.MACs, obs.Neighbors)) > 0
-		st.Online = t.onlineAt(obs.At, st.LastSeen, obs.Probed[did], intervals[st.Network], probeable)
+		// a device that loses the address of a FAILED entry (no lease, no fixed IP) loses its network with it: the entry
+		// and the probe interval are those of the address it had, and the network is kept with the failure
+		network := st.Network
+		if f := t.failed[did]; f.at.After(st.LastSeen) {
+			network = cmp.Or(network, f.network)
+		} else if !seen[did] {
+			addrs := st.Addresses
+			if p != nil {
+				addrs = append(append([]netip.Addr(nil), addrs...), p.Addresses...)
+				network = cmp.Or(network, p.Network)
+			}
+			if failedAny(addrs, obs.Failed) {
+				t.failed[did] = failedEntry{obs.At, network}
+			}
+		}
+		st.Online = t.onlineAt(obs.At, st.LastSeen, obs.Probed[did], t.failed[did].at, intervals[network], probeable)
 		t.applyTraffic(st, obs, deltas, p)
 	}
 	t.countFlows(obs, id)
@@ -622,6 +650,11 @@ func (t *tracker) step(cfg *model.Configuration, obs observation) (domain.Identi
 	for did := range t.traffic {
 		if _, ok := next[did]; !ok {
 			delete(t.traffic, did)
+		}
+	}
+	for did := range t.failed {
+		if _, ok := next[did]; !ok {
+			delete(t.failed, did)
 		}
 	}
 

@@ -26,6 +26,16 @@ func (n Neighbor) Usable() bool {
 	return true
 }
 
+// Failed reports whether the kernel asked for the address and got no answer (FAILED).
+func (n Neighbor) Failed() bool {
+	for _, s := range n.State {
+		if s == "FAILED" {
+			return true
+		}
+	}
+	return false
+}
+
 // Stale reports whether the kernel has not confirmed the entry lately.
 func (n Neighbor) Stale() bool {
 	for _, s := range n.State {

@@ -120,6 +120,11 @@ func (e *Engine) readObservedWait(ctx context.Context, wait, fromTick bool) erro
 	seen := e.neighborsSeen(neigh, obs.At)
 	for _, n := range neigh {
 		nid, isTest := nets[n.Dev]
+		if isTest && n.Failed() {
+			if ip, err := netip.ParseAddr(n.Dst); err == nil {
+				obs.Failed = append(obs.Failed, ip)
+			}
+		}
 		if !isTest || !n.Usable() {
 			continue
 		}

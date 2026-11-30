@@ -723,16 +723,22 @@ func TestOnlineAtFollowsTheProbes(t *testing.T) {
 		{"a long interval", 5 * time.Minute, -1, 10 * time.Minute, true, true},
 		{"no probes", offlineAfter - time.Second, -1, 0, true, true},
 		{"no probes, too long", offlineAfter, -1, 0, true, false},
+		{"the kernel failed the entry, before the interval", p - time.Second, -1, p, false, true},
+		{"the kernel failed the entry, at the interval", p, -1, p, false, false},
+		{"the kernel failed the entry, no probes: offlineAfter", offlineAfter - time.Second, -1, 0, false, true},
 	} {
-		var probed time.Time
+		var probed, failed time.Time
 		if tt.probed >= 0 {
 			probed = at(tt.probed)
 		}
-		if got := tr.onlineAt(at(tt.at), last, probed, tt.interval, tt.probeable); got != tt.want {
+		if strings.HasPrefix(tt.name, "the kernel failed") {
+			failed = at(5 * time.Second) // a reading found the entry FAILED 5 s after the last sign of life
+		}
+		if got := tr.onlineAt(at(tt.at), last, probed, failed, tt.interval, tt.probeable); got != tt.want {
 			t.Errorf("%s: online = %v, want %v", tt.name, got, tt.want)
 		}
 	}
-	if tr.onlineAt(at(0), time.Time{}, time.Time{}, p, true) {
+	if tr.onlineAt(at(0), time.Time{}, time.Time{}, time.Time{}, p, true) {
 		t.Error("a device never seen is online")
 	}
 }

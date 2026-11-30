@@ -1048,6 +1048,26 @@ func (o Read) checkRouteGet() error {
 	return nil
 }
 
+func (o NeighProbe) validate() error {
+	if err := o.Target.validate(); err != nil {
+		return err
+	}
+	if len(o.Entries) == 0 || len(o.Entries) > MaxNeighProbes {
+		return fmt.Errorf("%d entries, want 1..%d", len(o.Entries), MaxNeighProbes)
+	}
+	for i, e := range o.Entries {
+		if err := checkDev(e.Dev); err != nil {
+			return fmt.Errorf("entries[%d]: %w", i, err)
+		}
+		// a host address: the kernel would refuse the others too, the check keeps them off the command line
+		ip, err := netip.ParseAddr(e.Address)
+		if err != nil || !ip.Is4() || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return fmt.Errorf("entries[%d]: invalid IPv4 host address %q", i, e.Address)
+		}
+	}
+	return nil
+}
+
 // ConntrackProtos are the protocols a conntrack_delete names.
 var ConntrackProtos = []string{"tcp", "udp", "icmp"}
 

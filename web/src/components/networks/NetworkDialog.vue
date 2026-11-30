@@ -329,7 +329,7 @@ async function submit() {
       </template>
 
       <DisclosureButton v-model:open="advanced" :controls="advancedId">
-        {{ advanced ? 'Hide advanced' : form.kind === 'lan' ? 'Advanced: DHCP options, static DNS entries, routes, masquerade' : 'Advanced: endpoint, MTU, keys, masquerade' }}
+        {{ advanced ? 'Hide advanced' : form.kind === 'lan' ? 'Advanced: DHCP options, static DNS entries, device presence, routes, masquerade' : 'Advanced: endpoint, MTU, keys, masquerade' }}
       </DisclosureButton>
       <div v-if="advanced" :id="advancedId" class="flex flex-col gap-4">
         <TextField v-model="form.description" label="Description" :error="shown('description')" />
@@ -348,6 +348,14 @@ async function submit() {
             :rows="2"
             placeholder="broker.lab 10.30.0.5"
             :error="shown('staticEntries')"
+          />
+          <TextField
+            v-model="form.probeInterval"
+            label="Device presence: probe interval"
+            mono
+            placeholder="45s"
+            :error="shown('probeInterval')"
+            hint="A device quiet for this long gets an ARP request and is offline if it does not answer. 0s: no requests, offline 60 s after its last sign of life."
           />
           <TextField
             v-model="form.routes"

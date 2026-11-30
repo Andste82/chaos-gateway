@@ -3,6 +3,7 @@ package executor
 import (
 	"encoding/json"
 	"net"
+	"net/netip"
 	"os"
 	"regexp"
 	"slices"
@@ -69,6 +70,9 @@ var fuzzSeeds = []string{
 	`{"type":"nft_add_map_elements","map":"ident4; flush ruleset","elements":[{"key":"10.10.0.5","value":"3"}]}`,
 	`{"type":"conntrack_delete","namespace":"ns1","flows":[{"proto":"tcp","src":"10.10.0.31","dst":"203.0.113.10","sport":45566,"dport":8883},{"proto":"icmp","src":"10.10.0.31","dst":"203.0.113.10","icmp_type":8,"icmp_code":0,"icmp_id":4711}]}`,
 	`{"type":"conntrack_delete","flows":[{"proto":"udp","src":"0.0.0.0","dst":"203.0.113.10 -d 1.1.1.1","sport":1,"dport":2}]}`,
+	// issue #164: the probe of neighbors that have been quiet
+	`{"type":"neigh_probe","namespace":"ns1","entries":[{"dev":"br-lan0","address":"10.10.0.31"},{"dev":"br-iot","address":"10.20.0.7"}]}`,
+	`{"type":"neigh_probe","entries":[{"dev":"br-lan0","address":"10.10.0.31 lladdr 02:00:00:00:00:01"}]}`,
 	`{"type":"service_ns","action":"ensure","namespace":"gw","name":"cgsvc","host_if":"svc0","peer_if":"svc1","host_cidr":"169.254.100.1/30","peer_cidr":"169.254.100.2/30","holder_pid":4242}`,
 	`{"type":"service_ns","action":"delete","name":"cgsvc","host_if":"svc0","peer_if":"svc1","host_cidr":"169.254.100.1/30","peer_cidr":"169.254.100.2/30"}`,
 	`{"type":"service_ns","action":"ensure","name":"cgsvc","host_if":"eth0","peer_if":"svc1","host_cidr":"10.0.0.1/30","peer_cidr":"10.0.0.2/30"}`,
@@ -188,6 +192,19 @@ func checkStdin(t *testing.T, op Operation, c Command) {
 		}
 		verbs := map[string]bool{"route": true, "rule": true, "qdisc": true, "class": true, "filter": true}
 		lines := strings.Split(strings.TrimSuffix(c.Stdin, "\n"), "\n")
+		if _, ok := op.(*NeighProbe); ok {
+			// a neighbor probe only ever puts an entry it names by address and interface into PROBE: no MAC address, no
+			// other state, no other verb
+			for _, l := range lines {
+				f := strings.Fields(l)
+				ip, err := netip.ParseAddr(safeField(f, 2))
+				if len(f) != 7 || f[0] != "neigh" || f[1] != "change" || err != nil || !ip.Is4() || f[3] != "dev" || checkDev(f[4]) != nil ||
+					f[5] != "nud" || f[6] != "probe" || strings.Join(f, " ") != l {
+					t.Fatalf("batch line %q of a neighbor probe is not a probe of one entry", l)
+				}
+			}
+			return
+		}
 		for _, l := range lines {
 			f := strings.Fields(l)
 			if len(f) < 2 || !verbs[f[0]] || strings.ContainsAny(l, "\r\x00;|&$`<>\"'\\") {
@@ -453,4 +470,11 @@ func nftOracle(t *testing.T, stdin string) {
 			}
 		}
 	}
+}
+
+func safeField(f []string, i int) string {
+	if i < len(f) {
+		return f[i]
+	}
+	return ""
 }

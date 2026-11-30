@@ -62,6 +62,15 @@ func (k *Kernel) SetNeighbors(n []linux.Neighbor) {
 	k.neighbors = append([]linux.Neighbor(nil), n...)
 }
 
+// NeighborProbes returns the neighbors probed so far ("dev address", oldest first) and forgets them.
+func (k *Kernel) NeighborProbes() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := k.neighProbes
+	k.neighProbes = nil
+	return out
+}
+
 // SetConntrack makes `conntrack -L` print the given text.
 func (k *Kernel) SetConntrack(text string) {
 	k.mu.Lock()

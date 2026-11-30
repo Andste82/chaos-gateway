@@ -118,7 +118,12 @@ network; groups overlap, so a run on a device blocks a run on its group). `GET /
 `?queue=false` to get the error at once.
 
 **A run ends as `error` with `precondition target_online failed`.** The device was not online when the run started: check the cable,
-DHCP, the device list. The other preconditions are `uses_gateway_dns` (the device does not query the gateway's DNS, needed when the
+DHCP, the device list.
+
+**A device goes offline and online again and again.** A device that is quiet for the probe interval of its network gets an ARP
+request from the gateway and is offline when it does not answer it. A device that sleeps between its messages and does not answer
+ARP meanwhile needs a longer probe interval (the network's *Device presence*), or `0s`, which only counts its own signs of life and
+waits 60 s. The other preconditions are `uses_gateway_dns` (the device does not query the gateway's DNS, needed when the
 scenario has DNS or hostname steps) and `no_foreign_overlays` (an overlay of another owner is active on the target); a scenario can
 skip a precondition with `preconditions.skip`.
 

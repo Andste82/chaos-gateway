@@ -1,0 +1,201 @@
+package engine_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Andste82/chaos-gateway/internal/domain"
+	"github.com/Andste82/chaos-gateway/internal/engine"
+	"github.com/Andste82/chaos-gateway/internal/executor"
+	"github.com/Andste82/chaos-gateway/internal/linux"
+	"github.com/Andste82/chaos-gateway/internal/model"
+)
+
+// The presence of devices (issue #164): a device that has been quiet for the probe interval of its network is asked
+// once with an ARP request (the executor puts its neighbor entry into PROBE); an answer keeps it online, no answer makes
+// it offline a few seconds later, and a device that gives signs of life on its own is never asked.
+
+func staleNeighbor(ip, mac string) linux.Neighbor {
+	return linux.Neighbor{Dst: ip, Dev: "br-iot", LLAddr: mac, State: []string{"STALE"}}
+}
+
+// failedNeighbor is an entry the kernel could not confirm: no MAC address any more.
+func failedNeighbor(ip string) linux.Neighbor {
+	return linux.Neighbor{Dst: ip, Dev: "br-iot", State: []string{"FAILED"}}
+}
+
+// withProbeInterval sets the probe interval of the network of the device.
+func withProbeInterval(d string) func(*model.Configuration) {
+	return func(c *model.Configuration) {
+		withDHCPAndDevice(c)
+		n := (*c.Networks)[iotID]
+		lan, _ := n.AsLanNetwork()
+		lan.Presence = &model.NetworkPresence{ProbeInterval: ptr(d)}
+		_ = n.FromLanNetwork(lan)
+		(*c.Networks)[iotID] = n
+	}
+}
+
+// presenceHarness is a gateway with the configured device online and its neighbor entry gone stale.
+func presenceHarness(t *testing.T, mod func(*model.Configuration)) *harness {
+	t.Helper()
+	h, _ := dhcpHarness(t)
+	h.mustApply(h.revision(mod))
+	h.observe() // the first reading only learns
+	h.k.SetNeighbors([]linux.Neighbor{neighbor("10.10.0.31", macCfg)})
+	h.observe()
+	if d := h.device(devID); d == nil || !d.Online {
+		t.Fatalf("the device is not online: %+v", d)
+	}
+	h.k.SetNeighbors([]linux.Neighbor{staleNeighbor("10.10.0.31", macCfg)})
+	h.k.NeighborProbes()
+	return h
+}
+
+func TestAQuietDeviceIsAskedOnceAndStaysOnlineWhileItAnswers(t *testing.T) {
+	h := presenceHarness(t, withDHCPAndDevice)
+	ch, cancel := h.e.Subscribe()
+	defer cancel()
+
+	h.clk.Advance(domain.DefaultProbeInterval - time.Second)
+	h.observe()
+	if p := h.k.NeighborProbes(); len(p) != 0 {
+		t.Fatalf("asked before the probe interval: %v", p)
+	}
+	h.clk.Advance(time.Second)
+	h.observe()
+	if p := h.k.NeighborProbes(); strings.Join(p, ",") != "br-iot 10.10.0.31" {
+		t.Fatalf("probes after the probe interval: %v", p)
+	}
+	if d := h.device(devID); !d.Online {
+		t.Errorf("offline while it is asked: %+v", d)
+	}
+	// still waiting for the answer: not asked again
+	h.clk.Advance(time.Second)
+	h.observe()
+	if p := h.k.NeighborProbes(); len(p) != 0 {
+		t.Errorf("asked twice: %v", p)
+	}
+
+	// the device answers: the entry is REACHABLE, a sign of life
+	h.k.SetNeighbors([]linux.Neighbor{neighbor("10.10.0.31", macCfg)})
+	h.clk.Advance(time.Second)
+	h.observe()
+	answered := h.device(devID)
+	if !answered.Online || !answered.LastSeen.Equal(h.clk.Now()) {
+		t.Fatalf("the answer is no sign of life: %+v", answered)
+	}
+
+	// quiet again: asked again only after another probe interval, and online all the time
+	h.k.SetNeighbors([]linux.Neighbor{staleNeighbor("10.10.0.31", macCfg)})
+	for range 10 {
+		h.clk.Advance(domain.DefaultProbeInterval / 10)
+		h.observe()
+		if d := h.device(devID); !d.Online {
+			t.Fatalf("offline while it is quiet: %+v", d)
+		}
+	}
+	if p := h.k.NeighborProbes(); strings.Join(p, ",") != "br-iot 10.10.0.31" {
+		t.Errorf("probes of the second quiet spell: %v", p)
+	}
+	if ev := events(ch); has(ev, engine.EventDeviceOffline) {
+		t.Errorf("an offline event for a device that answers: %v", ev)
+	}
+}
+
+func TestADeviceThatDoesNotAnswerIsOfflineSoonAfterItWasAsked(t *testing.T) {
+	h := presenceHarness(t, withProbeInterval("20s"))
+	ch, cancel := h.e.Subscribe()
+	defer cancel()
+
+	h.clk.Advance(20 * time.Second)
+	h.observe()
+	if p := h.k.NeighborProbes(); len(p) != 1 {
+		t.Fatalf("probes after the network's probe interval: %v", p)
+	}
+	// the kernel's requests go unanswered: the entry fails
+	h.k.SetNeighbors([]linux.Neighbor{failedNeighbor("10.10.0.31")})
+	h.clk.Advance(engine.ProbeAnswer - time.Second)
+	h.observe()
+	if d := h.device(devID); !d.Online {
+		t.Errorf("offline before the answer could have come: %+v", d)
+	}
+	h.clk.Advance(time.Second)
+	h.observe()
+	if d := h.device(devID); d.Online {
+		t.Errorf("online without an answer: %+v", d)
+	}
+	if ev := events(ch); !has(ev, engine.EventDeviceOffline) {
+		t.Errorf("%v", ev)
+	}
+	// an offline device is not asked
+	h.k.SetNeighbors([]linux.Neighbor{staleNeighbor("10.10.0.31", macCfg)})
+	h.clk.Advance(time.Minute)
+	h.observe()
+	if p := h.k.NeighborProbes(); len(p) != 0 {
+		t.Errorf("an offline device was asked: %v", p)
+	}
+}
+
+// A probe that does not reach the kernel (the executor refuses it) is asked for again, and the device stays online for
+// probeTimeout past the probe interval, then is offline.
+func TestADeviceWhoseProbeFailsIsOfflineAfterTheProbeTimeout(t *testing.T) {
+	h := presenceHarness(t, withProbeInterval("20s"))
+	var refused int
+	h.k.SetFail(func(argv []string, stdin string) *executor.Result {
+		if strings.Contains(stdin, "nud probe") {
+			refused++
+			return &executor.Result{Exit: 1, Stderr: "RTNETLINK answers: Operation not permitted\n"}
+		}
+		return nil
+	})
+	for s := time.Duration(0); s < 20*time.Second+engine.ProbeTimeout; s += time.Second {
+		h.clk.Advance(time.Second)
+		h.observe()
+		if d := h.device(devID); s+time.Second < 20*time.Second+engine.ProbeTimeout && !d.Online {
+			t.Fatalf("offline %v after its last sign of life: %+v", s+time.Second, d)
+		}
+	}
+	if d := h.device(devID); d.Online {
+		t.Errorf("online %v after its last sign of life: %+v", 20*time.Second+engine.ProbeTimeout, d)
+	}
+	// asked every probeRetry (5 s) while the probe fails, not every reading
+	if want := int(engine.ProbeTimeout / (5 * time.Second)); refused < want-1 || refused > want+1 {
+		t.Errorf("the probe was tried %d times, want about %d", refused, want)
+	}
+}
+
+// probe_interval 0s turns the requests off: a quiet device is offline OfflineAfter after its last sign of life, as before.
+func TestANetworkWithoutProbesKeepsTheTimeout(t *testing.T) {
+	h := presenceHarness(t, withProbeInterval("0s"))
+	h.clk.Advance(engine.OfflineAfter - time.Second)
+	h.observe()
+	if d := h.device(devID); !d.Online {
+		t.Errorf("offline before the timeout: %+v", d)
+	}
+	h.clk.Advance(time.Second)
+	h.observe()
+	if d := h.device(devID); d.Online {
+		t.Errorf("online after the timeout: %+v", d)
+	}
+	if p := h.k.NeighborProbes(); len(p) != 0 {
+		t.Errorf("asked although the network asks no device: %v", p)
+	}
+}
+
+// A device that gives signs of life on its own is never asked: here its entry is confirmed at every reading.
+func TestADeviceThatTalksIsNeverAsked(t *testing.T) {
+	h := presenceHarness(t, withProbeInterval("10s"))
+	h.k.SetNeighbors([]linux.Neighbor{neighbor("10.10.0.31", macCfg)})
+	for range 60 {
+		h.clk.Advance(time.Second)
+		h.observe()
+	}
+	if p := h.k.NeighborProbes(); len(p) != 0 {
+		t.Errorf("a device that talks was asked: %v", p)
+	}
+	if d := h.device(devID); !d.Online {
+		t.Errorf("%+v", d)
+	}
+}

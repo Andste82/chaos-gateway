@@ -195,6 +195,15 @@ func (s *Scope) Check(op Operation) error {
 				}
 			}
 		}
+	case *NeighProbe:
+		for i, e := range o.Entries {
+			if err := s.need(e.Dev); err != nil {
+				return fmt.Errorf("entries[%d]: %w", i, err)
+			}
+			if err := s.needNotOSOwned(e.Dev); err != nil {
+				return fmt.Errorf("entries[%d]: %w", i, err)
+			}
+		}
 	case *Offloads:
 		return s.needAll(o.Devs)
 	case *DockerUser:

@@ -1059,12 +1059,19 @@ whose second ask crossed a second boundary.
   is stable across restarts), resolves identity with `domain.ResolveIdentity`, sets online state and
   emits `device_discovered`, `device_online`, `device_offline` and `device_identity_changed`.
   Online state and traffic rates follow plan §2.3 (issue #79): a device is online until `offlineAfter`
-  (60 s, `Config.OfflineAfter`) after its last sign of life; the tracker keeps each connection's
+  (60 s, `Config.OfflineAfter`) after its last sign of life, unless its network asks quiet devices (issue #164,
+  `presence.go`): the observation (`probeQuiet`) asks the executor for a `neigh_probe` of the stale neighbor
+  entries of each device that was online and has been quiet for the probe interval, beside the reading (the
+  operation waits in the executor's writer queue, the reading does not), and hands the tracker when each
+  probe reached the kernel (`observation.Probed`); `tracker.onlineAt` decides with it. `ObserveNow` waits for
+  the probes its reading asked for, so a test on the fake clock sees them in the next reading; the kernel
+  simulator records them (`NeighborProbes`) and puts the entry into PROBE, and the test decides what the
+  device answers (`SetNeighbors`). The tracker keeps each connection's
   counters of the last conntrack read (keyed by `flowID`) and each device's per-read deltas of the last
   `rateWindow` (10 s). An observation that did not read conntrack (`ConntrackRead` false) keeps the last
   rates and carries the last read's `Active` and `UnknownSources` over. The API tests run the engine on
-  the real clock, so `checksGateway` sets `OfflineAfter` to a nanosecond: there a device is offline at the
-  first observation without a sign of life, as before.
+  the real clock, so `checksGateway` sets `OfflineAfter` to a nanosecond and turns the probes of its network
+  off: there a device is offline at the first observation without a sign of life, as before.
   The acceptance of #79 runs on the real kernel too (issue #92, `integration_observe_test.go`, `$I79_LEVEL1`),
   with the observation wired as `cmd/chaosgw/api.go` wires it: `TestASteadyTransferShowsASteadyRateInEverySampleOnTheRealKernel`
   (a TCP transfer shaped to 1 MB/s by tbf on the server, sampled every 5 s for a minute: every sample known
@@ -1077,6 +1084,11 @@ whose second ask crossed a second boundary.
   A last sign of life can come after the unplug: what the device sent just before it is counted by the next
   conntrack read (up to `conntrackFallback`, 10 s, later), and a neighbor entry that was REACHABLE at the unplug
   stays a sign of life until the kernel turns it STALE (up to one and a half times `base_reachable_time`, 45 s).
+  The unplug test runs without probes (`presence.probe_interval` 0s); the probes of #164 have two tests of their
+  own in `$I79_LEVEL1`: `TestAQuietDeviceThatIsThereStaysOnlineOnTheRealKernel` (a device that pings once and then
+  sends nothing, a probe interval of 10 s, watched for 90 s: never offline, and its last sign of life keeps moving,
+  each time an answer to a probe) and `TestAnUnpluggedDeviceIsOfflineSoonAfterItsProbeOnTheRealKernel` (the unplug
+  above with a probe interval of 10 s: offline within `ProbeAnswer` after the probe interval, its entry FAILED).
   The identity does not flap either (issue #93, option (a), decided 2026-10-24): `ResolveIdentity` keeps
   the stale (STALE, DELAY, PROBE) neighbor entry of a configured device as a lingering claim of its
   address (`claim.yielding`, the device's least current address) that gives way to any claim of another
@@ -2552,6 +2564,13 @@ and LAST_ACK.
   names. The tool exits 1 with "0 flow entries have been deleted." for a flow that is gone; that is
   benign (the operation is idempotent). The kernel simulator deletes the lines of its scripted
   `conntrack -L` text.
+- **`neigh_probe`** (issue #164) is a closed executor operation too: a list of neighbors by interface and IPv4
+  host address, one `ip -4 -force -batch -` with a `neigh change ADDR dev DEV nud probe` per entry. `change`
+  without `lladdr` keeps the MAC address the entry has and creates no entry, so the operation can only make the
+  kernel ask an address it already knows on an interface of Chaos Gateway (assigned and not OS-owned), never
+  point an entry somewhere else; an entry that is gone answers "No such file or directory", which is benign.
+  It changes no applied state and makes no new generation (`Mutates` false), but runs in the writer queue,
+  scope-checked like every write.
 - **Snapshot and counters.** `Snapshot.Access` is the `AccessPlan` of the last applied target and
   `Snapshot.RuleEpochs` the generation in which each rule key first appeared (like the fault epochs; a
   new table resets them all). A rule's counter is read with `Engine.ReadCounters` by `AccessRule.Counter`.

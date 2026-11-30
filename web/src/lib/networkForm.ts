@@ -59,6 +59,8 @@ export interface NetworkForm {
   /** The gateway's NTP server serves the network's devices (`ntp.enabled`, on by default) and redirects NTP to other servers to itself (`ntp.redirect_hardcoded`, off by default; a time fault redirects its scope either way). */
   timeService: boolean;
   redirectNtp: boolean;
+  /** How long a device may be quiet before the gateway sends it an ARP request (`presence.probe_interval`, issue #164); empty for the default of 45 s, `0s` for none. */
+  probeInterval: string;
   /** One static entry per line: "name address, address". */
   staticEntries: string;
   /** A local network: one downstream route per line, "10.40.0.0/24 via 10.30.0.254"; a link: its static routes, "10.60.0.0/24, …". */
@@ -93,6 +95,7 @@ export type NetworkField =
   | 'ntp'
   | 'customOptions'
   | 'staticEntries'
+  | 'probeInterval'
   | 'routes'
   | 'listenPort'
   | 'mtu'
@@ -122,6 +125,7 @@ export function emptyNetworkForm(kind: NetworkKind, address = '', listenPort = '
     blockDot: false,
     timeService: true,
     redirectNtp: false,
+    probeInterval: '',
     staticEntries: '',
     routes: '',
     role: 'test',
@@ -169,7 +173,7 @@ export function hostPortKey(h: Pick<HostInterface, 'name' | 'mac'>, ports: strin
 /** The fields under "Advanced" in the network form, by kind (a link's static routes stand above it). */
 export function advancedFields(kind: NetworkKind): NetworkField[] {
   return kind === 'lan'
-    ? ['description', 'router', 'dhcpDns', 'domain', 'ntp', 'customOptions', 'staticEntries', 'routes']
+    ? ['description', 'router', 'dhcpDns', 'domain', 'ntp', 'customOptions', 'staticEntries', 'probeInterval', 'routes']
     : kind === 'link'
       ? ['description', 'endpoint', 'mtu', 'peerKeepalive', 'peerPublicKey']
       : ['description', 'endpoint', 'mtu'];
@@ -214,6 +218,7 @@ export function formFromNetwork(n: Network): NetworkForm {
     f.blockDot = !!lan.dns?.block_dot;
     f.timeService = lan.ntp?.enabled !== false;
     f.redirectNtp = !!lan.ntp?.redirect_hardcoded;
+    f.probeInterval = lan.presence?.probe_interval ?? '';
     f.staticEntries = (lan.dns?.static_entries ?? []).map((e) => `${e.name} ${e.addresses.join(', ')}`).join('\n');
     f.routes = (lan.routes ?? []).map((r) => `${r.destination} via ${r.via}`).join('\n');
     return f;
@@ -389,6 +394,12 @@ export function networkFormErrors(f: NetworkForm, ctx: NetworkContext): Partial<
       if (bad) e.staticEntries = `${bad.name}: a host name and IPv4 addresses.`;
       else if (names.some((n, i) => names.indexOf(n) !== i)) e.staticEntries = 'Each name once.';
     }
+    const probe = f.probeInterval.trim();
+    if (probe) {
+      const sec = isDuration(probe) ? seconds(probe) : undefined;
+      if (sec === undefined || (sec !== 0 && (sec < 10 || sec > 3600)))
+        e.probeInterval = 'A duration from 10s to 1h, such as 45s or 5m, or 0s to ask no device; empty for the default of 45 s.';
+    }
     const rt = parseRoutes(f.routes);
     if (rt.bad) e.routes = `${rt.bad}: one route per line, such as 10.40.0.0/24 via 10.30.0.254.`;
     else {
@@ -499,6 +510,9 @@ export function networkFromForm(f: NetworkForm, before?: Network, hosts: HostInt
     put(ntp, 'enabled', f.timeService ? (n.ntp?.enabled === true ? true : undefined) : false);
     put(ntp, 'redirect_hardcoded', f.redirectNtp ? true : n.ntp?.redirect_hardcoded === false ? false : undefined);
     put(n, 'ntp', compact(ntp));
+    const presence = { ...(n.presence ?? {}) };
+    put(presence, 'probe_interval', text(f.probeInterval));
+    put(n, 'presence', compact(presence));
     put(n, 'routes', nonEmpty(parseRoutes(f.routes).routes));
     return n;
   }
@@ -562,6 +576,8 @@ export function networkFieldOf(pointer: string): NetworkField | undefined {
       return undefined;
     case 'dns':
       return p[1] === 'static_entries' ? 'staticEntries' : undefined;
+    case 'presence':
+      return p[1] === 'probe_interval' ? 'probeInterval' : undefined;
     case 'peer':
       if (p[1] === 'endpoint') return 'peerEndpoint';
       if (p[1] === 'keepalive') return 'peerKeepalive';

@@ -4122,7 +4122,7 @@ type DeviceObserved struct {
 	Lease    *DhcpLease    `json:"lease,omitempty"`
 	Macs     *[]MacAddress `json:"macs,omitempty"`
 
-	// Online The device gave a sign of life within the last 60 s (last_seen): a confirmed (REACHABLE) neighbor entry, traffic it sent on a tracked connection, a new or renewed DHCP lease, or a WireGuard handshake younger than 3 min. A connection that only exists, or an existing lease, does not count. It turns online at the first sign of life and offline 60 s after the last one; device_online and device_offline are sent on these transitions.
+	// Online The device gave a sign of life lately (last_seen): a confirmed (REACHABLE) neighbor entry, traffic it sent on a tracked connection, a new or renewed DHCP lease, a WireGuard handshake younger than 3 min, or an answer to the ARP request the gateway sends a device that has been quiet for the probe interval of its network (`presence.probe_interval`, 45 s by default). A connection that only exists, or an existing lease, does not count. It turns online at the first sign of life and offline when the device does not answer that request (a few seconds after it), or, for a device the gateway cannot ask or with the requests turned off, 60 s after its last sign of life (the probe interval and 30 s more when that is longer); device_online and device_offline are sent on these transitions.
 	Online  bool                     `json:"online"`
 	Sources *[]DeviceObservedSources `json:"sources,omitempty"`
 
@@ -5503,6 +5503,10 @@ type LanNetwork struct {
 	// without the service namespace has no time service (the preview warns).
 	Ntp *NetworkNtp `json:"ntp,omitempty"`
 
+	// Presence How the gateway tells whether the network's devices are there (plan §2.3, issue #164). A network without the block has
+	// the defaults.
+	Presence *NetworkPresence `json:"presence,omitempty"`
+
 	// Routes Downstream routes for devices behind another router in this network.
 	Routes *[]DownstreamRoute `json:"routes,omitempty"`
 	Type   LanNetworkType     `json:"type"`
@@ -5718,6 +5722,19 @@ type NetworkNtp struct {
 type NetworkPage struct {
 	Items      []NetworkView `json:"items"`
 	NextCursor *string       `json:"next_cursor,omitempty"`
+}
+
+// NetworkPresence How the gateway tells whether the network's devices are there (plan §2.3, issue #164). A network without the block has
+// the defaults.
+type NetworkPresence struct {
+	// ProbeInterval How long a device may be quiet before the gateway asks for it. A device that gave no sign of life for this long
+	// and has an entry in the gateway's neighbor table gets one ARP request from the gateway (the kernel sends up to
+	// three unicast requests, one a second): an answer is a sign of life, no answer makes the device offline a few
+	// seconds later. A device that gives signs of life on its own is never asked. A device the gateway cannot ask
+	// (one behind a router of the network, known by its address only) is offline after this interval and 30 s more,
+	// or after 60 s when that is longer. `0s` turns the requests off: every device of the network is then offline
+	// 60 s after its last sign of life. Allowed are `0s` and 10s to 1h.
+	ProbeInterval *Duration `json:"probe_interval,omitempty"`
 }
 
 // NetworkStatus defines model for NetworkStatus.

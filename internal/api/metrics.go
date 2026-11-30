@@ -270,7 +270,7 @@ func (s *Server) collectDevices(m *metrics.Set, snap *engine.Snapshot) {
 	online := 0
 	for _, d := range snap.Devices {
 		lb := labels("device", d.ID, "name", d.Name, "network", d.Network, "origin", string(d.Origin))
-		m.Gauge("chaosgw_device_online", "1 while the device gave a sign of life within the last 60 s.", boolValue(d.Online), lb...)
+		m.Gauge("chaosgw_device_online", "1 while the device is online: it gave a sign of life lately, or answered the gateway's ARP request (plan §2.3).", boolValue(d.Online), lb...)
 		if d.Online {
 			online++
 		}

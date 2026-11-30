@@ -690,3 +690,49 @@ func TestARemovedAdoptionComesBackAsDiscoveredUnderTheSameID(t *testing.T) {
 		})
 	}
 }
+
+// The online rule with probes (issue #164): a device of a network with a probe interval is online while it is quiet for
+// less than the interval; asked since its last sign of life, it has probeAnswer to answer; a probe that never reaches
+// the kernel gives it probeTimeout past the interval, and a device the gateway cannot ask stays online for the
+// interval and probeTimeout, or offlineAfter when that is longer. Without probes, offlineAfter holds.
+func TestOnlineAtFollowsTheProbes(t *testing.T) {
+	tr := newTracker()
+	last := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) time.Time { return last.Add(d) }
+	const p = 45 * time.Second
+	for _, tt := range []struct {
+		name      string
+		at        time.Duration
+		probed    time.Duration // after last; <0: never probed
+		interval  time.Duration
+		probeable bool
+		want      bool
+	}{
+		{"quiet for less than the interval", p - time.Second, -1, p, true, true},
+		{"quiet for the interval, the probe on its way", p, -1, p, true, true},
+		{"asked, waiting for the answer", p + probeAnswer - time.Second, p, p, true, true},
+		{"asked, no answer", p + probeAnswer, p, p, true, false},
+		{"asked, no answer, the entry gone", p + probeAnswer, p, p, false, false},
+		{"asked, no answer, the address gone with it", p + probeAnswer, p, 0, false, false},
+		{"the probe never reached the kernel", p + probeTimeout - time.Second, -1, p, true, true},
+		{"the probe never reached the kernel, too long", p + probeTimeout, -1, p, true, false},
+		{"cannot be asked", p + probeTimeout - time.Second, -1, p, false, true},
+		{"cannot be asked, too long", p + probeTimeout, -1, p, false, false},
+		{"cannot be asked, a short interval: offlineAfter", offlineAfter - time.Second, -1, 10 * time.Second, false, true},
+		{"cannot be asked, a short interval: offlineAfter, too long", offlineAfter, -1, 10 * time.Second, false, false},
+		{"a long interval", 5 * time.Minute, -1, 10 * time.Minute, true, true},
+		{"no probes", offlineAfter - time.Second, -1, 0, true, true},
+		{"no probes, too long", offlineAfter, -1, 0, true, false},
+	} {
+		var probed time.Time
+		if tt.probed >= 0 {
+			probed = at(tt.probed)
+		}
+		if got := tr.onlineAt(at(tt.at), last, probed, tt.interval, tt.probeable); got != tt.want {
+			t.Errorf("%s: online = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+	if tr.onlineAt(at(0), time.Time{}, time.Time{}, p, true) {
+		t.Error("a device never seen is online")
+	}
+}

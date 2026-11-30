@@ -46,10 +46,10 @@ type obsBed struct {
 	events []engine.Event
 }
 
-// newObsBed applies the testbed configuration with the devices of withDevices and starts the
-// observation as the product does. offlineAfter is the engine's Config.OfflineAfter; 0 keeps the
-// product's 60 s.
-func newObsBed(t *testing.T, offlineAfter time.Duration) *obsBed {
+// newObsBed applies the testbed configuration with the devices of withDevices and the changes of mods
+// and starts the observation as the product does. offlineAfter is the engine's Config.OfflineAfter; 0
+// keeps the product's 60 s.
+func newObsBed(t *testing.T, offlineAfter time.Duration, mods ...func(*model.Configuration)) *obsBed {
 	t.Helper()
 	top := testbed.NewDefault(t, testbed.WithPlainGateway(false), testbed.WithGatewayBridges(false))
 	ex, err := executor.New(executor.NewExecRunner())
@@ -71,6 +71,9 @@ func newObsBed(t *testing.T, offlineAfter time.Duration) *obsBed {
 		t.Fatal(err)
 	}
 	withDevices(cfg)
+	for _, mod := range mods {
+		mod(cfg)
+	}
 	engineLog := &lockedBuffer{}
 	e, err := engine.New(engine.Config{Store: st, Exec: apply.Local{E: ex}, Namespace: top.GW.Name, Clock: &clock.Real{},
 		OfflineAfter: offlineAfter,
@@ -376,7 +379,9 @@ for i in range(%d):
 // Issue #92, scenario 3 (acceptance of #79): a device that is unplugged goes offline OfflineAfter
 // after its last sign of life even though its TCP connection stays established in conntrack, and not
 // before. Before #79 the mere existence of a connection kept a device online, and an established
-// TCP entry lives for 5 days.
+// TCP entry lives for 5 days. The networks ask no quiet device (presence.probe_interval 0s, issue
+// #164): this is the timeout of a network without probes; TestAnUnpluggedDeviceIsOfflineSoonAfterItsProbeOnTheRealKernel
+// is the same unplug with them.
 //
 // Device A keeps a TCP connection to the server and sends a byte every 200 ms; the test makes the
 // engine read once more (A's counters grew: A is seen now) and brings A's interface down at once. The
@@ -393,7 +398,7 @@ for i in range(%d):
 // After the device went offline its connection is still established in conntrack.
 func TestAnUnpluggedDeviceWithAnOpenConnectionGoesOfflineAfterOfflineAfterOnTheRealKernel(t *testing.T) {
 	const offlineAfter = 20 * time.Second
-	b := newObsBed(t, offlineAfter)
+	b := newObsBed(t, offlineAfter, withProbeIntervals("0s"))
 	srv := b.top.Server.Start("python3", "-c", `import socket
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("0.0.0.0", 9700)); s.listen(1)
@@ -497,5 +502,171 @@ while True:
 	}
 	if !established {
 		t.Errorf("A's TCP connection is not established in conntrack any more, the test shows nothing: %+v", flows)
+	}
+}
+
+// withProbeIntervals sets the probe interval of every LAN network of the testbed (issue #164).
+func withProbeIntervals(d string) func(*model.Configuration) {
+	return func(c *model.Configuration) {
+		for id, n := range *c.Networks {
+			lan, err := n.AsLanNetwork()
+			if disc, _ := n.Discriminator(); disc != "lan" || err != nil {
+				continue
+			}
+			lan.Presence = &model.NetworkPresence{ProbeInterval: &d}
+			_ = n.FromLanNetwork(lan)
+			(*c.Networks)[id] = n
+		}
+	}
+}
+
+// Issue #164: a device that is there but sends nothing at all stays online, because it answers the ARP request the
+// gateway sends it when it has been quiet for the probe interval. Before #164 such a device went offline 60 s after its
+// last sign of life and online again with its next packet.
+//
+// Device C pings the gateway once, so the gateway has its neighbor entry, and then is silent. The probe interval is
+// 10 s; the test watches 90 s, nine intervals. The state is sampled every 500 ms and every device event is recorded:
+// none may say offline, the last sign of life must keep moving although C sends nothing (a REACHABLE entry after an
+// answer to a probe), and the longest time without one (the probe interval, the kernel's answer and a poll) goes into
+// the measurement record.
+func TestAQuietDeviceThatIsThereStaysOnlineOnTheRealKernel(t *testing.T) {
+	const interval, watch = 10 * time.Second, 90 * time.Second
+	b := newObsBed(t, 0, withProbeIntervals("10s"))
+	b.top.C.Must("ping", "-c", "1", "-W", "2", testbed.LAN1Gateway)
+	b.waitOnline(flDevC, 15*time.Second)
+	start := time.Now()
+	var longest time.Duration
+	var seen []time.Time
+	offlineSamples := 0
+	for time.Since(start) < watch {
+		time.Sleep(500 * time.Millisecond)
+		d := b.device(flDevC)
+		if !d.Online {
+			offlineSamples++
+			if offlineSamples == 1 {
+				dev, state := b.neighborOf(testbed.ClientCAddr)
+				t.Errorf("C is offline %v into the observation: %+v; neighbor entry %s on %s", time.Since(start).Round(time.Second), d, state, dev)
+			}
+		}
+		if age := time.Since(d.LastSeen); !d.LastSeen.IsZero() && age > longest {
+			longest = age
+		}
+		if len(seen) == 0 || !d.LastSeen.Equal(seen[len(seen)-1]) {
+			seen = append(seen, d.LastSeen)
+		}
+	}
+	if offlineSamples > 0 {
+		t.Errorf("C was offline in %d samples", offlineSamples)
+	}
+	for _, typ := range []string{engine.EventDeviceOffline, engine.EventDeviceOnline} {
+		if evs := b.eventsOf(flDevC, typ, start); len(evs) > 0 {
+			t.Errorf("%d %s events of C during the observation", len(evs), typ)
+		}
+	}
+	if last := seen[len(seen)-1]; time.Since(last) > watch/2 || last.Before(start.Add(watch/2)) {
+		t.Errorf("C's last sign of life stopped moving at %v into the observation: the probes were not answered (or not sent)", last.Sub(start).Round(time.Second))
+	}
+	dev, state := b.neighborOf(testbed.ClientCAddr)
+	t.Logf("C's sign of life moved %d times in %v; the longest time without one was %v; neighbor entry now %s on %s",
+		len(seen)-1, watch, longest.Round(100*time.Millisecond), state, dev)
+	slack := 3 * time.Second
+	if !testbed.Accurate() {
+		slack = 10 * time.Second
+	}
+	if err := testbed.Measure(t, "C, silent, probe interval 10 s").Duration("", "longest time without a sign of life", longest, interval, 0, interval+engine.ProbeAnswer+slack); err != nil {
+		t.Error(err)
+	}
+}
+
+// Issue #164: a device that is unplugged goes offline a few seconds after the gateway asked it, the probe interval after
+// its last sign of life, even though its TCP connection stays established in conntrack; with the product's 45 s and
+// without probes it would be 60 s.
+//
+// As in the unplug test of #79, device A keeps a TCP connection to the server and sends a byte every 200 ms, and the
+// test brings A's interface down right after a reading that saw it. The probe interval is 10 s. The last sign of life
+// lies at most the conntrack fallback, or the reachable time of the entry, after the unplug; A must stay online for the
+// probe interval after it, and go offline within the kernel's three requests and a poll (ProbeAnswer) after that.
+func TestAnUnpluggedDeviceIsOfflineSoonAfterItsProbeOnTheRealKernel(t *testing.T) {
+	const interval = 10 * time.Second
+	b := newObsBed(t, 0, withProbeIntervals("10s"))
+	srv := b.top.Server.Start("python3", "-c", `import socket
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 9701)); s.listen(1)
+c, a = s.accept()
+print("accepted", flush=True)
+while c.recv(4096):
+    pass
+`)
+	time.Sleep(500 * time.Millisecond)
+	cli := b.top.A.Start("python3", "-c", fmt.Sprintf(`import socket, time
+s = socket.create_connection(("%s", 9701), timeout=10)
+print("connected", flush=True)
+while True:
+    s.send(b"x")
+    time.sleep(0.2)
+`, testbed.ServerAddr))
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(srv.Output(), "accepted") {
+		if time.Now().After(deadline) {
+			t.Fatalf("A cannot connect to the server: %q, server: %q", cli.Output(), srv.Output())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	b.waitOnline(flDevA, 15*time.Second)
+	time.Sleep(3 * time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := b.e.ObserveNow(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := b.device(flDevA)
+	unplug := time.Now()
+	b.top.A.Must("ip", "link", "set", "eth0", "down")
+	dev, state := b.neighborOf(testbed.ClientAAddr)
+	if !before.Online || unplug.Sub(before.LastSeen) > 2*time.Second {
+		t.Fatalf("A was not seen just before the unplug: %+v", before)
+	}
+	lateEvidence := obsConntrackFallback
+	if strings.Contains(state, "REACHABLE") {
+		lateEvidence = max(lateEvidence, b.longestReachable(dev))
+	}
+	slack := 3 * time.Second
+	if !testbed.Accurate() {
+		slack = 10 * time.Second
+	}
+
+	var offline time.Time
+	deadline = unplug.Add(lateEvidence + interval + engine.ProbeAnswer + slack + 5*time.Second)
+	for time.Now().Before(deadline) {
+		if evs := b.eventsOf(flDevA, engine.EventDeviceOffline, unplug); len(evs) > 0 {
+			offline = evs[0].Time
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	after := b.device(flDevA)
+	dev2, state2 := b.neighborOf(testbed.ClientAAddr)
+	if offline.IsZero() {
+		t.Fatalf("A is not offline %v after the unplug (probe interval %v, signs of life up to %v after the unplug): %+v; neighbor entry %s on %s",
+			time.Since(unplug).Round(time.Second), interval, lateEvidence, after, state2, dev2)
+	}
+	t.Logf("offline %v after the unplug, %v after the last sign of life, which was %v after the unplug; neighbor entry %s on %s at the unplug, %s on %s now",
+		offline.Sub(unplug).Round(time.Millisecond), offline.Sub(after.LastSeen).Round(time.Millisecond), after.LastSeen.Sub(unplug).Round(time.Millisecond), state, dev, state2, dev2)
+	if after.Online {
+		t.Errorf("the offline event was sent, but the state says online: %+v", after)
+	}
+	if !strings.Contains(state2, "FAILED") && state2 != "none" {
+		t.Errorf("the gateway's entry of A is %s after A went offline: the probe did not run, or was answered", state2)
+	}
+	m := testbed.Measure(t, "A, unplugged, probe interval 10 s")
+	if err := m.Duration("", "offline after the last sign of life", offline.Sub(after.LastSeen), interval, interval, interval+engine.ProbeAnswer+slack); err != nil {
+		t.Error(err)
+	}
+	if err := m.Duration("", "last sign of life after the unplug", after.LastSeen.Sub(unplug), 0, -time.Second, lateEvidence+slack); err != nil {
+		t.Error(err)
+	}
+	if evs := b.eventsOf(flDevA, engine.EventDeviceOnline, unplug); len(evs) > 0 {
+		t.Errorf("A came online again after the unplug: %v", evs)
 	}
 }

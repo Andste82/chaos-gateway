@@ -129,6 +129,7 @@ func (e *Engine) readObservedWait(ctx context.Context, wait, fromTick bool) erro
 		}
 		obs.Neighbors = append(obs.Neighbors, domain.Neighbor{IP: ip, MAC: n.LLAddr, Interface: n.Dev, Network: nid, Stale: n.Stale(), Seen: seen[neighKey(n)]})
 	}
+	obs.Probed = e.probeQuiet(ctx, snap, obs.Neighbors, obs.At)
 	// the connections: addresses that are in use, and hosts behind tunnels. Once a watch streams
 	// (M6a-04), the ticker's own re-read is a fallback only, at most every conntrackFallback: the
 	// watch already triggers a fresh read whenever something actually changed.
@@ -196,6 +197,7 @@ func (e *Engine) readObservedWait(ctx context.Context, wait, fromTick bool) erro
 	}
 	if wait {
 		_, err := wait2(ctx, e, reply)
+		e.presence.wg.Wait() // the probes this reading asked for have reached the kernel, or failed (tests)
 		return err
 	}
 	return nil

@@ -129,7 +129,9 @@ type Kernel struct {
 	features map[string]map[string]bool // dev → feature → on
 	// docker
 	neighbors []linux.Neighbor
-	conntrack string
+	// neighProbes are the neighbors the executor asked the kernel to probe, "dev address", oldest first
+	neighProbes []string
+	conntrack   string
 	// conntrackRows are the lines of conntrack, parsed once, while a `conntrack -D` works on them (a table of thousands of
 	// flows is deleted one by one, and parsing it for each deletion is quadratic); conntrackDirty says the text is older.
 	conntrackRows  []conntrackRow
@@ -1058,6 +1060,8 @@ func (k *Kernel) ipBatch(c executor.Command, lines []string) (executor.Result, e
 			msg = k.batchRoute(f[1:])
 		case "rule":
 			msg = k.batchRule(f[1:])
+		case "neigh":
+			msg = k.batchNeigh(f[1:])
 		default:
 			msg = "Object \"" + f[0] + "\" is unknown"
 		}
@@ -1071,6 +1075,23 @@ func (k *Kernel) ipBatch(c executor.Command, lines []string) (executor.Result, e
 		}
 	}
 	return executor.Result{Stderr: stderr.String(), Exit: exit}, nil
+}
+
+// batchNeigh is `neigh change ADDR dev DEV nud probe` (the executor's neigh_probe): the entry goes to PROBE and keeps its
+// MAC address, and the probe is recorded (NeighborProbes); an entry that is not there is refused as the kernel does.
+// What the device answers is up to the test (SetNeighbors).
+func (k *Kernel) batchNeigh(f []string) string {
+	if len(f) != 6 || f[0] != "change" || f[2] != "dev" || f[4] != "nud" || f[5] != "probe" {
+		return "Invalid argument"
+	}
+	for i, n := range k.neighbors {
+		if n.Dst == f[1] && n.Dev == f[3] && n.LLAddr != "" {
+			k.neighbors[i].State = []string{"PROBE"}
+			k.neighProbes = append(k.neighProbes, f[3]+" "+f[1])
+			return ""
+		}
+	}
+	return "No such file or directory"
 }
 
 func (k *Kernel) batchRoute(f []string) string {

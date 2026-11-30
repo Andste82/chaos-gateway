@@ -118,6 +118,8 @@ func Plan(op Operation) ([]Step, error) {
 		return steps, nil
 	case *ConntrackDelete:
 		return planConntrackDelete(o), nil
+	case *NeighProbe:
+		return planNeighProbe(o), nil
 	case *AssignInterfaces:
 		return nil, nil // changes the executor's own scope, not the kernel
 	}
@@ -138,6 +140,17 @@ func planConntrackDelete(o *ConntrackDelete) []Step {
 		steps = append(steps, Step{Idempotent: true, Cmd: Command{Tool: ToolConntrack, Args: args, NS: o.NS}})
 	}
 	return steps
+}
+
+// planNeighProbe is one `ip -4 -force -batch -` with a `neigh change ADDR dev DEV nud probe` per entry. `change` without
+// `lladdr` keeps the MAC address the entry has and does not create one: an entry that is gone answers "No such file or
+// directory", which is benign (Idempotent), and -force runs the other lines.
+func planNeighProbe(o *NeighProbe) []Step {
+	lines := make([]string, len(o.Entries))
+	for i, e := range o.Entries {
+		lines[i] = "neigh change " + e.Address + " dev " + e.Dev + " nud probe"
+	}
+	return []Step{{Idempotent: true, Cmd: Command{Tool: ToolIP, Args: []string{"-4", "-force", "-batch", "-"}, Stdin: strings.Join(lines, "\n") + "\n", NS: o.NS}}}
 }
 
 func planElements(verb string, tg Target, set string, elements []string, timeout int) ([]Step, error) {

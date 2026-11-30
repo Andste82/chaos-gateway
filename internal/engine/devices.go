@@ -43,8 +43,8 @@ type DeviceState struct {
 	MACs    []string
 	// Addresses are the addresses that belong to the device now (the identity).
 	Addresses []netip.Addr
-	// Online is whether the device has given evidence of being there within offlineAfter; LastSeen is
-	// when it last did (plan §2.3).
+	// Online is whether the device is there (plan §2.3, tracker.onlineAt): it has given evidence lately, or has not yet
+	// failed to answer the probe of the gateway; LastSeen is when it last gave evidence.
 	Online   bool
 	LastSeen time.Time
 	// Lease is the device's DHCP lease, when it has one.
@@ -88,6 +88,9 @@ type observation struct {
 	// ObserveError is set when reading the connections failed; the snapshot carries it so the API and
 	// the health check can tell a stale reading from a fresh one with nothing in it.
 	ObserveError string
+	// Probed is when the executor last handed a probe of each device's neighbor entries to the kernel, by device id
+	// (issue #164): a device asked since its last sign of life is offline unless it answers.
+	Probed map[string]time.Time
 }
 
 // FlowCounters is one tracked connection's cumulative counters: Up is what Src sent, Down what it
@@ -113,7 +116,9 @@ const maxDiscovered = 1024
 
 // offlineAfter is how long a device stays online after its last evidence unless Config.OfflineAfter
 // says otherwise (plan §2.3): one quiet observation, a neighbor entry going through DELAY and PROBE or
-// a connection that ends does not make it offline.
+// a connection that ends does not make it offline. It holds for the devices of a network without probes
+// (presence.probe_interval 0s, a WireGuard network); the others are asked when they have been quiet
+// for the probe interval (onlineAt, issue #164).
 const offlineAfter = 60 * time.Second
 
 // rateWindow is the span the byte rates are averaged over: about one conntrack read while the watch
@@ -597,6 +602,7 @@ func (t *tracker) step(cfg *model.Configuration, obs observation) (domain.Identi
 			}
 		}
 	}
+	intervals := probeIntervals(cfg)
 	for did, st := range next {
 		p := t.devices[did]
 		if p != nil {
@@ -605,7 +611,8 @@ func (t *tracker) step(cfg *model.Configuration, obs observation) (domain.Identi
 		if seen[did] {
 			st.LastSeen = obs.At
 		}
-		st.Online = !st.LastSeen.IsZero() && obs.At.Sub(st.LastSeen) < t.offlineAfter
+		probeable := len(probeEntries(st.Addresses, st.MACs, obs.Neighbors)) > 0
+		st.Online = t.onlineAt(obs.At, st.LastSeen, obs.Probed[did], intervals[st.Network], probeable)
 		t.applyTraffic(st, obs, deltas, p)
 	}
 	t.countFlows(obs, id)

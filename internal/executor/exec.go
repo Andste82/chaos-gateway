@@ -566,6 +566,8 @@ func (e *Executor) runOp(ctx context.Context, op Operation) (json.RawMessage, er
 		return e.read(ctx, o)
 	case *ProbeRun:
 		return e.runProbe(ctx, o)
+	case *NeighProbe:
+		return e.runNeighProbe(ctx, o)
 	}
 	if l, ok := op.(*Links); ok {
 		if err := e.checkBridges(ctx, l); err != nil {

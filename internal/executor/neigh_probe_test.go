@@ -2,7 +2,9 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,8 +50,8 @@ func TestNeighProbeRefusesWhatIsNotANeighbor(t *testing.T) {
 }
 
 // One `ip -force -batch` in the namespace of the operation, a `neigh change … nud probe` per entry without a MAC address
-// (the entry keeps the one it has, and none is created); an entry that is gone is not an error, anything else is. The
-// probe makes no new generation.
+// (the entry keeps the one it has, and none is created); an entry that is gone or has no MAC address is not an error but
+// reported as not asked, anything else is an error. The probe makes no new generation.
 func TestNeighProbeChangesTheEntriesToProbeAndToleratesAGoneEntry(t *testing.T) {
 	fr := &fakeRunner{}
 	e := newExec(t, fr)
@@ -80,23 +82,54 @@ func TestNeighProbeChangesTheEntriesToProbeAndToleratesAGoneEntry(t *testing.T) 
 		}
 		return e
 	}
-	gone := &fakeRunner{respond: func(c Command) (Result, error) {
-		if c.Tool == ToolIP {
-			return Result{Exit: 1, Stderr: "RTNETLINK answers: No such file or directory\nCommand failed -:1\n"}, nil
-		}
-		return Result{}, nil
-	}}
-	if _, err := assigned(gone).Do(context.Background(), op); err != nil {
-		t.Errorf("an entry that is gone is an error: %v", err)
+	answering := func(stderr string) Runner {
+		return &fakeRunner{respond: func(c Command) (Result, error) {
+			if c.Tool == ToolIP && stderr != "" {
+				return Result{Exit: 1, Stderr: stderr}, nil
+			}
+			return Result{}, nil
+		}}
 	}
-	broken := &fakeRunner{respond: func(c Command) (Result, error) {
-		if c.Tool == ToolIP {
-			return Result{Exit: 1, Stderr: "RTNETLINK answers: Operation not permitted\nCommand failed -:1\n"}, nil
+	missed := func(t *testing.T, out Outcome) []int {
+		t.Helper()
+		if len(out.Data) != 1 {
+			t.Fatalf("data: %s", out.Data)
 		}
-		return Result{}, nil
-	}}
-	if _, err := assigned(broken).Do(context.Background(), op); err == nil {
-		t.Error("a refused change is not an error")
+		var r NeighProbeResult
+		if err := json.Unmarshal(out.Data[0], &r); err != nil {
+			t.Fatal(err)
+		}
+		return r.Missed
+	}
+	if out, err := assigned(answering("")).Do(context.Background(), op); err != nil || missed(t, out) != nil {
+		t.Errorf("all entries asked: %v, %v", err, out.Data)
+	}
+	// an entry that is gone (the garbage collector removed it), or one without a MAC address (FAILED or INCOMPLETE: the
+	// kernel resolved it on its own and got no answer), was not asked, and the result says which
+	for stderr, want := range map[string][]int{
+		"RTNETLINK answers: No such file or directory\nCommand failed -:1\n":                                                          {0},
+		"Error: No link layer address given.\nCommand failed -:2\n":                                                                   {1},
+		"Error: No link layer address given.\nCommand failed -:1\nRTNETLINK answers: No such file or directory\nCommand failed -:2\n": {0, 1},
+	} {
+		out, err := assigned(answering(stderr)).Do(context.Background(), op)
+		if err != nil {
+			t.Errorf("%q is an error: %v", stderr, err)
+			continue
+		}
+		if got := missed(t, out); !slices.Equal(got, want) {
+			t.Errorf("%q: missed %v, want %v", stderr, got, want)
+		}
+	}
+	for _, stderr := range []string{
+		"RTNETLINK answers: Operation not permitted\nCommand failed -:1\n",                                                                   // refused
+		"RTNETLINK answers: No such file or directory\nCommand failed -:1\nRTNETLINK answers: Operation not permitted\nCommand failed -:2\n", // one refused among benign ones
+		"Cannot open network namespace \"gw\": No such file or directory\n",                                                                  // no line: nothing ran
+		"Error: No link layer address given.\nCommand failed -:3\n",                                                                          // a line the request does not have
+		"No such file or directory\nInvalid argument\nCommand failed -:1\n",                                                                  // two answers for one line
+	} {
+		if _, err := assigned(answering(stderr)).Do(context.Background(), op); err == nil {
+			t.Errorf("%q is not an error", stderr)
+		}
 	}
 }
 

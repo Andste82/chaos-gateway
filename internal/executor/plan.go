@@ -144,7 +144,8 @@ func planConntrackDelete(o *ConntrackDelete) []Step {
 
 // planNeighProbe is one `ip -4 -force -batch -` with a `neigh change ADDR dev DEV nud probe` per entry. `change` without
 // `lladdr` keeps the MAC address the entry has and does not create one: an entry that is gone answers "No such file or
-// directory", which is benign (Idempotent), and -force runs the other lines.
+// directory", one without a MAC address (FAILED, INCOMPLETE) "No link layer address given", and -force runs the other
+// lines. The executor runs it itself and reports those entries (runNeighProbe).
 func planNeighProbe(o *NeighProbe) []Step {
 	lines := make([]string, len(o.Entries))
 	for i, e := range o.Entries {

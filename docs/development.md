@@ -1063,8 +1063,9 @@ whose second ask crossed a second boundary.
   `presence.go`): the observation (`probeQuiet`) asks the executor for a `neigh_probe` of the stale neighbor
   entries of each device that was online and has been quiet for the probe interval, beside the reading (the
   operation waits in the executor's writer queue, the reading does not), and hands the tracker when each
-  probe reached the kernel (`observation.Probed`), and the addresses whose entry the kernel failed on its own
-  (`observation.Failed`), which the tracker keeps with the device's network until its next sign of life
+  probe reached the kernel (`observation.Probed`: for a device at least one of whose entries the kernel put
+  into PROBE, see `NeighProbeResult`), and the addresses whose entry the kernel failed on its own
+  (`observation.Failed`; not for a device with a usable entry of another address), which the tracker keeps with the device's network until its next sign of life
   (`tracker.failed`: a device without a lease or fixed IP loses the address and the network with the entry);
   `tracker.onlineAt` decides with them. `ObserveNow` waits for
   the probes its reading asked for, so a test on the fake clock sees them in the next reading; the kernel
@@ -1087,11 +1088,14 @@ whose second ask crossed a second boundary.
   A last sign of life can come after the unplug: what the device sent just before it is counted by the next
   conntrack read (up to `conntrackFallback`, 10 s, later), and a neighbor entry that was REACHABLE at the unplug
   stays a sign of life until the kernel turns it STALE (up to one and a half times `base_reachable_time`, 45 s).
-  The unplug test runs without probes (`presence.probe_interval` 0s); the probes of #164 have two tests of their
+  The unplug test runs without probes (`presence.probe_interval` 0s); the probes of #164 have three tests of their
   own in `$I79_LEVEL1`: `TestAQuietDeviceThatIsThereStaysOnlineOnTheRealKernel` (a device that pings once and then
   sends nothing, a probe interval of 10 s, watched for 90 s: never offline, and its last sign of life keeps moving,
   each time an answer to a probe) and `TestAnUnpluggedDeviceIsOfflineSoonAfterItsProbeOnTheRealKernel` (the unplug
-  above with a probe interval of 10 s: offline within `ProbeAnswer` after the probe interval, its entry FAILED).
+  above with a probe interval of 10 s: offline within `ProbeAnswer` after the probe interval, its entry FAILED;
+  the server's answers make the kernel ask for the device itself there) and
+  `TestASilentDeviceThatIsUnpluggedIsOfflineAfterTheGatewaysProbeOnTheRealKernel` (a device that pings once and is
+  unplugged: nothing else is sent to it, so only the gateway's own probe finds it gone; review of PR #168).
   The identity does not flap either (issue #93, option (a), decided 2026-10-24): `ResolveIdentity` keeps
   the stale (STALE, DELAY, PROBE) neighbor entry of a configured device as a lingering claim of its
   address (`claim.yielding`, the device's least current address) that gives way to any claim of another
@@ -2571,7 +2575,12 @@ and LAST_ACK.
   host address, one `ip -4 -force -batch -` with a `neigh change ADDR dev DEV nud probe` per entry. `change`
   without `lladdr` keeps the MAC address the entry has and creates no entry, so the operation can only make the
   kernel ask an address it already knows on an interface of Chaos Gateway (assigned and not OS-owned), never
-  point an entry somewhere else; an entry that is gone answers "No such file or directory", which is benign.
+  point an entry somewhere else. An entry that is gone answers "No such file or directory", one without a MAC
+  address (FAILED, INCOMPLETE: the kernel resolved it on its own meanwhile) "No link layer address given"; the
+  executor runs the batch itself (`runNeighProbe`), maps each answer to its line by `ip`'s "Command failed -:N"
+  and returns those entries as `NeighProbeResult.Missed` instead of failing. Any other answer, or a message that
+  belongs to no line (the namespace could not be entered), fails the operation. The kernel simulator answers
+  both as the kernel does.
   It changes no applied state and makes no new generation (`Mutates` false), but runs in the writer queue,
   scope-checked like every write.
 - **Snapshot and counters.** `Snapshot.Access` is the `AccessPlan` of the last applied target and

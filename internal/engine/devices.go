@@ -636,7 +636,9 @@ func (t *tracker) step(cfg *model.Configuration, obs observation) (domain.Identi
 				addrs = append(append([]netip.Addr(nil), addrs...), p.Addresses...)
 				network = cmp.Or(network, p.Network)
 			}
-			if failedAny(addrs, obs.Failed) {
+			// a FAILED entry of one address does not speak for a device that has a usable entry for another (an old
+			// address, an alias it dropped): the probe of that entry decides
+			if failedAny(addrs, obs.Failed) && !probeable {
 				t.failed[did] = failedEntry{obs.At, network}
 			}
 		}

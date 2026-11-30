@@ -3611,8 +3611,9 @@ destination with the fault badge), which is drawn from those flows (P3-AUDIT-37)
   sticky bar is hidden, not removed, while the drawer is open); a Remove, Delete or Adopt that is replaced by Undo (and
   back) hands the focus to the control that takes its place. Scrolling (issue #165): `<main>` of `AppShell` is the only scroll
   container of a page; the shell is `h-dvh` and positioned, so the document never scrolls, and a view does not scroll a
-  part of the page on its own (the device list grows with its rows under a sticky head). Code excerpts, wide tables
-  (sideways) and dialogs scroll inside a bounded box.
+  part of the page on its own (the device list grows with its rows under a sticky head, and a window narrower than its
+  columns scrolls the page sideways, since a box that scrolls sideways would hold the sticky head). Code excerpts, the
+  other wide tables (sideways) and dialogs scroll inside a bounded box.
 - **The preflight's check of the test interfaces** (P3-M12-07, decided option (a)). Plan §3.4 wants the preflight to
   check that the test interfaces carry no OS configuration. The executor reads where netplan (`/run/netplan`,
   `/etc/netplan`, `/lib/netplan`, one file per name as netplan takes it: `/run` shadows `/etc`, `/etc` shadows `/lib`)

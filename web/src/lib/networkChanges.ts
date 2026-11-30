@@ -49,6 +49,11 @@ function ntpText(n: LanNetwork): string {
   return parts.join(', ');
 }
 
+function presenceText(n: LanNetwork): string {
+  const d = n.presence?.probe_interval;
+  return d === undefined ? '' : /^0+(\.0+)?[a-z]+$/.test(d) ? 'no probes' : `probe after ${d}`;
+}
+
 /** The key of a link's peer in words: "generated", "generated, generation 2", "provided AbCd…". */
 function peerKeyText(n: WireGuardNetwork): string {
   const k = n.peer?.key;
@@ -75,6 +80,7 @@ export function networkChanges(before: Network | undefined, after: Network | nul
     if (!jsonEqual(a.dhcp?.options, b.dhcp?.options)) out.push({ field: 'DHCP options', from: 'as before', to: 'changed' });
     add('DNS', dnsText(a), dnsText(b));
     add('NTP', ntpText(a), ntpText(b));
+    add('Device presence', presenceText(a), presenceText(b));
     add('routes', (a.routes ?? []).map((r) => `${r.destination} via ${r.via}`).join(', '), (b.routes ?? []).map((r) => `${r.destination} via ${r.via}`).join(', '));
   } else if (before.type === 'wireguard' && after.type === 'wireguard') {
     const a = before as WireGuardNetwork;

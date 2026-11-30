@@ -288,6 +288,8 @@ type Engine struct {
 	// entries of a device, the one seen later is its more current address (domain.Neighbor.Seen).
 	neighMu   sync.Mutex
 	neighSeen map[string]time.Time
+	// presence holds the probes of quiet devices (issue #164).
+	presence presence
 	// observeNow asks the observation poller to read at once (a lease event, a neighbor change).
 	observeNow chan struct{}
 	obsErrMu   sync.Mutex

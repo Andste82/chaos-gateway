@@ -27,6 +27,7 @@ const (
 	TypeWireGuard         = "wireguard"
 	TypeBird              = "bird"
 	TypeConntrackDelete   = "conntrack_delete"
+	TypeNeighProbe        = "neigh_probe"
 	TypeServiceNS         = "service_ns"
 	TypeProbeNS           = "probe_ns"
 	TypeProbeRun          = "probe_run"
@@ -399,6 +400,26 @@ type ConntrackDelete struct {
 // MaxConntrackFlows is the most flows one conntrack_delete takes; a caller with more splits them.
 const MaxConntrackFlows = 4096
 
+// NeighProbe asks the kernel to check that the named neighbors are still there (plan §2.3, issue #164): each entry of
+// the neighbor table is put into the state PROBE (`ip neigh change ADDR dev DEV nud probe`), and the kernel sends up to
+// ucast_probes unicast ARP requests to the MAC address the entry has, one each retrans_time. An answer makes the entry
+// REACHABLE, none makes it FAILED; the state engine reads which it was with the next neighbor read. The entry keeps its
+// MAC address, and an entry that is not there (any more) is left alone: the operation can only make the kernel ask an
+// address it already knows on an interface of Chaos Gateway, never create an entry or change where one points.
+type NeighProbe struct {
+	Target
+	Entries []NeighProbeEntry `json:"entries"`
+}
+
+// NeighProbeEntry is one neighbor: an IPv4 address on an interface.
+type NeighProbeEntry struct {
+	Dev     string `json:"dev"`
+	Address string `json:"address"`
+}
+
+// MaxNeighProbes is the most entries one neigh_probe takes; a caller with more splits them.
+const MaxNeighProbes = 1024
+
 // Read queries kernel state through the standard tools.
 type Read struct {
 	Target
@@ -482,6 +503,7 @@ func (Sysctl) OpType() string            { return TypeSysctl }
 func (WireGuard) OpType() string         { return TypeWireGuard }
 func (Bird) OpType() string              { return TypeBird }
 func (ConntrackDelete) OpType() string   { return TypeConntrackDelete }
+func (NeighProbe) OpType() string        { return TypeNeighProbe }
 func (ServiceNS) OpType() string         { return TypeServiceNS }
 func (Read) OpType() string              { return TypeRead }
 
@@ -503,6 +525,10 @@ func (ServiceNS) Mutates() bool         { return true }
 func (ConntrackDelete) Mutates() bool   { return true }
 func (o Bird) Mutates() bool            { return o.Action == "apply" }
 func (Read) Mutates() bool              { return false }
+
+// NeighProbe changes no state the executor applies: the neighbor table is what the kernel learns, not configuration, so
+// a probe makes no new generation.
+func (NeighProbe) Mutates() bool { return false }
 
 // Envelope is the wire form of an operation: the type and the operation's own fields side by side.
 type envelope struct {
@@ -563,6 +589,8 @@ func Decode(data []byte) (Operation, error) {
 		op = &Bird{}
 	case TypeConntrackDelete:
 		op = &ConntrackDelete{}
+	case TypeNeighProbe:
+		op = &NeighProbe{}
 	case TypeServiceNS:
 		op = &ServiceNS{}
 	case TypeProbeNS:

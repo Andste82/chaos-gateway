@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -165,4 +166,28 @@ func TestAHubWithASlash30AndSeveralClients(t *testing.T) {
 	d.set(t, "10.99.0.1/30", "networks", idHub, "address")
 	d.set(t, obj(t, `{"name":"lab-rB","address":"10.99.0.3"}`), "networks", idHub, "clients", idNew)
 	wantError(t, d.validate(t), hub+"/clients/"+idNew+"/address", CodeOutsideSubnet)
+}
+
+// The probe interval of a network (issue #164): 0s turns the requests off, otherwise 10s to 1h.
+func TestProbeInterval(t *testing.T) {
+	runMutations(t, []mutation{
+		{"a probe interval below 10 s", func(t *testing.T, d doc) { d.set(t, obj(t, `{"probe_interval":"5s"}`), "networks", idIoT, "presence") }, iot + "/presence/probe_interval", CodeInvalidDuration},
+		{"a probe interval over an hour", func(t *testing.T, d doc) { d.set(t, obj(t, `{"probe_interval":"61m"}`), "networks", idIoT, "presence") }, iot + "/presence/probe_interval", CodeInvalidDuration},
+	})
+	for _, v := range []string{"0s", "10s", "45s", "1h"} {
+		d := baseDoc(t)
+		d.set(t, obj(t, `{"probe_interval":"`+v+`"}`), "networks", idIoT, "presence")
+		wantValid(t, d.validate(t))
+	}
+	raw, _ := json.Marshal(baseDoc(t))
+	cfg, err := DecodeConfiguration(raw, FormatJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ProbeInterval((*cfg.Networks)[idIoT]); got != DefaultProbeInterval {
+		t.Errorf("the probe interval of a network without the block is %v, want %v", got, DefaultProbeInterval)
+	}
+	if got := ProbeInterval((*cfg.Networks)[idHub]); got != 0 {
+		t.Errorf("the probe interval of a WireGuard network is %v, want none", got)
+	}
 }

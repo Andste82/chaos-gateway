@@ -26,6 +26,7 @@ func TestDecodeAcceptsEveryOperationType(t *testing.T) {
 		TypeProbeNS:           `{"type":"probe_ns","action":"ensure","name":"cgp-3a1f7c52","host_if":"pv3a1f7c52","bridge":"br-iot","mac":"02:28:b4:ce:f6:08","hostname":"probe-a"}`,
 		TypeProbeRun:          `{"type":"probe_run","probe":"cgp-3a1f7c52","kind":"echo","host":"203.0.113.10","port":7,"count":2000,"interval_us":10000,"settle_ms":3000}`,
 		TypeConntrackDelete:   `{"type":"conntrack_delete","namespace":"ns1","flows":[{"proto":"tcp","src":"10.10.0.31","dst":"203.0.113.10","sport":45566,"dport":8883},{"proto":"icmp","src":"10.10.0.31","dst":"203.0.113.10","icmp_type":8,"icmp_code":0,"icmp_id":4711}]}`,
+		TypeNeighProbe:        `{"type":"neigh_probe","namespace":"ns1","entries":[{"dev":"br-lan0","address":"10.10.0.31"},{"dev":"br-iot","address":"10.20.0.7"}]}`,
 		TypeSysctl:            `{"type":"sysctl","entries":[{"name":"ip_forward","value":1},{"name":"accept_ra","dev":"br-lan0","value":0},{"name":"disable_ipv6","dev":"lan0","value":1}]}`,
 	} {
 		op, err := Decode([]byte(in))

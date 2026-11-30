@@ -76,6 +76,11 @@ const dns = computed(() => {
   if (d?.static_entries?.length) parts.push(`${d.static_entries.length} static ${d.static_entries.length === 1 ? 'entry' : 'entries'}`);
   return parts.join(' · ');
 });
+/** Device presence (issue #164): when a quiet device gets an ARP request. */
+const presence = computed(() => {
+  const d = lan.value?.presence?.probe_interval ?? '45s';
+  return /^0+(\.0+)?[a-z]+$/.test(d) ? 'no ARP requests · offline 60 s after the last sign of life' : `ARP request after ${d} without a sign of life`;
+});
 // the ports as the draft has them, each with what the gateway knows of it (a port the draft adds has no status yet)
 const ports = computed(() =>
   (lan.value?.interfaces ?? []).map((i) => {
@@ -164,6 +169,8 @@ const exportOpen = computed({
       </template>
       <dt class="text-text-2">DNS</dt>
       <dd class="m-0">{{ dns }}</dd>
+      <dt class="text-text-2">Device presence</dt>
+      <dd class="m-0">{{ presence }}</dd>
       <dt class="text-text-2">Uplink</dt>
       <dd class="m-0">{{ lan.nat === false ? 'routed without masquerade' : 'masquerade' }}</dd>
       <template v-if="lan.routes?.length">

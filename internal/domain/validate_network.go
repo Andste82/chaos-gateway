@@ -193,6 +193,7 @@ func (v *validator) lan(n *NetInfo, ifaces *[]interfaceRef) {
 	}
 	v.dhcp(n, subnet, addr.Addr())
 	v.networkDNS(n)
+	v.presence(n)
 }
 
 func (v *validator) dhcp(n *NetInfo, subnet netip.Prefix, gateway netip.Addr) {

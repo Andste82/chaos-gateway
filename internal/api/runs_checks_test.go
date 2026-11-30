@@ -22,11 +22,12 @@ import (
 func checksGateway(t *testing.T) (g *gw, clk *clock.Fake, service string) {
 	t.Helper()
 	clk = clock.NewFake(time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC))
-	// a device is offline at the first observation without a sign of life: the engine's clock is the real one
+	// a device is offline at the first observation without a sign of life: the engine's clock is the real one, and the
+	// network asks no quiet device (issue #164), which would keep it online until it failed to answer
 	g = newGW(t, func(o *options) { o.apiClock, o.offlineAfter = clk, time.Nanosecond })
 	g.finishSetup()
 	id := g.mustPatch(map[string]any{
-		"networks": map[string]any{iotID: map[string]any{"dhcp": map[string]any{"lease_time": "10m"}}},
+		"networks": map[string]any{iotID: map[string]any{"dhcp": map[string]any{"lease_time": "10m"}, "presence": map[string]any{"probe_interval": "0s"}}},
 		"devices":  map[string]any{espID: map[string]any{"name": "esp32-42", "network": iotID, "identifiers": map[string]any{"macs": []any{"02:00:00:00:00:31"}}}},
 	})
 	if r := g.apply(id); r.Status != 200 {

@@ -120,6 +120,24 @@ describe('the network form (P3-M14-01)', () => {
     expect(networkChanges({ ...lan, ntp: { enabled: false } }, lan)).toEqual([{ field: 'NTP', from: 'off', to: '—' }]);
   });
 
+  it('the probe interval of device presence: empty is the default, 0s asks no device, otherwise 10s to 1h (issue #164)', () => {
+    const f = { ...emptyNetworkForm('lan', '10.30.0.1/24'), name: 'cams', ports: ['eth5'] };
+    expect(f.probeInterval).toBe('');
+    expect((networkFromForm(f) as LanNetwork).presence).toBeUndefined();
+    const set = networkFromForm({ ...f, probeInterval: '2m' }) as LanNetwork;
+    expect(set.presence).toEqual({ probe_interval: '2m' });
+    expect(acceptedBySpec('e1000000-0000-4000-8000-000000000001', set)).toBeUndefined();
+    expect(formFromNetwork(set).probeInterval).toBe('2m');
+    expect(networkFromForm(formFromNetwork(set), set)).toEqual(set);
+    for (const ok of ['0s', '10s', '45s', '1h']) expect(networkFormErrors({ ...f, probeInterval: ok }, ctx).probeInterval).toBeUndefined();
+    for (const bad of ['5s', '61m', 'soon', '-10s']) expect(networkFormErrors({ ...f, probeInterval: bad }, ctx).probeInterval).toMatch(/10s to 1h/);
+    expect(advancedFields('lan')).toContain('probeInterval');
+    expect(networkFieldOf('presence/probe_interval')).toBe('probeInterval');
+    const lan: LanNetwork = { type: 'lan', name: 'IoT', address: '10.10.0.1/24', interfaces: [{ name: 'eth3' }], dhcp: {} };
+    expect(networkChanges(lan, { ...lan, presence: { probe_interval: '2m' } })).toEqual([{ field: 'Device presence', from: '—', to: 'probe after 2m' }]);
+    expect(networkChanges(lan, { ...lan, presence: { probe_interval: '0s' } })).toEqual([{ field: 'Device presence', from: '—', to: 'no probes' }]);
+  });
+
   it('says under each field what is wrong', () => {
     const f = {
       ...emptyNetworkForm('lan', '10.10.0.9/24'),

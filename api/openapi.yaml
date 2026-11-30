@@ -2949,6 +2949,7 @@ components:
         dhcp: {$ref: '#/components/schemas/DhcpScope'}
         dns: {$ref: '#/components/schemas/NetworkDns'}
         ntp: {$ref: '#/components/schemas/NetworkNtp'}
+        presence: {$ref: '#/components/schemas/NetworkPresence'}
         routes:
           type: array
           description: Downstream routes for devices behind another router in this network.
@@ -3071,6 +3072,24 @@ components:
             routers is not redirected. The traffic of a scope with an active time fault is redirected whether or not this is
             set (a time fault must not silently miss a device with a hardcoded server, plan Q3); this setting only decides
             about redirecting without a fault. A network without the service namespace cannot redirect: the preview warns.
+
+    NetworkPresence:
+      type: object
+      description: |
+        How the gateway tells whether the network's devices are there (plan §2.3, issue #164). A network without the block has
+        the defaults.
+      properties:
+        probe_interval:
+          allOf: [{$ref: '#/components/schemas/Duration'}]
+          default: 45s
+          description: |
+            How long a device may be quiet before the gateway asks for it. A device that gave no sign of life for this long
+            and has an entry in the gateway's neighbor table gets one ARP request from the gateway (the kernel sends up to
+            three unicast requests, one a second): an answer is a sign of life, no answer makes the device offline a few
+            seconds later. A device that gives signs of life on its own is never asked. A device the gateway cannot ask
+            (one behind a router of the network, known by its address only) is offline after this interval and 30 s more,
+            or after 60 s when that is longer. `0s` turns the requests off: every device of the network is then offline
+            60 s after its last sign of life. Allowed are `0s` and 10s to 1h.
 
     WireGuardNetwork:
       type: object
@@ -5550,10 +5569,14 @@ components:
         online:
           type: boolean
           description: >-
-            The device gave a sign of life within the last 60 s (last_seen): a confirmed (REACHABLE) neighbor entry, traffic
-            it sent on a tracked connection, a new or renewed DHCP lease, or a WireGuard handshake younger than 3 min. A
-            connection that only exists, or an existing lease, does not count. It turns online at the first sign of life
-            and offline 60 s after the last one; device_online and device_offline are sent on these transitions.
+            The device gave a sign of life lately (last_seen): a confirmed (REACHABLE) neighbor entry, traffic it sent on a
+            tracked connection, a new or renewed DHCP lease, a WireGuard handshake younger than 3 min, or an answer to the
+            ARP request the gateway sends a device that has been quiet for the probe interval of its network
+            (`presence.probe_interval`, 45 s by default). A connection that only exists, or an existing lease, does not
+            count. It turns online at the first sign of life and offline when the device does not answer that request
+            (a few seconds after it), or, for a device the gateway cannot ask or with the requests turned off, 60 s after
+            its last sign of life (the probe interval and 30 s more when that is longer); device_online and
+            device_offline are sent on these transitions.
         last_seen:
           type: string
           format: date-time

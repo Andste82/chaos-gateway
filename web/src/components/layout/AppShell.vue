@@ -3,6 +3,12 @@
 // must handle above it — safe mode (red, full width), offline (live data greyed out with the time
 // it was last updated) and commit-confirm (orange countdown with Confirm and Roll back now). The
 // event stream lives as long as the shell.
+//
+// One scroll container (issue #165): the shell fills the visible height of the window (dvh, so a
+// mobile browser's address bar does not add a scroll of the document) and only <main> scrolls the
+// page. The shell and <main> are positioned, so an absolutely positioned element of a page (the
+// sr-only texts of tables, chart overlays) is laid out in them and scrolls with the page, instead
+// of in the document, which it would make scroll as well.
 import { useQueryClient } from '@tanstack/vue-query';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { errorMessage } from '../../api/fetcher';
@@ -72,7 +78,7 @@ function expired() {
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-bg">
+  <div class="relative flex h-dvh overflow-hidden bg-bg">
     <SidebarNav />
     <div class="flex min-w-0 flex-1 flex-col">
       <AppBanner v-if="state.data.value?.safe_mode" kind="safe-mode" title="Safe mode: forwarding is disabled.">
@@ -100,7 +106,7 @@ function expired() {
         </button>
       </CountdownBanner>
       <main
-        class="flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-8 py-6"
+        class="relative flex min-h-0 flex-1 flex-col gap-5 overflow-auto px-8 py-6"
         :class="{ stale: connection.offline }"
         data-testid="page"
       >

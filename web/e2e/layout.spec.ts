@@ -1,0 +1,77 @@
+import { expect, test, type Page } from '@playwright/test';
+import { ESP32, MockGateway, manyDevices, withForwards, withNetworks, withProbes, withRules, withScenarios } from './mock';
+
+// Issue #165: a page has one vertical scrollbar, the one of <main>. No view scrolls a part of the
+// page on its own, and the document itself does not scroll (an absolutely positioned element of a
+// page used to be laid out in the document and made it scroll too) — on a desktop window and a
+// phone-sized one, with a long list, a banner and the bar of unapplied changes.
+
+/** The elements that scroll (data-testid or tag) or cut off their content, "document" when the document scrolls. */
+function scrollers(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const doc = document.scrollingElement!;
+    if (doc.scrollHeight > doc.clientHeight || doc.scrollWidth > doc.clientWidth) out.push('document');
+    for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+      if (el.closest('nav') || el.closest('[role="dialog"]')) continue;
+      const s = getComputedStyle(el);
+      const name = el.dataset.testid ?? el.tagName.toLowerCase();
+      if (['auto', 'scroll'].includes(s.overflowY) && el.scrollHeight > el.clientHeight + 1) out.push(name);
+      // nothing is cut off at the bottom where no scrollbar reaches it
+      if (['hidden', 'clip'].includes(s.overflowY) && el.clientHeight > 50 && el.scrollHeight > el.clientHeight + 1) out.push(`clipped ${name}`);
+    }
+    return out;
+  });
+}
+
+async function expectOneScrollbar(page: Page, where: string) {
+  // the page has rendered (lazy view, queries) before it is measured
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByText(/^Loading/)).toHaveCount(0);
+  const found = await scrollers(page);
+  expect(
+    found.filter((s) => s !== 'page'),
+    `${where}: ${found.join(', ')}`,
+  ).toEqual([]);
+}
+
+const nav = ['Overview', 'Devices', 'Flows', 'Networks', 'Access rules', 'Faults', 'Profiles', 'Scenarios', 'Captures', 'Interception', 'Diagnostics'];
+const direct = [`/devices/${ESP32}`, '/networks/routing', '/linux'];
+
+for (const [width, height] of [
+  [1280, 800],
+  [390, 844],
+]) {
+  test(`one vertical scrollbar on every page at ${width}×${height} (issue #165)`, async ({ page }) => {
+    const gw = withProbes(withForwards(withScenarios(withNetworks(withRules(MockGateway.sample())))));
+    gw.devices = [...gw.devices, ...manyDevices(80)];
+    gw.state = { ...gw.state, safe_mode: true, safe_mode_reason: 'revision 42 failed to apply' };
+    await page.setViewportSize({ width, height });
+    await gw.install(page);
+
+    for (const path of direct) {
+      await page.goto(path);
+      await expect(page.getByTestId('banner-safe-mode')).toBeVisible();
+      await expectOneScrollbar(page, path);
+    }
+
+    // a change in the draft, kept while the app navigates
+    await page.goto('/rules');
+    const ruleSwitch = page.getByRole('switch', { name: 'Enable rule no-dot' });
+    await ruleSwitch.click();
+    await expect(ruleSwitch).toHaveAttribute('aria-checked', 'false');
+    await expect(page.getByTestId('unapplied-bar')).toBeVisible();
+    for (const label of nav) {
+      await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: label, exact: true }).click();
+      await expect(page.getByTestId('unapplied-bar')).toBeVisible();
+      await expectOneScrollbar(page, label);
+    }
+
+    // the long device list scrolls with the page, its head stays in view
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Devices', exact: true }).click();
+    await expect(page.getByTestId('device-row')).toHaveCount(gw.devices.length);
+    await page.getByTestId('page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    await expect(page.getByTestId('device-row').last()).toBeInViewport();
+    await expect(page.getByRole('columnheader', { name: 'Name' })).toBeInViewport();
+  });
+}

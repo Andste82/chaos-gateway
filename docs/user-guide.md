@@ -98,8 +98,9 @@ A device is **online** while it gives signs of life: its traffic, a DHCP lease o
 for a WireGuard client a recent handshake. A device that has been quiet for the **probe interval** of its network (45 s by default,
 *Device presence* in the network's settings) gets one ARP request from the gateway: a device that is there answers it, even when it
 sends nothing else, and stays online; one that does not answer is offline a few seconds later. A device that talks on its own is never
-asked. A probe interval of `0s` turns the requests off; a device is then offline 60 s after its last sign of life, as is a device the
-gateway cannot ask (one behind a router in the network). A device whose network adapter sleeps and does not answer ARP (some phones on
+asked. A probe interval of `0s` turns the requests off; a device is then offline 60 s after its last sign of life. A device the
+gateway cannot ask (one behind a router in the network) is offline after the probe interval and 30 s more, but not before 60 s (75 s
+with the default interval). A device whose network adapter sleeps and does not answer ARP (some phones on
 WiFi) is better served by a longer interval.
 
 The device page shows the identity, the faults in force with their parameters, the packets they affected and the time left, the path

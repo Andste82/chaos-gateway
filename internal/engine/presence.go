@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -134,7 +136,7 @@ func (e *Engine) probeQuiet(ctx context.Context, snap *Snapshot, neighbors []dom
 	}
 	known := make(map[string]bool, len(snap.Devices))
 	var entries []executor.NeighProbeEntry
-	var asked []string
+	var owners []string // the device of each entry
 	for _, d := range snap.Devices {
 		known[d.ID] = true
 		interval := intervals[d.Network]
@@ -149,18 +151,16 @@ func (e *Engine) probeQuiet(ctx context.Context, snap *Snapshot, neighbors []dom
 		if st.done.After(d.LastSeen) || (st.tried.After(d.LastSeen) && at.Sub(st.tried) < probeRetry) {
 			continue // asked in this quiet spell, or the request is still on its way
 		}
-		var mine []executor.NeighProbeEntry
-		for _, n := range probeEntries(d.Addresses, d.MACs, neighbors) {
-			if n.Stale { // a confirmed entry is a sign of life already
-				mine = append(mine, executor.NeighProbeEntry{Dev: n.Interface, Address: n.IP.String()})
+		n := len(entries)
+		for _, nb := range probeEntries(d.Addresses, d.MACs, neighbors) {
+			if nb.Stale { // a confirmed entry is a sign of life already
+				entries = append(entries, executor.NeighProbeEntry{Dev: nb.Interface, Address: nb.IP.String()})
+				owners = append(owners, d.ID)
 			}
 		}
-		if len(mine) == 0 {
-			continue
+		if len(entries) > n {
+			st.tried = at
 		}
-		st.tried = at
-		entries = append(entries, mine...)
-		asked = append(asked, d.ID)
 	}
 	for id := range p.probes {
 		if !known[id] {
@@ -177,14 +177,17 @@ func (e *Engine) probeQuiet(ctx context.Context, snap *Snapshot, neighbors []dom
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
-			e.runProbes(ctx, entries, asked)
+			e.runProbes(ctx, entries, owners)
 		}()
 	}
 	return out
 }
 
-// runProbes hands the probes to the executor and records when they reached the kernel.
-func (e *Engine) runProbes(ctx context.Context, entries []executor.NeighProbeEntry, devices []string) {
+// runProbes hands the probes to the executor and records when they reached the kernel: for a device of which the kernel
+// put at least one entry into PROBE. An entry it refused was gone or had no MAC address to ask any more (NeighProbeResult),
+// so no request went out for it; a device with only such entries was not asked, and the tracker goes by its last sign of
+// life and a FAILED entry instead.
+func (e *Engine) runProbes(ctx context.Context, entries []executor.NeighProbeEntry, owners []string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeExecTimeout)
 	defer cancel()
 	go func() {
@@ -196,17 +199,28 @@ func (e *Engine) runProbes(ctx context.Context, entries []executor.NeighProbeEnt
 		}
 	}()
 	ns := executor.Target{NS: e.cfg.Namespace}
+	asked := map[string]bool{}
 	for start := 0; start < len(entries); start += executor.MaxNeighProbes {
 		end := min(start+executor.MaxNeighProbes, len(entries))
-		if _, err := e.cfg.Exec.Do(ctx, &executor.NeighProbe{Target: ns, Entries: entries[start:end]}); err != nil {
-			e.cfg.Log.Warn("cannot probe quiet devices", "devices", len(devices), "error", err)
-			return // tried stays: the observation asks again after probeRetry
+		out, err := e.cfg.Exec.Do(ctx, &executor.NeighProbe{Target: ns, Entries: entries[start:end]})
+		var res executor.NeighProbeResult
+		if err == nil && len(out.Data) == 1 {
+			err = json.Unmarshal(out.Data[0], &res)
+		}
+		if err != nil {
+			e.cfg.Log.Warn("cannot probe quiet devices", "entries", end-start, "error", err)
+			continue // tried stays: the observation asks again after probeRetry
+		}
+		for i := start; i < end; i++ {
+			if !slices.Contains(res.Missed, i-start) {
+				asked[owners[i]] = true
+			}
 		}
 	}
 	done := e.cfg.Clock.Now()
 	p := &e.presence
 	p.mu.Lock()
-	for _, id := range devices {
+	for id := range asked {
 		if st := p.probes[id]; st != nil {
 			st.done = done
 		}

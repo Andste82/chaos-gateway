@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1066,7 +1067,10 @@ func (k *Kernel) ipBatch(c executor.Command, lines []string) (executor.Result, e
 			msg = "Object \"" + f[0] + "\" is unknown"
 		}
 		if msg != "" {
-			stderr.WriteString("RTNETLINK answers: " + msg + "\n")
+			if !strings.HasPrefix(msg, "Error: ") { // the kernel's own message (extack) is printed as it is
+				msg = "RTNETLINK answers: " + msg
+			}
+			stderr.WriteString(msg + "\n")
 			fmt.Fprintf(&stderr, "Command failed -:%d\n", i+1)
 			exit = 1
 			if !force {
@@ -1078,18 +1082,23 @@ func (k *Kernel) ipBatch(c executor.Command, lines []string) (executor.Result, e
 }
 
 // batchNeigh is `neigh change ADDR dev DEV nud probe` (the executor's neigh_probe): the entry goes to PROBE and keeps its
-// MAC address, and the probe is recorded (NeighborProbes); an entry that is not there is refused as the kernel does.
+// MAC address, and the probe is recorded (NeighborProbes). As the kernel does, it refuses an entry that is not there,
+// and one without a MAC address to ask (FAILED, INCOMPLETE: `change` without lladdr needs a valid entry).
 // What the device answers is up to the test (SetNeighbors).
 func (k *Kernel) batchNeigh(f []string) string {
 	if len(f) != 6 || f[0] != "change" || f[2] != "dev" || f[4] != "nud" || f[5] != "probe" {
 		return "Invalid argument"
 	}
 	for i, n := range k.neighbors {
-		if n.Dst == f[1] && n.Dev == f[3] && n.LLAddr != "" {
-			k.neighbors[i].State = []string{"PROBE"}
-			k.neighProbes = append(k.neighProbes, f[3]+" "+f[1])
-			return ""
+		if n.Dst != f[1] || n.Dev != f[3] {
+			continue
 		}
+		if n.LLAddr == "" || slices.ContainsFunc(n.State, func(s string) bool { return s == "FAILED" || s == "INCOMPLETE" }) {
+			return "Error: No link layer address given."
+		}
+		k.neighbors[i].State = []string{"PROBE"}
+		k.neighProbes = append(k.neighProbes, f[3]+" "+f[1])
+		return ""
 	}
 	return "No such file or directory"
 }

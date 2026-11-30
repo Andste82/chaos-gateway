@@ -420,6 +420,13 @@ type NeighProbeEntry struct {
 // MaxNeighProbes is the most entries one neigh_probe takes; a caller with more splits them.
 const MaxNeighProbes = 1024
 
+// NeighProbeResult is the data of a neigh_probe: the entries the kernel did not put into PROBE, by their index in
+// Entries. Such an entry was gone (removed by the garbage collector) or not valid (FAILED or INCOMPLETE: the kernel has no
+// MAC address to ask) when the request ran, so no ARP request was sent for it.
+type NeighProbeResult struct {
+	Missed []int `json:"missed,omitempty"`
+}
+
 // Read queries kernel state through the standard tools.
 type Read struct {
 	Target

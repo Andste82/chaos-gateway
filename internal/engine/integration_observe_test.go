@@ -670,3 +670,57 @@ while True:
 		t.Errorf("A came online again after the unplug: %v", evs)
 	}
 }
+
+// Issue #164, review of PR #168: a silent device that is unplugged is offline after the gateway's own probe. In the
+// test above the server's answers make the kernel ask for A itself, so its entry is FAILED before the probe interval;
+// here nothing is sent to device C after its one ping, its entry goes STALE on its own, and only the gateway's
+// neigh_probe can find out that C is gone. C must stay online for the probe interval after its last sign of life (no
+// one else asked), go offline within ProbeAnswer and a poll after it, and its entry must be FAILED then.
+func TestASilentDeviceThatIsUnpluggedIsOfflineAfterTheGatewaysProbeOnTheRealKernel(t *testing.T) {
+	const interval = 10 * time.Second
+	b := newObsBed(t, 0, withProbeIntervals("10s"))
+	b.top.C.Must("ping", "-c", "1", "-W", "2", testbed.LAN1Gateway)
+	b.waitOnline(flDevC, 15*time.Second)
+	unplug := time.Now()
+	b.top.C.Must("ip", "link", "set", "eth0", "down")
+	dev, state := b.neighborOf(testbed.ClientCAddr)
+	lateEvidence := obsConntrackFallback
+	if strings.Contains(state, "REACHABLE") {
+		lateEvidence = max(lateEvidence, b.longestReachable(dev))
+	}
+	slack := 3 * time.Second
+	if !testbed.Accurate() {
+		slack = 10 * time.Second
+	}
+
+	var offline time.Time
+	deadline := unplug.Add(lateEvidence + interval + engine.ProbeAnswer + slack + 5*time.Second)
+	for time.Now().Before(deadline) {
+		if evs := b.eventsOf(flDevC, engine.EventDeviceOffline, unplug); len(evs) > 0 {
+			offline = evs[0].Time
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	after := b.device(flDevC)
+	dev2, state2 := b.neighborOf(testbed.ClientCAddr)
+	if offline.IsZero() {
+		t.Fatalf("C is not offline %v after the unplug (probe interval %v, signs of life up to %v after the unplug): %+v; neighbor entry %s on %s",
+			time.Since(unplug).Round(time.Second), interval, lateEvidence, after, state2, dev2)
+	}
+	t.Logf("offline %v after the unplug, %v after the last sign of life, which was %v after the unplug; neighbor entry %s on %s at the unplug, %s on %s now",
+		offline.Sub(unplug).Round(time.Millisecond), offline.Sub(after.LastSeen).Round(time.Millisecond), after.LastSeen.Sub(unplug).Round(time.Millisecond), state, dev, state2, dev2)
+	if after.Online {
+		t.Errorf("the offline event was sent, but the state says online: %+v", after)
+	}
+	if !strings.Contains(state2, "FAILED") && state2 != "none" {
+		t.Errorf("the gateway's entry of C is %s after C went offline: the probe did not run, or was answered", state2)
+	}
+	m := testbed.Measure(t, "C, silent and unplugged, probe interval 10 s")
+	if err := m.Duration("", "offline after the last sign of life", offline.Sub(after.LastSeen), interval, interval, interval+engine.ProbeAnswer+slack); err != nil {
+		t.Error(err)
+	}
+	if evs := b.eventsOf(flDevC, engine.EventDeviceOnline, unplug); len(evs) > 0 {
+		t.Errorf("C came online again after the unplug: %v", evs)
+	}
+}

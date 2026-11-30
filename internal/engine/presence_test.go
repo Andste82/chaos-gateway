@@ -138,6 +138,37 @@ func TestADeviceThatDoesNotAnswerIsOfflineSoonAfterItWasAsked(t *testing.T) {
 	}
 }
 
+// The kernel asks on its own when the gateway has something to send to a device (a server's answer to a device that was
+// just unplugged): its entry is FAILED before the probe interval is over, and gone from the readings. That is an
+// unanswered probe too: the device is offline at the probe interval, not after the 60 s of a device the gateway cannot
+// ask (the level 1 run of PR #168 found this).
+func TestADeviceWhoseEntryTheKernelFailedIsOfflineAtTheProbeInterval(t *testing.T) {
+	h := presenceHarness(t, withProbeInterval("20s"))
+	h.clk.Advance(5 * time.Second)
+	h.k.SetNeighbors([]linux.Neighbor{failedNeighbor("10.10.0.31")})
+	h.observe()
+	h.clk.Advance(14 * time.Second)
+	h.observe()
+	if d := h.device(devID); !d.Online {
+		t.Errorf("offline before the probe interval: %+v", d)
+	}
+	h.clk.Advance(time.Second)
+	h.observe()
+	if d := h.device(devID); d.Online {
+		t.Errorf("online at the probe interval although the kernel got no answer: %+v", d)
+	}
+	if p := h.k.NeighborProbes(); len(p) != 0 {
+		t.Errorf("a failed entry was probed: %v", p)
+	}
+	// it comes back: online at once
+	h.k.SetNeighbors([]linux.Neighbor{neighbor("10.10.0.31", macCfg)})
+	h.clk.Advance(time.Second)
+	h.observe()
+	if d := h.device(devID); !d.Online {
+		t.Errorf("offline after it came back: %+v", d)
+	}
+}
+
 // A probe that does not reach the kernel (the executor refuses it) is asked for again, and the device stays online for
 // probeTimeout past the probe interval, then is offline.
 func TestADeviceWhoseProbeFailsIsOfflineAfterTheProbeTimeout(t *testing.T) {

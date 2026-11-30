@@ -1063,7 +1063,10 @@ whose second ask crossed a second boundary.
   `presence.go`): the observation (`probeQuiet`) asks the executor for a `neigh_probe` of the stale neighbor
   entries of each device that was online and has been quiet for the probe interval, beside the reading (the
   operation waits in the executor's writer queue, the reading does not), and hands the tracker when each
-  probe reached the kernel (`observation.Probed`); `tracker.onlineAt` decides with it. `ObserveNow` waits for
+  probe reached the kernel (`observation.Probed`), and the addresses whose entry the kernel failed on its own
+  (`observation.Failed`), which the tracker keeps with the device's network until its next sign of life
+  (`tracker.failed`: a device without a lease or fixed IP loses the address and the network with the entry);
+  `tracker.onlineAt` decides with them. `ObserveNow` waits for
   the probes its reading asked for, so a test on the fake clock sees them in the next reading; the kernel
   simulator records them (`NeighborProbes`) and puts the entry into PROBE, and the test decides what the
   device answers (`SetNeighbors`). The tracker keeps each connection's

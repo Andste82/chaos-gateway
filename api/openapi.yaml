@@ -3086,7 +3086,9 @@ components:
             How long a device may be quiet before the gateway asks for it. A device that gave no sign of life for this long
             and has an entry in the gateway's neighbor table gets one ARP request from the gateway (the kernel sends up to
             three unicast requests, one a second): an answer is a sign of life, no answer makes the device offline a few
-            seconds later. A device that gives signs of life on its own is never asked. A device the gateway cannot ask
+            seconds later. A device whose entry the kernel already found FAILED (it asked on its own, because the gateway
+            had something to send to it) is not asked again and is offline at the interval. A device that gives signs
+            of life on its own is never asked. A device the gateway cannot ask
             (one behind a router of the network, known by its address only) is offline after this interval and 30 s more,
             or after 60 s when that is longer. `0s` turns the requests off: every device of the network is then offline
             60 s after its last sign of life. Allowed are `0s` and 10s to 1h.

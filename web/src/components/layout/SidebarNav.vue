@@ -39,7 +39,7 @@ async function logout() {
 </script>
 
 <template>
-  <nav aria-label="Main" class="flex w-[232px] shrink-0 flex-col gap-0.5 border-r border-[#1e252e] bg-sidebar px-3 py-5">
+  <nav aria-label="Main" class="flex w-[232px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-[#1e252e] bg-sidebar px-3 py-5">
     <div class="flex items-center gap-2.5 px-2.5 pt-1 pb-5">
       <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="#FFA24C" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="1.5" y="1.5" width="19" height="19" rx="4" />

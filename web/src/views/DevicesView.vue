@@ -142,7 +142,11 @@ const cols = 'grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170p
     <SegmentedControl v-model="filter" :options="chips" label="Filter" variant="chips" />
   </div>
 
-  <section aria-label="Device list" class="card min-h-0 flex-1 overflow-hidden p-0" data-testid="device-list">
+  <!-- the page scrolls, not the list (issue #165): the list is as tall as its rows, its head stays at
+       the top of the page while the rows scroll under it, and a window narrower than the columns
+       scrolls the page sideways (overflow-clip rounds the corners without a scroll container of its
+       own, which would hold the sticky head) -->
+  <section aria-label="Device list" class="card min-w-fit overflow-clip p-0" data-testid="device-list">
     <p v-if="devices.isLoading.value" class="m-0 p-4 text-sm text-text-2" role="status">Loading devices…</p>
     <div v-else-if="devicesError" class="p-4">
       <LoadError :error="devicesError" what="The devices are not loaded" :retry="devices.refetch" />
@@ -152,8 +156,8 @@ const cols = 'grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170p
         <RouterLink to="/networks" class="btn btn-primary">Check the test networks</RouterLink>
       </EmptyState>
     </div>
-    <div v-else role="table" aria-label="Devices" :aria-rowcount="rows.length + 1" class="flex h-full flex-col">
-      <div role="row" class="data-head grid h-10 items-center gap-3 px-4" :class="cols">
+    <div v-else role="table" aria-label="Devices" :aria-rowcount="rows.length + 1">
+      <div role="row" class="data-head sticky top-0 z-10 grid h-10 items-center gap-3 bg-surface px-4" :class="cols">
         <span role="columnheader">Name</span>
         <span role="columnheader">IP</span>
         <span role="columnheader">MAC</span>
@@ -163,7 +167,7 @@ const cols = 'grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170p
         <span role="columnheader">Status</span>
         <span role="columnheader"><span class="sr-only">Actions</span></span>
       </div>
-      <div class="flex-1 overflow-auto">
+      <div>
         <div
           v-for="d in rows"
           :key="d.id"

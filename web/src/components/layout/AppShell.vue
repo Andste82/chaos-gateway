@@ -5,10 +5,10 @@
 // event stream lives as long as the shell.
 //
 // One scroll container (issue #165): the shell fills the visible height of the window (dvh, so a
-// mobile browser's address bar does not add a scroll of the document) and only <main> scrolls the
-// page. The shell and <main> are positioned, so an absolutely positioned element of a page (the
-// sr-only texts of tables, chart overlays) is laid out in them and scrolls with the page, instead
-// of in the document, which it would make scroll as well.
+// mobile browser's address bar does not add a scroll of the document; vh where dvh is not known)
+// and only <main> scrolls the page. The shell and <main> are positioned, so an absolutely
+// positioned element of a page (the sr-only texts of tables, chart overlays) is laid out in them
+// and scrolls with the page, instead of in the document, which it would make scroll as well.
 import { useQueryClient } from '@tanstack/vue-query';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { errorMessage } from '../../api/fetcher';
@@ -78,7 +78,7 @@ function expired() {
 </script>
 
 <template>
-  <div class="relative flex h-dvh overflow-hidden bg-bg">
+  <div class="relative flex h-screen overflow-hidden bg-bg supports-[height:100dvh]:h-dvh">
     <SidebarNav />
     <div class="flex min-w-0 flex-1 flex-col">
       <AppBanner v-if="state.data.value?.safe_mode" kind="safe-mode" title="Safe mode: forwarding is disabled.">

@@ -28,11 +28,15 @@ async function expectOneScrollbar(page: Page, where: string) {
   // the page has rendered (lazy view, queries) before it is measured
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByText(/^Loading/)).toHaveCount(0);
-  const found = await scrollers(page);
-  expect(
-    found.filter((s) => s !== 'page'),
-    `${where}: ${found.join(', ')}`,
-  ).toEqual([]);
+  // and again a moment later, when what loads after the first data (charts, other queries) is there
+  for (const wait of [0, 500]) {
+    await page.waitForTimeout(wait);
+    const found = await scrollers(page);
+    expect(
+      found.filter((s) => s !== 'page'),
+      `${where}: ${found.join(', ')}`,
+    ).toEqual([]);
+  }
 }
 
 const nav = ['Overview', 'Devices', 'Flows', 'Networks', 'Access rules', 'Faults', 'Profiles', 'Scenarios', 'Captures', 'Interception', 'Diagnostics'];
@@ -67,11 +71,26 @@ for (const [width, height] of [
       await expectOneScrollbar(page, label);
     }
 
-    // the long device list scrolls with the page, its head stays in view
+    // the long device list scrolls with the page, its head stays at the top edge of the page, and a
+    // control of a row that gets the focus scrolls into view below the head, not under it
     await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Devices', exact: true }).click();
     await expect(page.getByTestId('device-row')).toHaveCount(gw.devices.length);
-    await page.getByTestId('page').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+    const main = page.getByTestId('page');
+    await main.evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await expect(page.getByTestId('device-row').last()).toBeInViewport();
-    await expect(page.getByRole('columnheader', { name: 'Name' })).toBeInViewport();
+    const head = page.getByRole('row').filter({ has: page.getByRole('columnheader', { name: 'Name' }) });
+    const top = (await main.boundingBox())!.y;
+    await expect.poll(async () => (await head.boundingBox())!.y).toBeCloseTo(top, 0);
+    // as the keyboard does it (Shift+Tab up the list): scrolled only as far as needed, so to the top
+    const link = page.getByTestId('device-name').nth(10);
+    await link.evaluate((el) => el.scrollIntoView({ block: 'nearest' }));
+    const headBottom = (await head.boundingBox())!.y + (await head.boundingBox())!.height;
+    await expect.poll(async () => (await link.boundingBox())!.y).toBeGreaterThanOrEqual(headBottom);
+
+    // the offline banner too takes height from the page, not from the window
+    gw.unreachable = true;
+    await page.evaluate(() => (window as unknown as { __sse: { fail: () => void } }).__sse.fail());
+    await expect(page.getByTestId('banner-offline')).toBeVisible();
+    await expectOneScrollbar(page, 'Devices offline');
   });
 }

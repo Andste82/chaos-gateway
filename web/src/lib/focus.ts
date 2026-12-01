@@ -32,18 +32,25 @@ export function returnFocus(opener: HTMLElement | null): void {
 /**
  * The open and close handlers of a dialog's focus scope (Reka's DialogContent @open-auto-focus and
  * @close-auto-focus): remember who opened it, and return the focus on close as returnFocus says.
+ * `selector`, read when the dialog opens: the element it names takes the focus instead of the opener (a
+ * dialog that opened by itself, with no control that opened it: the configuration of a client just
+ * added, #167), or the start of the page when that element is gone.
  */
-export function useFocusReturn() {
+export function useFocusReturn(selector?: () => string | undefined) {
   let opener: HTMLElement | null = null;
+  let named: string | undefined;
   return {
     onOpen() {
       const a = document.activeElement;
       opener = a instanceof HTMLElement && a !== document.body ? a : null;
+      named = selector?.();
     },
     onClose(e: Event) {
       e.preventDefault();
-      const target = opener;
+      const from = opener;
+      const sel = named;
       opener = null;
+      named = undefined;
       // after the dialog is gone and the page under it updated (Reka focuses in a timeout, too); when
       // something took the focus meanwhile (the user clicked or tabbed on), it stays there, and so
       // when a swap the user just made (Undo) is about to place it
@@ -51,7 +58,7 @@ export function useFocusReturn() {
         if (swapsPending > 0) return;
         const a = document.activeElement;
         if (a instanceof HTMLElement && a !== document.body && a.isConnected && !a.closest('[role="dialog"]')) return;
-        returnFocus(target);
+        returnFocus(sel ? document.querySelector<HTMLElement>(sel) : from);
       });
     },
   };

@@ -53,6 +53,8 @@ const taken = computed(() => {
   for (const d of Object.values(draft.baseConfig?.devices ?? {})) names.add(d.name);
   for (const d of Object.values(draft.devices)) if (d) names.add(d.name);
   for (const [id, p] of Object.entries(draft.effectiveProbes)) if (id !== props.probe) names.add(p.name);
+  // the clients as the draft has them: a client the draft renames (#167) or adds is not in the device views yet
+  for (const [hub, n] of Object.entries(draft.effectiveNetworks)) if (n.type === 'wireguard') for (const c of Object.values(draft.effectiveClients(hub))) names.add(c.name);
   return [...names];
 });
 

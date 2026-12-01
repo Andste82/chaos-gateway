@@ -2,7 +2,7 @@
 // subnets, the proposal of the next free tunnel address of a hub (computed here, M14), the add-client
 // form with its checks, and the access matrix: the policy of a pair of networks, a toggle that keeps
 // the configuration's entries minimal, and its changes in words.
-import type { DhcpPool, MatrixEndpoint, MatrixEntry, MatrixEntryPolicy, NetworkView, WireGuardClient, WireGuardNetwork } from '../api/generated/model';
+import type { Configuration, DhcpPool, MatrixEndpoint, MatrixEntry, MatrixEntryPolicy, NetworkView, WireGuardClient, WireGuardNetwork } from '../api/generated/model';
 import {
   completeSetupBodyConfigurationOneNetworksTwoClientsClientNetworksItemRegExp as cidrRegExp,
   completeSetupBodyConfigurationOneNetworksTwoClientsKeepaliveOneRegExp as durationRegExp,
@@ -213,17 +213,85 @@ function list(text: string): string[] {
     .filter(Boolean);
 }
 
+/**
+ * The problem of a client's name, as the add-client and the rename dialog check it (plan §2.17 "Validation", #167):
+ * required, the pattern of a name, a name a device, client or probe has (one namespace, ignoring case), and the DNS
+ * name it gives in the hub's domain (`clientDnsNameError`); undefined for a good name.
+ */
+export function clientNameError(name: string, ctx: Pick<ClientContext, 'takenNames' | 'domain' | 'dnsLabels'>): string | undefined {
+  const n = name.trim();
+  if (!n) return 'A name is required.';
+  if (!new RegExp(nameRegExp).test(n)) return 'Letters, digits, dot, dash and underscore; it starts with a letter or digit (at most 63).';
+  if (ctx.takenNames.includes(n.toLowerCase())) return `A device or client is already called ${n}.`;
+  return clientDnsNameError(n, ctx);
+}
+
+/**
+ * The names a client's name must not have (lower case), as the gateway sees them in the configuration the draft
+ * would make (#167): the configured devices and the probes of the draft, the clients of every WireGuard hub as the
+ * draft has them but the client `self`, and the devices the gateway only observed. A device view of a configured
+ * device, a client or a probe (they show the active revision) counts only where it says what the draft's base does
+ * not (`base`, the names by id of `baseConfigNames`): a member a newer revision added, or a name a newer revision gave
+ * it, which the draft does not have while it stays on an older base, but the gateway would refuse. A view that matches
+ * the base is left out on purpose: that member is among the draft's devices, clients or probes under its draft name or
+ * deleted by the draft, so a name the same draft gives up (a rename, a swap of two names, a deleted client or probe) is
+ * free, as it is for the gateway, a probe the draft adds is counted, and the client's own name, in any case, never
+ * collides with itself. Without a base (not loaded yet) every such view counts but the client's own.
+ */
+export function takenClientNames(o: {
+  deviceViews: { id: string; name: string; origin: string }[];
+  devices: Record<string, { name: string }>;
+  probes: Record<string, { name: string }>;
+  hubs: string[];
+  clientsOf: (hub: string) => Record<string, WireGuardClient>;
+  self?: string;
+  base?: Record<string, string>;
+}): string[] {
+  const out = Object.values(o.devices).map((d) => d.name.toLowerCase());
+  for (const p of Object.values(o.probes)) out.push(p.name.toLowerCase());
+  for (const d of o.deviceViews) {
+    const name = d.name.toLowerCase();
+    // a discovered device is not in the gateway's namespace, but adopting it later would collide (as before #167)
+    if (d.origin === 'discovered') out.push(name);
+    else if (d.id !== o.self && o.base?.[d.id]?.toLowerCase() !== name) out.push(name);
+  }
+  for (const hub of o.hubs) for (const [id, c] of Object.entries(o.clientsOf(hub))) if (id !== o.self) out.push(c.name.toLowerCase());
+  return out;
+}
+
+/**
+ * The names of the configured devices, the WireGuard clients and the probes of a configuration, by id: what the
+ * device views of a revision say when it is the active one (`takenClientNames`); undefined without a configuration.
+ */
+export function baseConfigNames(cfg: Configuration | undefined): Record<string, string> | undefined {
+  if (!cfg) return undefined;
+  const out: Record<string, string> = {};
+  for (const [id, d] of Object.entries(cfg.devices ?? {})) out[id] = d.name;
+  for (const [id, p] of Object.entries(cfg.probes ?? {})) out[id] = p.name;
+  for (const n of Object.values(cfg.networks ?? {})) {
+    if (n.type !== 'wireguard') continue;
+    for (const [id, c] of Object.entries((n as WireGuardNetwork).clients ?? {})) out[id] = c.name;
+  }
+  return out;
+}
+
+/**
+ * What a rename does to the client's DNS name in the hub's domain (#166, #167): `from` and `to` the names before and
+ * after (undefined where a name gives no label), `same` when the label stays (another case of the same name);
+ * undefined when the hub has no domain.
+ */
+export function clientDnsChange(oldName: string, newName: string, domain: string | undefined): { from?: string; to?: string; same: boolean } | undefined {
+  if (!domain) return undefined;
+  const a = dnsLabel(oldName.trim());
+  const b = dnsLabel(newName.trim());
+  return { from: a ? `${a}.${domain}` : undefined, to: b ? `${b}.${domain}` : undefined, same: a === b };
+}
+
 /** The checks of the add-client dialog, each under its field (plan §2.17 "Validation"). */
 export function clientFormErrors(f: ClientForm, ctx: ClientContext): Partial<Record<ClientField, string>> {
   const e: Partial<Record<ClientField, string>> = {};
-  const name = f.name.trim();
-  if (!name) e.name = 'A name is required.';
-  else if (!new RegExp(nameRegExp).test(name)) e.name = 'Letters, digits, dot, dash and underscore; it starts with a letter or digit (at most 63).';
-  else if (ctx.takenNames.includes(name.toLowerCase())) e.name = `A device or client is already called ${name}.`;
-  else {
-    const dns = clientDnsNameError(name, ctx);
-    if (dns) e.name = dns;
-  }
+  const name = clientNameError(f.name, ctx);
+  if (name) e.name = name;
   const hub = parseSubnet(ctx.hubAddress);
   const ip = parseIPv4(f.address);
   if (!f.address.trim()) e.address = 'A tunnel address is required.';

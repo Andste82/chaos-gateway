@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import type { NetworkView, WireGuardClient } from '../api/generated/model';
+import type { Configuration, NetworkView, WireGuardClient } from '../api/generated/model';
 import { CompleteSetupBody } from '../api/generated/zod/system/system';
 import {
   cellOf,
+  clientDnsChange,
   clientFieldOf,
   clientFormErrors,
+  clientNameError,
   clientFromForm,
   reachChoices,
   effectivePools,
@@ -17,6 +19,8 @@ import {
   reservationPoolHint,
   parseSubnet,
   subnetText,
+  takenClientNames,
+  baseConfigNames,
   toggleCell,
   formatIPv4,
   keysText,
@@ -239,6 +243,135 @@ describe('the add-client form', () => {
     expect(clientFieldOf('key')).toBe('publicKey');
     expect(clientFieldOf('client')).toBeUndefined();
     expect(clientFieldOf('reachable')).toBeUndefined();
+  });
+});
+
+// #167: the add-client and the rename dialog check a client's name the same way, against the configuration the draft
+// would make: what the gateway refuses, nothing it accepts.
+describe("a client's name, new or renamed", () => {
+  const RA = '9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  const RB = 'c1000000-0000-4000-8000-000000000002';
+  const RX = 'c1000000-0000-4000-8000-000000000009';
+  const ADMIN = '7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d';
+  const CAM = 'e1000000-0000-4000-8000-000000000001';
+  const PROBE = 'e1000000-0000-4000-8000-0000000000f1';
+  const hubs: Record<string, Record<string, WireGuardClient>> = {
+    [HUB]: { [RA]: { name: 'rA', address: '10.99.0.2' }, [RB]: { name: 'rB', address: '10.99.0.3' } },
+    [ADMIN]: { [RX]: { name: 'admin-laptop', address: '10.98.0.2' } },
+  };
+  const GONE = 'c1000000-0000-4000-8000-00000000000a';
+  const views = [
+    { id: CAM, name: 'Cam-1', origin: 'configured' },
+    { id: 'd1000000-0000-4000-8000-000000000001', name: 'phone', origin: 'discovered' },
+    // the device view of a probe of the base revision: the probe is among the draft's probes, under its draft name
+    { id: PROBE, name: 'probe-a', origin: 'probe' },
+    // the device views of clients of the base revision: the client itself, and one the draft deleted
+    { id: RA, name: 'rA', origin: 'wireguard_client' },
+    { id: RB, name: 'rB', origin: 'wireguard_client' },
+    { id: RX, name: 'admin-laptop', origin: 'wireguard_client' },
+    { id: GONE, name: 'gone', origin: 'wireguard_client' },
+  ];
+  // the names of the draft's base revision, which the views above show as well
+  const base = { [CAM]: 'Cam-1', [PROBE]: 'probe-a', [RA]: 'rA', [RB]: 'rB', [RX]: 'admin-laptop', [GONE]: 'gone' };
+  const taken = (over: Partial<Parameters<typeof takenClientNames>[0]> = {}) =>
+    takenClientNames({ deviceViews: views, devices: { [CAM]: { name: 'Cam-1' } }, probes: { [PROBE]: { name: 'probe-a' } }, hubs: [HUB, ADMIN], clientsOf: (h) => hubs[h] ?? {}, base, ...over });
+
+  it("clientNameError gives the add dialog's messages: required, pattern, taken ignoring case, the DNS name gw or taken in the hub's domain", () => {
+    const ctx = { takenNames: ['rb', 'cam-1'], domain: 'vpn.internal', dnsLabels: { rb: 'WireGuard client rB', cam: 'device Cam' } };
+    expect(clientNameError('  ', ctx)).toBe('A name is required.');
+    expect(clientNameError('-bad', ctx)).toBe('Letters, digits, dot, dash and underscore; it starts with a letter or digit (at most 63).');
+    expect(clientNameError('RB', ctx)).toBe('A device or client is already called RB.');
+    expect(clientNameError('rB_', ctx)).toBe('rb.vpn.internal is already the DNS name of WireGuard client rB; choose another name.');
+    expect(clientNameError('GW', ctx)).toBe("gw.vpn.internal is the gateway's own name; choose another name.");
+    expect(clientNameError(' laptop ', ctx)).toBeUndefined();
+    // the add dialog says the same under the name
+    expect(clientFormErrors({ ...emptyClientForm('10.99.0.4'), name: 'rB_' }, { ...ctx, hubAddress: '10.99.0.1/24', usedAddresses: [] }).name).toBe(clientNameError('rB_', ctx));
+  });
+
+  it("takenClientNames leaves out the client itself and the device views the draft's base has, and counts other hubs' clients, configured, discovered and probe devices", () => {
+    expect(taken({ self: RA }).sort()).toEqual(['admin-laptop', 'cam-1', 'phone', 'probe-a', 'rb']);
+    // a new client (no self) meets every client of the draft
+    expect(taken()).toContain('ra');
+    // a device view the base has is not counted: a client the draft deleted ("gone") leaves its name free
+    expect(taken()).not.toContain('gone');
+  });
+
+  it('a name a newer revision took while the draft stays on an older base is taken: a member it added or a name it gave', () => {
+    // another tab applied a revision after the draft's base: its client "laptop" and its device "Printer" are only in
+    // the views, its rename of the probe only in the probe's view
+    const newer = [
+      ...views.filter((v) => v.id !== PROBE),
+      { id: 'c1000000-0000-4000-8000-00000000000b', name: 'laptop', origin: 'wireguard_client' },
+      { id: 'e1000000-0000-4000-8000-000000000002', name: 'Printer', origin: 'configured' },
+      { id: PROBE, name: 'probe-new', origin: 'probe' },
+    ];
+    const names = taken({ deviceViews: newer, self: RA });
+    expect(clientNameError('LAPTOP', { takenNames: names })).toBe('A device or client is already called LAPTOP.');
+    expect(clientNameError('printer', { takenNames: names })).toBe('A device or client is already called printer.');
+    expect(clientNameError('probe-new', { takenNames: names })).toBe('A device or client is already called probe-new.');
+    // the names of the base stay as the draft has them: "gone" (deleted in the draft) is still free
+    expect(clientNameError('gone', { takenNames: names })).toBeUndefined();
+    // the client's own view never counts, even when a newer revision renamed it
+    expect(taken({ deviceViews: [{ id: RA, name: 'rA-new', origin: 'wireguard_client' }], self: RA })).not.toContain('ra-new');
+    // without a base (not loaded yet) every view counts but the client's own
+    expect(taken({ base: undefined, self: RA })).toEqual(expect.arrayContaining(['gone', 'rb', 'admin-laptop']));
+    expect(taken({ base: undefined, devices: {}, probes: {}, hubs: [], self: RA })).not.toContain('ra');
+  });
+
+  it("baseConfigNames gives the names of a configuration's devices, probes and WireGuard clients by id", () => {
+    expect(baseConfigNames(undefined)).toBeUndefined();
+    expect(
+      baseConfigNames({
+        devices: { [CAM]: { name: 'Cam-1' } },
+        probes: { [PROBE]: { name: 'probe-a', network: HUB } },
+        networks: { [HUB]: { type: 'wireguard', name: 'lab-hub', clients: { [RA]: { name: 'rA', address: '10.99.0.2' } } } },
+      } as unknown as Configuration),
+    ).toEqual({ [CAM]: 'Cam-1', [PROBE]: 'probe-a', [RA]: 'rA' });
+  });
+
+  it('probes count as the draft has them: one the draft adds is taken, one it deletes or renames leaves its name free', () => {
+    // added in the draft, not applied yet: the gateway claims it in the same namespace and would refuse the client
+    const added = taken({ probes: { [PROBE]: { name: 'probe-a' }, 'e1000000-0000-4000-8000-0000000000f2': { name: 'probe-b' } }, self: RA });
+    expect(clientNameError('PROBE-B', { takenNames: added })).toBe('A device or client is already called PROBE-B.');
+    // deleted in the draft: its device view still says probe-a, the gateway would accept the name
+    expect(clientNameError('probe-a', { takenNames: taken({ probes: {}, self: RA }) })).toBeUndefined();
+    // renamed in the draft: the old name is free, the new one taken
+    const renamed = taken({ probes: { [PROBE]: { name: 'probe-z' } }, self: RA });
+    expect(clientNameError('probe-a', { takenNames: renamed })).toBeUndefined();
+    expect(clientNameError('probe-z', { takenNames: renamed })).toBe('A device or client is already called probe-z.');
+  });
+
+  it('a name another client gives up in the same draft is free', () => {
+    // rA → rC, then rB → rA: rA is free for rB
+    const renamed: typeof hubs = { ...hubs, [HUB]: { [RA]: { name: 'rC', address: '10.99.0.2' }, [RB]: { name: 'rB', address: '10.99.0.3' } } };
+    const forRB = taken({ clientsOf: (h) => renamed[h] ?? {}, self: RB });
+    expect(clientNameError('rA', { takenNames: forRB })).toBeUndefined();
+    expect(clientNameError('rC', { takenNames: forRB })).toBe('A device or client is already called rC.');
+    // a swap: each takes the other's name
+    const swapped: typeof hubs = { ...hubs, [HUB]: { [RA]: { name: 'rB', address: '10.99.0.2' }, [RB]: { name: 'rB', address: '10.99.0.3' } } };
+    expect(clientNameError('rA', { takenNames: taken({ clientsOf: (h) => swapped[h] ?? {}, self: RB }) })).toBeUndefined();
+  });
+
+  it('a name a deleted client or a renamed configured device leaves is free', () => {
+    const withoutRB: typeof hubs = { ...hubs, [HUB]: { [RA]: hubs[HUB]![RA]! } };
+    expect(clientNameError('rB', { takenNames: taken({ clientsOf: (h) => withoutRB[h] ?? {}, self: RA }) })).toBeUndefined();
+    expect(clientNameError('Cam-1', { takenNames: taken({ devices: { [CAM]: { name: 'Cam-2' } }, self: RA }) })).toBeUndefined();
+    // the discovered device still counts: adopting it later would collide
+    expect(clientNameError('PHONE', { takenNames: taken({ self: RA }) })).toBe('A device or client is already called PHONE.');
+  });
+
+  it('a rename to another case of its own name is no collision', () => {
+    const names = taken({ self: RA });
+    expect(clientNameError('RA', { takenNames: names })).toBeUndefined();
+    expect(clientNameError('ra', { takenNames: names, domain: 'vpn.internal', dnsLabels: { rb: 'WireGuard client rB' } })).toBeUndefined();
+  });
+
+  it('the DNS hint of a rename: the old and the new name in the hub\'s domain, the same name, no label, no domain', () => {
+    expect(clientDnsChange('rA', 'laptop', 'vpn.internal')).toEqual({ from: 'ra.vpn.internal', to: 'laptop.vpn.internal', same: false });
+    expect(clientDnsChange('rA', 'RA', 'vpn.internal')).toEqual({ from: 'ra.vpn.internal', to: 'ra.vpn.internal', same: true });
+    expect(clientDnsChange('rA', '___', 'vpn.internal')).toEqual({ from: 'ra.vpn.internal', to: undefined, same: false });
+    expect(clientDnsChange('rA', 'laptop', '')).toBeUndefined();
+    expect(clientDnsChange('rA', 'laptop', undefined)).toBeUndefined();
   });
 });
 

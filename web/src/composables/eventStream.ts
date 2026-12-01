@@ -9,6 +9,7 @@
 import type { QueryClient } from '@tanstack/vue-query';
 import { API_BASE } from '../api/fetcher';
 import { EventType, type Event as GatewayEvent } from '../api/generated/model';
+import { useAddedClientsStore } from '../stores/addedClients';
 import { useConnectionStore } from '../stores/connection';
 import { useEventStore } from '../stores/events';
 import { useToastStore } from '../stores/toasts';
@@ -137,6 +138,7 @@ export function startEventStream(
   const connection = useConnectionStore();
   const events = useEventStore();
   const toasts = useToastStore();
+  const addedClients = useAddedClientsStore();
   let es: EventSourceLike | undefined;
   let opened = false;
   let stopped = false;
@@ -156,6 +158,8 @@ export function startEventStream(
       return;
     }
     events.add(ev);
+    // the clients a rolled back revision added are not in the gateway's configuration: their configuration does not open (#167)
+    if (ev.type === 'revision_rolled_back' && Number.isFinite(Number(ev.data?.['revision']))) addedClients.rolledBack(Number(ev.data?.['revision']));
     for (const key of invalidates[ev.type] ?? []) {
       void queryClient.invalidateQueries({ queryKey: key });
     }

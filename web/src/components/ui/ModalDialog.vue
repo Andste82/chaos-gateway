@@ -6,13 +6,18 @@
 // to the control that opened the dialog, or to the page's heading when that control is gone. `busy`: an
 // action runs that belongs to this opening (a call that lasts minutes); the dialog cannot be closed until
 // it has, neither by Escape nor by a click outside nor by the X (the SideDrawer's `busy`, P6-AUDIT-41).
+// `returnFocus`: a selector of the element that takes the focus on close instead of the opener, for a
+// dialog that opened by itself (#167: the configuration of a client just added goes back to its row).
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui';
 import { useFocusReturn } from '../../lib/focus';
+import { trackOverlay } from '../../lib/overlays';
 import AppIcon from './AppIcon.vue';
 
-defineProps<{ title: string; description?: string; width?: string; busy?: boolean }>();
+const props = defineProps<{ title: string; description?: string; width?: string; busy?: boolean; returnFocus?: string }>();
 const open = defineModel<boolean>('open', { required: true });
-const focus = useFocusReturn();
+const focus = useFocusReturn(() => props.returnFocus);
+// counted as open, for a dialog that opens by itself and waits until none is (lib/overlays.ts)
+trackOverlay(() => open.value);
 </script>
 
 <template>

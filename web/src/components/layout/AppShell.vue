@@ -10,12 +10,13 @@
 // positioned element of a page (the sr-only texts of tables, chart overlays) is laid out in them
 // and scrolls with the page, instead of in the document, which it would make scroll as well.
 import { useQueryClient } from '@tanstack/vue-query';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { errorMessage } from '../../api/fetcher';
 import { confirmRevision, rollbackRevision } from '../../api/generated/hooks/revisions/revisions';
 import { startEventStream } from '../../composables/eventStream';
 import { useGatewayState } from '../../composables/gateway';
 import { formatClock } from '../../lib/format';
+import { useAddedClientsStore } from '../../stores/addedClients';
 import { useConnectionStore } from '../../stores/connection';
 import { useToastStore } from '../../stores/toasts';
 import DraftChanges from '../apply/DraftChanges.vue';
@@ -27,10 +28,22 @@ const queryClient = useQueryClient();
 const connection = useConnectionStore();
 const toasts = useToastStore();
 const state = useGatewayState();
+const addedClients = useAddedClientsStore();
 
 let stop: (() => void) | undefined;
 onMounted(() => (stop = startEventStream(queryClient)));
 onUnmounted(() => stop?.());
+
+// a revision that waited for confirmation and is rolled back takes the clients it added along: their
+// configuration does not open (#167; the event stream says so too, this covers the polling of the state).
+// Also when a client is armed: the state may show its revision waiting before the apply's answer is in.
+watch(
+  [() => state.data.value, () => addedClients.awaiting],
+  ([s]) => {
+    if (s) addedClients.settle(s);
+  },
+  { immediate: true },
+);
 
 const pending = computed(() => state.data.value?.pending_confirm);
 const confirming = ref(false);

@@ -189,7 +189,7 @@ test('Undo on the reservation of a device renamed in the draft keeps its new nam
   await openIoT(page);
   await page.getByRole('button', { name: 'Edit the reservation of ESP32-42' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit ESP32-42' });
-  await dialog.getByLabel('Name').fill('ESP32-kitchen');
+  await dialog.getByLabel('Name', { exact: true }).fill('ESP32-kitchen');
   await dialog.getByLabel('Fixed IP (DHCP reservation)').fill('10.10.0.43');
   await dialog.getByRole('button', { name: 'Preview & apply' }).click();
   await page.getByRole('dialog', { name: /^Preview revision/ }).getByRole('button', { name: 'Close' }).click();

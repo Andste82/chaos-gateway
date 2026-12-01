@@ -9,6 +9,7 @@ import {
   completeSetupBodyConfigurationOneNetworksTwoClientsKeyPublicKeyOneRegExp as keyRegExp,
   completeSetupBodyConfigurationOneNetworksTwoClientsNameRegExp as nameRegExp,
 } from '../api/generated/zod/system/system';
+import { dnsLabel, gatewayLabel } from './dnsName';
 import type { FieldChange } from './rules';
 
 // ---- IPv4 ------------------------------------------------------------------------------------
@@ -199,6 +200,10 @@ export interface ClientContext {
   usedAddresses: string[];
   /** The names devices, clients and probes have (one namespace, plan §2.15), lower case. */
   takenNames: string[];
+  /** The hub's DNS domain (#166); undefined or empty without one. */
+  domain?: string;
+  /** The DNS labels the devices and the other clients have in that domain, with who has each ("device Cam-1"). */
+  dnsLabels?: Record<string, string>;
 }
 
 function list(text: string): string[] {
@@ -215,6 +220,10 @@ export function clientFormErrors(f: ClientForm, ctx: ClientContext): Partial<Rec
   if (!name) e.name = 'A name is required.';
   else if (!new RegExp(nameRegExp).test(name)) e.name = 'Letters, digits, dot, dash and underscore; it starts with a letter or digit (at most 63).';
   else if (ctx.takenNames.includes(name.toLowerCase())) e.name = `A device or client is already called ${name}.`;
+  else {
+    const dns = clientDnsNameError(name, ctx);
+    if (dns) e.name = dns;
+  }
   const hub = parseSubnet(ctx.hubAddress);
   const ip = parseIPv4(f.address);
   if (!f.address.trim()) e.address = 'A tunnel address is required.';
@@ -235,6 +244,23 @@ export function clientFormErrors(f: ClientForm, ctx: ClientContext): Partial<Rec
   if (f.keepalive.trim() && !new RegExp(durationRegExp).test(f.keepalive.trim())) e.keepalive = 'A duration such as 25s; empty for the default of 25 s.';
   if (f.keyMode === 'provided' && !new RegExp(keyRegExp).test(f.publicKey.trim())) e.publicKey = "The client's WireGuard public key (44 characters of base64).";
   return e;
+}
+
+/**
+ * The problem of the DNS name a client's name gives in the hub's domain (#166), as the gateway refuses it: the gateway's
+ * own `gw` (`reserved_name`) and a label a device or another client has there (`duplicate_dns_name`). A client has no
+ * DNS name of its own, it is always derived from its name: the way out is another name, or a DNS name for the device.
+ */
+export function clientDnsNameError(name: string, ctx: Pick<ClientContext, 'domain' | 'dnsLabels'>): string | undefined {
+  const label = dnsLabel(name);
+  if (!ctx.domain || !label) return undefined;
+  const fqdn = `${label}.${ctx.domain}`;
+  if (label === gatewayLabel) return `${fqdn} is the gateway's own name; choose another name.`;
+  // own keys only: a plain object also has Object.prototype's
+  const other = ctx.dnsLabels && Object.hasOwn(ctx.dnsLabels, label) ? ctx.dnsLabels[label] : undefined;
+  if (!other) return undefined;
+  const advice = other.startsWith('device ') ? `choose another name, or set a DNS name on ${other}` : 'choose another name';
+  return `${fqdn} is already the DNS name of ${other}; ${advice}.`;
 }
 
 /** The client the form describes, as the configuration stores it. */

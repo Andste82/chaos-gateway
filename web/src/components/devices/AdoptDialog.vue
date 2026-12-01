@@ -12,13 +12,16 @@
 // with the lease's address, and puts the lease's MAC first (decision on #77). The address is checked
 // as in the device dialog (lib/deviceForm.ts), with the same notes that do not stop it (an address in
 // the dynamic pool is allowed, decision on #76). The Reserve action of the DHCP leases card (#75) opens
-// the dialog with that lease (`lease`) and the box checked.
+// the dialog with that lease (`lease`) and the box checked. In a network with a DNS domain (#166) the
+// preview says the name the device is reachable as: the label derived from the name it is adopted under
+// (the adopted device has its network, so the gateway checks that name against the others of the domain).
 import { computed, ref, watch } from 'vue';
 import { errorMessage } from '../../api/fetcher';
 import { getActiveRevision } from '../../api/generated/hooks/revisions/revisions';
 import type { Device, DeviceView, DhcpLease } from '../../api/generated/model';
 import { completeSetupBodyConfigurationOneNetworksOneNameRegExp as nameRegExp } from '../../api/generated/zod/system/system';
 import { useActiveConfig, useGatewayState, useLeases } from '../../composables/gateway';
+import { dnsLabel, networkDomain } from '../../lib/dnsName';
 import { adoptReservation, draftDevices, fixedIpError, fixedIpHints, reservationMacs, warningHint, type ReservationContext } from '../../lib/deviceForm';
 import { useDraftStore } from '../../stores/draft';
 import ModalDialog from '../ui/ModalDialog.vue';
@@ -97,6 +100,12 @@ const hints = computed(() =>
     ? fixedIpHints(fixedIp.value, { ...ctx.value, leases: leases.data.value, leaseMac: lease.value?.mac, leaseIp: lease.value?.ip })
     : [],
 );
+/** The name the device is reachable as in the DNS domain of its network (#166); empty without one. */
+const fqdn = computed(() => {
+  const domain = networkDomain(network.value);
+  const label = dnsLabel(name.value);
+  return domain && label ? `${label}.${domain}` : '';
+});
 /** The fixed IP the device gets; empty for none. */
 const reserved = computed(() => (reserving.value && !ipError.value ? fixedIp.value.trim() : ''));
 
@@ -167,6 +176,7 @@ async function adopt() {
         <template v-if="networkName"> in network {{ networkName }}</template>
         <template v-if="reserved"> and always gets <span class="mono">{{ reserved }}</span> from DHCP</template>
         in a new revision based on revision {{ base }}.<template v-if="!reserved"> Traffic is not changed.</template>
+        <span v-if="fqdn" class="mt-1 block" data-testid="adopt-dns">Reachable as <span class="mono">{{ fqdn }}</span> (the DNS name, derived from the name).</span>
       </div>
       <p v-if="pendingConfirm" class="m-0 text-sm text-fault-text">Another revision waits for confirmation; adopt after it is resolved.</p>
       <p v-if="error" class="field-error" role="alert">{{ error }}</p>

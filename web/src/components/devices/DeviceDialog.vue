@@ -20,16 +20,23 @@
 // first one, the MAC the reservation is for ("Use for the reservation", #111; reordering only, no MAC is
 // added or removed here); the hint of a lease the device holds with another of its MACs (#96) offers the
 // same for that MAC. A MAC chosen so stays first: a new reservation no longer puts the lease's MAC first.
+//
+// The DNS name (#166) is the device's label in the DNS domain of its network: empty, it is derived from the
+// name (the placeholder shows that label), and the hint says under which name the device is reachable. The
+// gateway's own `gw` and a label another device or WireGuard client has in the domain are refused.
 import { computed, ref, useId, watch } from 'vue';
 import { errorMessage } from '../../api/fetcher';
 import { getActiveRevision } from '../../api/generated/hooks/revisions/revisions';
 import type { Device, DeviceView, LanNetwork, WireGuardNetwork } from '../../api/generated/model';
 import { useGatewayState, useLeases } from '../../composables/gateway';
 import {
+  deviceDnsHint,
   deviceFieldOf,
   deviceFormErrors,
   deviceFromForm,
+  domainLabels,
   draftDevices,
+  formDnsLabel,
   fixedIpHints,
   foreignLeaseMac,
   formFromDevice,
@@ -41,6 +48,7 @@ import {
   type DeviceForm,
   type DeviceFormContext,
 } from '../../lib/deviceForm';
+import { networkDomain } from '../../lib/dnsName';
 import { subnetText } from '../../lib/networks';
 import { useApiPanelStore } from '../../stores/apiPanel';
 import { useDraftStore, type EditOrigin } from '../../stores/draft';
@@ -58,7 +66,7 @@ const state = useGatewayState();
 const apiPanel = useApiPanelStore();
 const uid = useId();
 
-const form = ref<DeviceForm>({ name: '', network: '', fixedIp: '' });
+const form = ref<DeviceForm>({ name: '', network: '', fixedIp: '', dnsName: '' });
 const tried = ref(false);
 const error = ref('');
 const busy = ref(false);
@@ -151,6 +159,10 @@ const takenNames = computed(() => {
   return out;
 });
 
+/** The DNS domain of the form's network (#166), "" without one. */
+const domain = computed(() => networkDomain(network.value));
+/** The DNS labels the other devices and the WireGuard clients have in that domain. */
+const dnsLabels = computed(() => domainLabels(domain.value, draft.effectiveNetworks, devices.value, (hub) => draft.effectiveClients(hub), props.device.id));
 const ctx = computed<DeviceFormContext>(() => ({
   device: props.device.id,
   network: network.value,
@@ -158,7 +170,13 @@ const ctx = computed<DeviceFormContext>(() => ({
   macs: macs.value,
   devices: devices.value,
   takenNames: takenNames.value,
+  domain: domain.value,
+  dnsLabels: dnsLabels.value,
 }));
+/** The label the name derives to: the placeholder of the DNS name. */
+const derivedLabel = computed(() => formDnsLabel({ name: form.value.name, dnsName: '' }).label);
+/** Where the device is reachable by name, or why it is not (never "Reachable as" a name the gateway would refuse). */
+const dnsHint = computed(() => deviceDnsHint(form.value, { ...ctx.value, networkName: network.value?.name }));
 const formErrors = computed(() => deviceFormErrors(form.value, ctx.value));
 const result = computed(() => deviceFromForm(form.value, edited.value, ordered.value ? undefined : leaseMac.value));
 /** The device's MACs in the order the change gives them (the first is the one a reservation is for). */
@@ -253,7 +271,7 @@ const pendingConfirm = computed(() => !!state.data.value?.pending_confirm);
   <ModalDialog
     v-model:open="open"
     :title="title"
-    description="The device's name, its network and its fixed IP, a DHCP reservation for its first MAC. The change goes into a new revision."
+    description="The device's name, its network, its fixed IP (a DHCP reservation for its first MAC) and its DNS name. The change goes into a new revision."
     width="560px"
   >
     <form class="flex flex-col gap-4" novalidate data-testid="device-form" @submit.prevent="submit">
@@ -318,6 +336,19 @@ const pendingConfirm = computed(() => !!state.data.value?.pending_confirm);
             </button>
           </li>
         </ul>
+      </div>
+      <div>
+        <label class="label" :for="fid('dnsName')">DNS name</label>
+        <input
+          :id="fid('dnsName')"
+          v-model="form.dnsName"
+          class="input mono"
+          :placeholder="derivedLabel"
+          :aria-invalid="!!shown('dnsName')"
+          :aria-describedby="shown('dnsName') ? eid('dnsName') : fid('dnsName-hint')"
+        />
+        <p v-if="shown('dnsName')" :id="eid('dnsName')" class="field-error" data-testid="dns-name-error">{{ shown('dnsName') }}</p>
+        <p v-else :id="fid('dnsName-hint')" class="mt-1.5 mb-0 text-xs text-text-2" data-testid="dns-name-hint">{{ dnsHint }}</p>
       </div>
       <div v-if="resultMacs.length">
         <p class="label" :id="fid('macs')">MAC addresses</p>

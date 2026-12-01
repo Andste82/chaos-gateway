@@ -3,9 +3,10 @@
 // the browser's EventSource with one the test drives (`emit`), so live updates are deterministic.
 // The data use the generated types, so a change of the spec breaks the fixtures at compile time.
 import type { Page, Request, Route } from '@playwright/test';
+import { deviceDnsLabel, domainWarning, networkDomain, normalDnsName } from '../src/lib/dnsName';
 import { discoveredDeviceId } from '../src/lib/ids';
 import { applyMergePatch } from '../src/lib/mergePatch';
-import { reservationPool } from '../src/lib/networks';
+import { inSubnet, parseIPv4, parseSubnet, reservationPool } from '../src/lib/networks';
 import type {
   AccessRuleView,
   Actor,
@@ -23,6 +24,7 @@ import type {
   DnsQueryLogEntry,
   DomainChange,
   Explanation,
+  DeviceDns,
   DeviceView,
   Event as GatewayEvent,
   FaultView,
@@ -864,7 +866,7 @@ export class MockGateway {
       const samples = since ? this.uplinkTraffic.filter((s) => Date.parse(s.time) > Date.parse(since)) : this.uplinkTraffic;
       return json(200, { interval_seconds: 5, period_seconds: 600, interface: st.interface, counters, samples });
     }
-    if (path === '/devices') return json(200, this.page(this.devices, url));
+    if (path === '/devices') return json(200, this.page(this.devices.map((d) => this.withDns(d)), url));
     const ntp = /^\/devices\/([^/]+)\/ntp$/.exec(path);
     if (ntp) {
       const d = this.devices.find((x) => x.id === ntp[1] || x.name === decodeURIComponent(ntp[1]!));
@@ -875,7 +877,7 @@ export class MockGateway {
     const dev = /^\/devices\/([^/]+)$/.exec(path);
     if (dev) {
       const d = this.devices.find((x) => x.id === dev[1] || x.name === decodeURIComponent(dev[1]!));
-      return d ? json(200, d) : problem(404, 'not_found', 'no such device');
+      return d ? json(200, this.withDns(d)) : problem(404, 'not_found', 'no such device');
     }
     if (path === '/networks') return json(200, this.page(this.networkViews(), url));
     const net = /^\/networks\/([^/]+)$/.exec(path);
@@ -1460,7 +1462,7 @@ export class MockGateway {
       domain.push({ op, kind: 'port_forward', id: key, name, path: `/port_forwards/${key}`, summary: `port forward ${name} ${op}` });
     }
     const { port_forwards, warnings: forwardWarnings } = this.previewForwards(patch);
-    const warnings = [...this.previewReservations(patch), ...forwardWarnings];
+    const warnings = [...this.previewReservations(patch), ...forwardWarnings, ...this.previewDns(patch)];
     const references = this.referencesOf(patch);
     return {
       revision: id,
@@ -1719,9 +1721,76 @@ export class MockGateway {
     }));
   }
 
-  /** The wg-quick configuration the gateway would export for a client (keys made up, stable per client). */
+  /**
+   * A device view with its name in the gateway's DNS (#166), as GET /devices sends it: a fixture's `dns` as it
+   * is, else, for a configured device, its `dns_name` or the label derived from its name in the domain of its
+   * network (the configured one, else the one it is seen in), at its fixed IP or its first address there.
+   * Simpler than the gateway: no collisions (taken, shadowed).
+   */
+  withDns(d: DeviceView): DeviceView {
+    if (d.dns || d.origin !== 'configured') return d;
+    const cfg = this.config.devices?.[d.id] ?? d.config ?? { name: d.name };
+    const { label, derived } = deviceDnsLabel(cfg);
+    const network = cfg.network ?? d.network;
+    const n = network ? this.networkViews().find((x) => x.id === network)?.config : undefined;
+    const domain = networkDomain(n);
+    const base = { derived, ...(label ? { name: label } : {}), ...(network ? { network } : {}) };
+    let dns: DeviceDns;
+    if (!label) dns = { ...base, status: 'no_label' };
+    else if (!domain || !n) dns = { ...base, status: 'no_domain' };
+    else {
+      const s = parseSubnet(n.address)!;
+      const inside = (a: string | undefined) => a !== undefined && parseIPv4(a) !== undefined && inSubnet(parseIPv4(a)!, s);
+      const address = inside(cfg.fixed_ip) ? cfg.fixed_ip : d.observed.addresses?.find(inside);
+      dns = { ...base, fqdn: `${label}.${domain}`, ...(address ? { address, status: 'resolves' } : { status: 'no_address' }) };
+    }
+    return { ...d, dns };
+  }
+
+  /**
+   * The gateway's preview warnings about the domains (#166): a top-level domain (`domain_is_top_level`) or one
+   * outside .internal, .test and home.arpa (`domain_not_private`), and a search domain of DHCP that differs from
+   * the DNS domain (`dhcp_domain_differs`).
+   */
+  previewDns(patch: unknown): { code: string; message: string; path: string }[] {
+    const cfg = applyMergePatch(this.config, patch);
+    const warnings: { code: string; message: string; path: string }[] = [];
+    for (const [id, n] of Object.entries(cfg.networks ?? {})) {
+      const domain = networkDomain(n);
+      if (!domain) continue;
+      const w = domainWarning(domain);
+      if (w) warnings.push({ code: domain.includes('.') ? 'domain_not_private' : 'domain_is_top_level', path: `/networks/${id}/dns/domain`, message: w });
+      const search = n.type === 'lan' ? n.dhcp?.options?.domain : undefined;
+      if (search && normalDnsName(search) !== domain)
+        warnings.push({
+          code: 'dhcp_domain_differs',
+          path: `/networks/${id}/dhcp/options/domain`,
+          message: `DHCP hands out the search domain ${search}, but the network's DNS domain is ${domain}: the devices' short names are looked up under ${search}, where the gateway has no names`,
+        });
+    }
+    return warnings;
+  }
+
+  /**
+   * The wg-quick configuration the gateway would export for a client (keys made up, stable per client). Its DNS
+   * line follows the gateway (#166): a hub with a domain gives a client without a mode or with `gateway` the hub
+   * and the domain; without a domain only `gateway` gets the hub; `custom` its servers; `none` nothing.
+   */
   confOf(network: string, c: WireGuardClientView): string {
     const hub = this.config.networks?.[network] as WireGuardNetwork;
+    const gw = hub.address.split('/')[0]!;
+    const domain = networkDomain(hub);
+    const mode = c.config.dns?.mode;
+    const dns =
+      mode === 'none'
+        ? undefined
+        : mode === 'custom'
+          ? (c.config.dns?.servers ?? []).join(', ') || undefined
+          : domain
+            ? `${gw}, ${domain}`
+            : mode === 'gateway'
+              ? gw
+              : undefined;
     const key = (seed: string) => btoa(seed.padEnd(32, '#').slice(0, 32));
     const priv = c.private_key_stored ? key(`private ${c.id}`) : '<PRIVATE_KEY>';
     const allowed = [hub.address.replace(/\.\d+\//, '.0/'), ...(c.config.reachable ?? []).map((r: NonNullable<WireGuardClient['reachable']>[number]) => (r.uplink ? '0.0.0.0/0' : (this.config.networks?.[r.network ?? ''] as { address?: string } | undefined)?.address?.replace(/\.\d+\//, '.0/') ?? ''))];
@@ -1729,7 +1798,7 @@ export class MockGateway {
       '[Interface]',
       `PrivateKey = ${priv}`,
       `Address = ${c.config.address}/32`,
-      `DNS = ${hub.address.split('/')[0]}`,
+      ...(dns ? [`DNS = ${dns}`] : []),
       '',
       '[Peer]',
       `PublicKey = ${key(`hub ${network}`)}`,

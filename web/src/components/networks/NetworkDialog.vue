@@ -8,6 +8,9 @@
 // opens, like every configuration change; a WireGuard network with the role management makes the change
 // lockout-relevant, so the apply waits for confirmation. A network of the draft the gateway refused opens
 // again here with the gateway's messages under the fields they are about, until the form is changed.
+// Every network can have a DNS domain (#166): the field proposes `<name>.internal` (a placeholder and a
+// "Use" button, never a value written unasked), refuses what the gateway refuses and shows what its preview
+// would warn of; a WireGuard network has its static DNS entries under Advanced too.
 import { useQuery } from '@tanstack/vue-query';
 import { computed, ref, useId, watch } from 'vue';
 import { errorMessage } from '../../api/fetcher';
@@ -16,6 +19,8 @@ import { getListHostInterfacesQueryKey, listHostInterfaces } from '../../api/gen
 import type { HostInterface, InterfaceRef, Network, WireGuardNetwork } from '../../api/generated/model';
 import { fetchAll, useGatewayState } from '../../composables/gateway';
 import { newId } from '../../lib/ids';
+import { draftDevices } from '../../lib/deviceForm';
+import { networkDomain, networkMembers, normalDnsName, suggestedDomain } from '../../lib/dnsName';
 import { createMergePatch } from '../../lib/mergePatch';
 import {
   advancedFields,
@@ -25,11 +30,13 @@ import {
   kindOf,
   networkFieldOf,
   networkFormErrors,
+  networkFormWarnings,
   networkFromForm,
   peerOf,
   portKey,
   proposeAddress,
   proposeListenPort,
+  searchDomainHint,
   type NetworkField,
   type NetworkForm,
   type NetworkKind,
@@ -79,7 +86,13 @@ const others = computed(() =>
       kind: kindOf(n),
       listenPort: n.type === 'wireguard' ? (n as WireGuardNetwork).listen_port : undefined,
       ports: n.type === 'lan' ? n.interfaces.map(portKey) : [],
+      domain: networkDomain(n) || undefined,
+      staticNames: (n.dns?.static_entries ?? []).map((x) => x.name),
     })),
+);
+/** The configured devices and clients of the network edited: the names its domain gives them (#166). */
+const members = computed(() =>
+  props.network ? networkMembers(props.network, draftDevices(draft.baseConfig?.devices, draft.devices), draft.effectiveClients(props.network)) : [],
 );
 /** The interfaces of the uplink and the management network, by name and MAC. */
 const reserved = computed(() => {
@@ -136,7 +149,17 @@ watch(
   },
 );
 
-const formErrors = computed(() => networkFormErrors(form.value, { others: others.value, reserved: reserved.value }));
+const formErrors = computed(() => networkFormErrors(form.value, { others: others.value, reserved: reserved.value, members: members.value }));
+/** What the gateway's preview would warn of: shown under the fields, it does not stop the change. */
+const formWarnings = computed(() => networkFormWarnings(form.value));
+/** The domain the form proposes: the network's name under .internal. */
+const suggested = computed(() => suggestedDomain(form.value.name));
+const domain = computed(() => normalDnsName(form.value.dnsDomain));
+const domainHint = computed(() =>
+  domain.value
+    ? `The gateway answers gw.${domain.value} and a name for each device of the network, for every network; any other name under it is NXDOMAIN.`
+    : "Empty: the network has no names in the gateway's DNS.",
+);
 const dhcpFields: NetworkField[] = ['leaseTime', 'pools', 'router', 'dhcpDns', 'domain', 'ntp', 'customOptions'];
 /** The gateway's messages while the form is the one it refused: by field, and those no field shows. */
 const server = computed(() => {
@@ -288,8 +311,22 @@ async function submit() {
             <TextField v-model="form.leaseTime" label="Lease time" mono placeholder="1h" :error="shown('leaseTime')" />
           </div>
         </fieldset>
-        <fieldset class="m-0 flex flex-col gap-1 border-0 p-0">
+        <fieldset class="m-0 flex flex-col gap-1 border-0 p-0" data-testid="network-dns">
           <legend class="label">DNS</legend>
+          <div class="mb-2">
+            <TextField
+              v-model="form.dnsDomain"
+              label="DNS domain"
+              mono
+              :placeholder="suggested || 'lab.internal'"
+              :error="shown('dnsDomain')"
+              :warning="formWarnings.dnsDomain"
+              :hint="domainHint"
+            />
+            <button v-if="!form.dnsDomain && suggested" type="button" class="btn btn-sm mt-1.5" :aria-label="`Use the domain ${suggested}`" @click="form.dnsDomain = suggested">
+              Use <span class="mono">{{ suggested }}</span>
+            </button>
+          </div>
           <label class="flex items-center gap-2 text-sm"><input v-model="form.redirectDns" type="checkbox" /> Redirect DNS to other resolvers to the gateway's DNS proxy</label>
           <label class="flex items-center gap-2 text-sm"><input v-model="form.blockDot" type="checkbox" /> Block DNS over TLS (TCP 853)</label>
         </fieldset>
@@ -326,10 +363,35 @@ async function submit() {
           />
           <TextField v-model="form.routes" label="Static routes via the link" mono placeholder="10.60.0.0/24" :error="shown('routes')" hint="Or let a routing protocol learn them." />
         </div>
+        <fieldset class="m-0 flex flex-col gap-1 border-0 p-0" data-testid="network-dns">
+          <legend class="label">DNS</legend>
+          <TextField
+            v-model="form.dnsDomain"
+            label="DNS domain"
+            mono
+            :placeholder="suggested || 'vpn.internal'"
+            :error="shown('dnsDomain')"
+            :warning="formWarnings.dnsDomain"
+            :hint="
+              domain
+                ? `The gateway answers gw.${domain} and a name for each ${form.kind === 'hub' ? 'client' : 'device'}; ${form.kind === 'hub' ? 'a client gets the domain as its search domain in its exported configuration' : 'any other name under it is NXDOMAIN'}.`
+                : domainHint
+            "
+          />
+          <button v-if="!form.dnsDomain && suggested" type="button" class="btn btn-sm mt-1.5 self-start" :aria-label="`Use the domain ${suggested}`" @click="form.dnsDomain = suggested">
+            Use <span class="mono">{{ suggested }}</span>
+          </button>
+        </fieldset>
       </template>
 
       <DisclosureButton v-model:open="advanced" :controls="advancedId">
-        {{ advanced ? 'Hide advanced' : form.kind === 'lan' ? 'Advanced: DHCP options, static DNS entries, device presence, routes, masquerade' : 'Advanced: endpoint, MTU, keys, masquerade' }}
+        {{
+          advanced
+            ? 'Hide advanced'
+            : form.kind === 'lan'
+              ? 'Advanced: DHCP options, static DNS entries, device presence, routes, masquerade'
+              : `Advanced: endpoint, MTU, static DNS entries, ${form.kind === 'link' ? 'keys, ' : ''}masquerade`
+        }}
       </DisclosureButton>
       <div v-if="advanced" :id="advancedId" class="flex flex-col gap-4">
         <TextField v-model="form.description" label="Description" :error="shown('description')" />
@@ -337,7 +399,19 @@ async function submit() {
           <div v-if="form.dhcpEnabled" class="grid grid-cols-2 gap-4">
             <TextField v-model="form.router" label="DHCP router (option 3)" mono :error="shown('router')" hint="Empty: the gateway address." />
             <TextField v-model="form.dhcpDns" label="DHCP DNS servers (option 6)" mono :error="shown('dhcpDns')" hint="Empty: the gateway (DNS faults apply)." />
-            <TextField v-model="form.domain" label="Domain (option 15)" mono :error="shown('domain')" />
+            <div>
+              <TextField
+                v-model="form.domain"
+                label="Search domain (option 15)"
+                mono
+                :placeholder="form.noSearchDomain ? undefined : domain || undefined"
+                :disabled="form.noSearchDomain"
+                :error="shown('domain')"
+                :warning="formWarnings.domain"
+                :hint="searchDomainHint(form)"
+              />
+              <label class="mt-1.5 flex items-center gap-2 text-sm"><input v-model="form.noSearchDomain" type="checkbox" /> Send no search domain</label>
+            </div>
             <TextField v-model="form.ntp" label="NTP servers (option 42)" mono :error="shown('ntp')" hint="Empty: the gateway, while its time service is on." />
             <TextField v-model="form.customOptions" class="col-span-2" label="Custom options (code and value per line)" mono :rows="2" placeholder="66 tftp.lab" :error="shown('customOptions')" />
           </div>
@@ -371,6 +445,14 @@ async function submit() {
             <TextField v-model="form.endpoint" label="Public endpoint" mono placeholder="gw.example.org:51820" :error="shown('endpoint')" hint="Empty: the uplink address and the listen port." />
             <TextField v-model="form.mtu" label="MTU" mono placeholder="1420" :error="shown('mtu')" />
           </div>
+          <TextField
+            v-model="form.staticEntries"
+            label="Static DNS entries (name and addresses per line)"
+            mono
+            :rows="2"
+            placeholder="broker.vpn.internal 10.99.0.5"
+            :error="shown('staticEntries')"
+          />
           <template v-if="form.kind === 'link'">
             <TextField v-model="form.peerKeepalive" label="Keepalive" mono placeholder="25s" :error="shown('peerKeepalive')" />
             <fieldset class="m-0 border-0 p-0">

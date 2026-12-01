@@ -15,7 +15,9 @@
 // shows its fixed IP as the draft has it, with what the gateway refused of it. The header shows the
 // name the list shows (a discovered device's host name, #78), the ADOPTED badge of a configured device,
 // and "Remove" takes a configured device out of the configuration (references listed first), with an
-// undo while that is not applied.
+// undo while that is not applied. The device's name in the gateway's DNS (#166) stands in the Network card:
+// `<name>.<domain> → address` while the DNS proxy answers it, else why not; a DNS name of its own is set in
+// the device dialog.
 import { useQuery } from '@tanstack/vue-query';
 import { computed, ref, useId } from 'vue';
 import { ApiError } from '../api/fetcher';
@@ -45,7 +47,7 @@ import TestCaLink from '../components/ui/TestCaLink.vue';
 import { fetchAll, firstError, useActiveConfig, useConfigFaults, useGatewayState, useNames, usePortForwards, type ActiveFault } from '../composables/gateway';
 import { counterHint, counterText, entryLabels, forwardDeviceProblem, forwardRows, forwardSummary, forwardTitle, rowStatus } from '../lib/forwards';
 import { useNow } from '../composables/useNow';
-import { deviceNetworkInfo, deviceStatus, displayName, isAdopted, isConfigured, nameDetail, originLabel, sourcesLabel } from '../lib/devices';
+import { deviceNetworkInfo, deviceStatus, displayName, dnsNameText, isAdopted, isConfigured, nameDetail, originLabel, pendingDnsName, sourcesLabel } from '../lib/devices';
 import { describeMatch, describeScope, faultChips, overlayChips } from '../lib/faults';
 import { focusAfterUpdate } from '../lib/focus';
 import { profileTitle } from '../lib/profileNames';
@@ -173,6 +175,18 @@ const configured = computed(() => {
 });
 /** The fixed IP the draft gives the device, while it differs from the applied one. */
 const fixedIpPending = computed(() => !!d.value && d.value.id in draft.devices && (configured.value?.fixed_ip ?? '') !== (d.value.config?.fixed_ip ?? ''));
+/** The device's name in the gateway's DNS as the proxy answers it now (#166). */
+const hostname = computed(() => (d.value?.dns ? dnsNameText(d.value.dns, (id) => names.value.device?.(id)) : undefined));
+/**
+ * The mark of the DNS name while the draft gives the device another one: a new or cleared DNS name, a rename that
+ * derives another label, or a move to another network.
+ */
+const dnsNamePending = computed(() => {
+  const v = d.value;
+  const c = configured.value;
+  if (!v || !c || !v.config || !(v.id in draft.devices)) return undefined;
+  return pendingDnsName(c, v.config, draft.effectiveNetworks);
+});
 /** What the gateway refused of the device in the last candidate, until it is edited. */
 const deviceRefused = computed(() => (d.value ? Object.values(draft.serverErrors[d.value.id] ?? {}) : []));
 const faultOpen = ref(false);
@@ -372,6 +386,28 @@ useApiScreen('this device', () => [
                   @click="editOpen = true"
                 >
                   {{ configured.fixed_ip ? 'Edit' : 'Set' }}
+                </button>
+              </dd>
+            </template>
+            <template v-if="hostname || dnsNamePending">
+              <dt class="text-text-2">DNS name</dt>
+              <dd class="m-0" data-testid="device-hostname">
+                <span v-if="hostname" :class="hostname.resolves ? 'mono' : 'text-text-2'" data-testid="device-hostname-value">{{ hostname.text }}</span>
+                <span
+                  v-if="dnsNamePending"
+                  class="ml-1.5 rounded border border-accent-strong px-1.5 text-xs text-accent-text"
+                  data-testid="device-hostname-mark"
+                  >{{ dnsNamePending }}</span
+                >
+                <button
+                  v-if="configured"
+                  type="button"
+                  class="btn btn-sm ml-2"
+                  :disabled="changeBlocked"
+                  :aria-label="`Edit the DNS name of ${d.name}`"
+                  @click="editOpen = true"
+                >
+                  Edit
                 </button>
               </dd>
             </template>

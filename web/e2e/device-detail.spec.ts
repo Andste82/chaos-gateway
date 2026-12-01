@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { MockGateway, toast } from './mock';
+import { device, IOT, MockGateway, toast } from './mock';
 
 const ESP = 'a1b2c3d4-0000-4000-8000-000000000042';
 
@@ -101,6 +101,52 @@ test('the router and the DNS servers are the ones the network hands out', async 
   await expect(page.getByTestId('device-gateway')).toHaveText('10.10.0.254');
   // not the gateway's DNS proxy
   await expect(page.getByTestId('device-dns')).toHaveText('1.1.1.1, 9.9.9.9');
+});
+
+// #166: a configured device's name in the gateway's DNS, as GET /devices/{id} sends it (`dns`): the name and
+// its address while the DNS proxy answers it, else why not; the adopt dialog says the name a device will have.
+test("the device detail shows the device's DNS name and the address it resolves to, or why it does not resolve", async ({ page }) => {
+  const KAMERA = 'a1b2c3d4-0000-4000-8000-0000000000c1';
+  const COPY = 'a1b2c3d4-0000-4000-8000-0000000000c2';
+  const gw = MockGateway.sample();
+  const iot = gw.networks.find((n) => n.id === IOT)!;
+  iot.config = { ...iot.config, dns: { domain: 'lab.internal' } } as typeof iot.config;
+  // the active configuration has the networks too: the adopt dialog reads the domain from the draft's base
+  gw.config = { ...gw.config, networks: Object.fromEntries(gw.networks.map((n) => [n.id, n.config])) };
+  gw.devices.push(
+    device({ id: KAMERA, name: 'Kamera_Flur_1', config: { name: 'Kamera_Flur_1', identifiers: { macs: ['02:00:00:00:00:c1'] }, network: IOT }, observed: { online: true, macs: ['02:00:00:00:00:c1'], addresses: ['10.10.0.11'] } }),
+    // a device placed by observation whose name the first one has: the gateway says so (status taken)
+    device({
+      id: COPY,
+      name: 'Kamera-Flur-1',
+      config: { name: 'Kamera-Flur-1', identifiers: { macs: ['02:00:00:00:00:c2'] } },
+      observed: { online: true, macs: ['02:00:00:00:00:c2'], addresses: ['10.10.0.12'] },
+      dns: { name: 'kamera-flur-1', derived: true, network: IOT, fqdn: 'kamera-flur-1.lab.internal', address: '10.10.0.12', status: 'taken', taken_by: KAMERA },
+    }),
+  );
+  await gw.install(page);
+  await page.goto(`/devices/${KAMERA}`);
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('kamera-flur-1.lab.internal → 10.10.0.11');
+  await expect(page.getByRole('button', { name: 'Edit the DNS name of Kamera_Flur_1' })).toBeVisible();
+  await page.goto(`/devices/${COPY}`);
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('kamera-flur-1.lab.internal: taken by Kamera_Flur_1, which has the name too; set a DNS name');
+  // a device without an address in its network has a name that is not answered
+  await page.goto('/devices/a1b2c3d4-0000-4000-8000-000000000059');
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('sensor-09.lab.internal: no address yet, the name is not answered (NXDOMAIN)');
+  // one in a network without a domain
+  await page.goto('/devices/a1b2c3d4-0000-4000-8000-000000000015');
+  await expect(page.getByTestId('device-hostname-value')).toHaveText("none: the device's network has no DNS domain");
+  // a discovered device has no DNS name; adopted, it gets the label of the name it is adopted under
+  await page.goto('/devices/d15c0000-0000-4000-8000-3af19c2207b4');
+  await expect(page.getByTestId('device-hostname')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Adopt' }).click();
+  const adopt = page.getByRole('dialog', { name: 'Adopt device' });
+  await adopt.getByLabel('Name').fill('Thermostat_A');
+  await expect(adopt.getByTestId('adopt-dns')).toHaveText('Reachable as thermostat-a.lab.internal (the DNS name, derived from the name).');
+  // the list finds a device by its DNS name
+  await page.goto('/devices');
+  await page.getByRole('searchbox').fill('kamera-flur-1.lab');
+  await expect(page.getByTestId('device-row')).toHaveCount(2);
 });
 
 test('a device adopted in the changes is marked, and Undo takes the adoption back', async ({ page }) => {

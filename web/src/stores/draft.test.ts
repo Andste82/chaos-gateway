@@ -213,6 +213,33 @@ describe('the configuration draft', () => {
     expect(d.serverErrors).toEqual({});
   });
 
+  it('an edited device lists its DNS name; cleared, the patch removes it and the name is derived again (#166)', () => {
+    const d = useDraftStore();
+    const cam = { name: 'Kamera_Flur_1', identifiers: { macs: ['02:00:00:00:00:01'] }, network: 'n1' };
+    const door = { name: 'Door', identifiers: { macs: ['02:00:00:00:00:02'] }, network: 'n1', dns_name: 'tuer' };
+    d.track(revision(42, { devices: { d1: cam, d2: door }, networks: { n1: { type: 'lan', name: 'Lab', interfaces: [{ name: 'eth1' }], address: '10.10.0.1/24', dns: { domain: 'lab.internal' } } } }));
+    d.setDevice('d1', { ...cam, dns_name: 'flur' });
+    d.setDevice('d2', { ...door, dns_name: undefined });
+    expect(d.changes().map((c) => [c.name, c.field, c.from, c.to])).toEqual([
+      ['Kamera_Flur_1', 'DNS name', '—', 'flur'],
+      ['Door', 'DNS name', 'tuer', '—'],
+    ]);
+    expect(d.patch().devices).toEqual({ d1: { dns_name: 'flur' }, d2: { dns_name: null } });
+    d.setServerErrors([{ path: '/devices/d1/dns_name', message: 'taken' }]);
+    expect(d.serverErrors).toEqual({ d1: { dns_name: 'taken' } });
+  });
+
+  it('a network whose DNS domain changes says so in the change words (#166)', () => {
+    const d = useDraftStore();
+    const lab = { type: 'lan' as const, name: 'Lab', interfaces: [{ name: 'eth1' }], address: '10.10.0.1/24' };
+    d.track(revision(42, { networks: { n1: lab } }));
+    d.setNetwork('n1', { ...lab, dns: { domain: 'lab.internal' } });
+    expect(d.changes().map((c) => [c.kind, c.field, c.from, c.to])).toEqual([['network', 'DNS domain', '—', 'lab.internal']]);
+    expect(d.patch().networks).toEqual({ n1: { dns: { domain: 'lab.internal' } } });
+    d.setServerErrors([{ path: '/networks/n1/dns/domain', message: 'reserved' }]);
+    expect(d.serverErrors).toEqual({ n1: { 'dns/domain': 'reserved' } });
+  });
+
   it('a move of base rules is a change of their positions', () => {
     const d = useDraftStore();
     d.track(revision(42));

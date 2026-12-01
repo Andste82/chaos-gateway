@@ -560,6 +560,52 @@ test('the QR code of a client decodes to the configuration the download saves, f
   await expect(page.getByTestId('api-panel')).toContainText(`/networks/${HUB}/clients/${CLIENT_RA}/export?format=conf`);
 });
 
+// #166: a client of a hub with a DNS domain gets the hub's address and the domain in its DNS line (the
+// domain is its search domain), also a client the add-client dialog makes, which has no `dns` block.
+test("a client added in the UI to a hub with a DNS domain exports the hub's address and the domain as its DNS", async ({ page }) => {
+  const gw = withNetworks(MockGateway.sample());
+  (gw.config.networks![HUB] as WireGuardNetwork).dns = { domain: 'lab.internal' };
+  await open(page, `/networks/${HUB}`, gw);
+  await page.getByRole('button', { name: 'Add client' }).first().click();
+  const add = page.getByRole('dialog', { name: 'Add client to lab-hub' });
+  await add.getByLabel('Name').fill('rC');
+  await add.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(page.getByTestId('preview-drawer')).toContainText('WireGuard client rC added (10.99.0.3)');
+  const patch = gw.requestsTo('POST', '/revisions').at(-1)!.body as { networks: Record<string, { clients: Record<string, { dns?: unknown }> }> };
+  // the dialog writes no DNS block: the client takes the gateway's default
+  expect(Object.values(patch.networks[HUB]!.clients)[0]!.dns).toBeUndefined();
+  await page.getByRole('button', { name: 'Apply revision 43' }).click();
+  await expect(toast(page, 'Revision 43 applied and verified in 87 ms')).toBeVisible();
+  await clientRows(page).nth(1).getByRole('button', { name: 'Configuration and QR code of rC' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Configuration of rC' });
+  const [download] = await Promise.all([page.waitForEvent('download'), dialog.getByRole('button', { name: 'Download rC.conf' }).click()]);
+  const saved = readFileSync((await download.path())!, 'utf8');
+  expect(saved).toContain('Address = 10.99.0.3/32');
+  expect(saved).toContain('DNS = 10.99.0.1, lab.internal');
+  expect(await scanQr(page)).toBe(saved);
+});
+
+// #166: in a hub with a DNS domain a client's name is its DNS name there. rA_ is another name than rA, but both are
+// ra.vpn.internal (a trailing `-` of the label goes). The dialog refuses a name whose DNS name another client has, or the
+// gateway's gw, under the new client's name, before the gateway refuses it, perhaps on the other client.
+test("add a client to a hub with a DNS domain: a name whose DNS name is taken there, or is the gateway's, stands under the name", async ({ page }) => {
+  const gw = withNetworks(MockGateway.sample());
+  (gw.config.networks![HUB] as WireGuardNetwork).dns = { domain: 'vpn.internal' };
+  await open(page, `/networks/${HUB}`, gw);
+  await page.getByRole('button', { name: 'Add client' }).first().click();
+  const add = page.getByRole('dialog', { name: 'Add client to lab-hub' });
+  await add.getByLabel('Name').fill('rA_');
+  await add.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(add.getByText('ra.vpn.internal is already the DNS name of WireGuard client rA; choose another name.')).toBeVisible();
+  await expect(add.getByLabel('Name')).toHaveAttribute('aria-invalid', 'true');
+  await expect(add.getByRole('button', { name: 'Preview & apply' })).toBeDisabled();
+  await add.getByLabel('Name').fill('GW');
+  await expect(add.getByText("gw.vpn.internal is the gateway's own name; choose another name.")).toBeVisible();
+  await add.getByLabel('Name').fill('rC');
+  await add.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(page.getByTestId('preview-drawer')).toContainText('WireGuard client rC added (10.99.0.3)');
+});
+
 test('a client exported once: the dialog says the key goes, the next export has the placeholder', async ({ page }) => {
   const gw = withNetworks(MockGateway.sample());
   const hub = gw.config.networks![HUB] as { clients: Record<string, { key?: object }> };

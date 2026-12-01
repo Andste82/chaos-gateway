@@ -13,6 +13,8 @@ import {
   idMac,
   matchesFilter,
   matchesSearch,
+  dnsNameText,
+  pendingDnsName,
   nameDetail,
   referenceEffectText,
   sourcesLabel,
@@ -190,6 +192,49 @@ describe('devices', () => {
     expect(matchesSearch(d, 'kitchen esp')).toBe(true);
     expect(matchesSearch(d, 'kitchen phone')).toBe(false);
     expect(matchesSearch(d, '   ')).toBe(true);
+  });
+
+  it('search by the DNS name too (#166)', () => {
+    const d = dev({ dns: { name: 'esp32-42', derived: true, fqdn: 'esp32-42.iot.internal', address: '10.10.0.42', status: 'resolves' } });
+    expect(matchesSearch(d, 'iot.internal')).toBe(true);
+    expect(matchesSearch(d, 'esp32-42.iot')).toBe(true);
+    expect(matchesSearch(dev({}), 'iot.internal')).toBe(false);
+  });
+
+  it("say a device's DNS name and its address, or why the gateway does not answer it, for every status (#166)", () => {
+    const base = { name: 'kamera-flur-1', derived: true, network: 'n', fqdn: 'kamera-flur-1.lab.internal' };
+    const nameOf = (id: string) => (id === 'd2' ? 'Door' : undefined);
+    const text = (dns: Parameters<typeof dnsNameText>[0]) => dnsNameText(dns, nameOf);
+    expect(text({ ...base, address: '10.10.0.11', status: 'resolves' })).toEqual({ text: 'kamera-flur-1.lab.internal → 10.10.0.11', resolves: true });
+    expect(text({ name: 'kamera-flur-1', derived: true, network: 'n', status: 'no_domain' })).toEqual({ text: "none: the device's network has no DNS domain", resolves: false });
+    expect(text({ name: 'kamera-flur-1', derived: true, status: 'no_domain' }).text).toBe('none: the device is in no network');
+    expect(text({ derived: true, network: 'n', status: 'no_label' }).text).toBe("none: the device's name gives no DNS label; set a DNS name");
+    expect(text({ ...base, status: 'no_address' }).text).toBe('kamera-flur-1.lab.internal: no address yet, the name is not answered (NXDOMAIN)');
+    expect(text({ ...base, status: 'outside_network' }).text).toBe('kamera-flur-1.lab.internal: the device is seen only outside its network, the name is not answered (NXDOMAIN)');
+    expect(text({ ...base, status: 'taken', taken_by: 'd2' }).text).toBe('kamera-flur-1.lab.internal: taken by Door, which has the name too; set a DNS name');
+    expect(text({ ...base, status: 'taken', taken_by: 'd3' }).text).toBe('kamera-flur-1.lab.internal: taken by d3, which has the name too; set a DNS name');
+    expect(text({ ...base, status: 'taken' }).text).toBe("kamera-flur-1.lab.internal: the gateway's own name; set a DNS name");
+    expect(text({ ...base, address: '10.10.0.11', status: 'shadowed' })).toEqual({ text: 'kamera-flur-1.lab.internal: a static DNS entry with this name answers instead', resolves: false });
+  });
+
+  it("mark a DNS name the draft changes: a new or cleared dns_name, and a rename or a move that gives the device another name (#166)", () => {
+    const networks: Record<string, Network> = {
+      iot: { type: 'lan', name: 'IoT', address: '10.10.0.1/24', interfaces: [{ name: 'eth1' }], dns: { domain: 'iot.internal' } },
+      lab: { type: 'lan', name: 'Lab', address: '10.30.0.1/24', interfaces: [{ name: 'eth3' }], dns: { domain: 'lab.internal' } },
+      plain: { type: 'lan', name: 'Plain', address: '10.40.0.1/24', interfaces: [{ name: 'eth4' }] },
+    };
+    const applied = { name: 'ESP32-42', network: 'iot' };
+    expect(pendingDnsName(applied, applied, networks)).toBeUndefined();
+    expect(pendingDnsName({ ...applied, dns_name: 'kitchen' }, applied, networks)).toBe('kitchen not applied yet');
+    expect(pendingDnsName(applied, { ...applied, dns_name: 'kitchen' }, networks)).toBe('derived from the name, not applied yet');
+    // a rename that derives another label, and a move into another domain, change the name too
+    expect(pendingDnsName({ ...applied, name: 'esp-kitchen' }, applied, networks)).toBe('esp-kitchen.iot.internal not applied yet');
+    expect(pendingDnsName({ ...applied, network: 'lab' }, applied, networks)).toBe('esp32-42.lab.internal not applied yet');
+    expect(pendingDnsName({ ...applied, network: 'plain' }, applied, networks)).toBe('no DNS name, not applied yet');
+    expect(pendingDnsName({ name: 'ESP32-42' }, applied, networks)).toBe('named in the domain of the network it is seen in, not applied yet');
+    // a rename that derives the same label, or one under a dns_name that stays, does not
+    expect(pendingDnsName({ ...applied, name: 'esp32_42' }, applied, networks)).toBeUndefined();
+    expect(pendingDnsName({ ...applied, name: 'other', dns_name: 'cam' }, { ...applied, dns_name: 'cam' }, networks)).toBeUndefined();
   });
 
   it('give every status a label, not only a colour', () => {

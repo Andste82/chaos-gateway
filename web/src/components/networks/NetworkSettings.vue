@@ -8,11 +8,13 @@
 // a network of the draft says so (NEW, CHANGED, DELETED) and Undo takes the edit back. A network the
 // gateway refused says why, and Fix opens the form with the messages under their fields. A link of the
 // gateway exports its remote side's configuration and, when a routing protocol runs on it, the
-// matching BIRD snippet (plan §2.2.1 "Keys and export").
+// matching BIRD snippet (plan §2.2.1 "Keys and export"). The DNS domain (#166) of either kind is shown with
+// the gateway's own name in it.
 import { computed, ref, useId, watch } from 'vue';
 import type { LanNetwork, NetworkView, WireGuardNetwork } from '../../api/generated/model';
 import { useGetUplink } from '../../api/generated/hooks/config/config';
 import { useNow } from '../../composables/useNow';
+import { networkDomain } from '../../lib/dnsName';
 import { formatAgo, formatBytes, formatDuration } from '../../lib/format';
 import { effectivePools, hostOf, parseSubnet, subnetText } from '../../lib/networks';
 import { reservationRows } from '../../lib/reservations';
@@ -76,6 +78,10 @@ const dns = computed(() => {
   if (d?.static_entries?.length) parts.push(`${d.static_entries.length} static ${d.static_entries.length === 1 ? 'entry' : 'entries'}`);
   return parts.join(' · ');
 });
+/** The network's DNS domain (#166), "" without one. */
+const domain = computed(() => networkDomain(props.network.config));
+/** The static DNS entries of a WireGuard network. */
+const wgStatic = computed(() => wg.value?.dns?.static_entries?.length ?? 0);
 /** Device presence (issue #164): when a quiet device gets an ARP request. */
 const presence = computed(() => {
   const d = lan.value?.presence?.probe_interval ?? '45s';
@@ -169,6 +175,14 @@ const exportOpen = computed({
       </template>
       <dt class="text-text-2">DNS</dt>
       <dd class="m-0">{{ dns }}</dd>
+      <dt class="text-text-2">DNS domain</dt>
+      <dd class="m-0" data-testid="dns-domain">
+        <template v-if="domain"
+          ><span class="mono text-[13px]">{{ domain }}</span> ·
+          <span class="text-text-2">the gateway is <span class="mono text-[13px]">gw.{{ domain }}</span>, each device <span class="mono text-[13px]">&lt;name&gt;.{{ domain }}</span></span></template
+        >
+        <span v-else class="text-text-2">none: the gateway names no device here</span>
+      </dd>
       <dt class="text-text-2">Device presence</dt>
       <dd class="m-0">{{ presence }}</dd>
       <dt class="text-text-2">Uplink</dt>
@@ -200,6 +214,18 @@ const exportOpen = computed({
       </dd>
       <dt class="text-text-2">MTU</dt>
       <dd class="mono m-0 text-[13px]">{{ wg.mtu ?? 1420 }}</dd>
+      <dt class="text-text-2">DNS domain</dt>
+      <dd class="m-0" data-testid="dns-domain">
+        <template v-if="domain"
+          ><span class="mono text-[13px]">{{ domain }}</span> ·
+          <span class="text-text-2"
+            >the gateway is <span class="mono text-[13px]">gw.{{ domain }}</span>, each {{ wg.kind === 'hub' ? 'client' : 'device' }}
+            <span class="mono text-[13px]">&lt;name&gt;.{{ domain }}</span></span
+          ></template
+        >
+        <span v-else class="text-text-2">none</span>
+        <span v-if="wgStatic" class="text-text-2"> · {{ wgStatic }} static {{ wgStatic === 1 ? 'entry' : 'entries' }}</span>
+      </dd>
       <dt class="text-text-2">Uplink</dt>
       <dd class="m-0">{{ wg.nat === false ? 'routed without masquerade' : 'masquerade' }}</dd>
       <template v-if="network.status.public_key">

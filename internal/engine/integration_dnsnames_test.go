@@ -118,6 +118,19 @@ func TestTheNetworkDomainIsTheSearchDomainAndTheNameFollowsTheLeaseOnTheRealKern
 		time.Sleep(100 * time.Millisecond)
 	}
 	client.Stop()
+	// a reclaimed lease keeps its address for the client (lease affinity), and Kea gives it again instead of the address asked for
+	// (CI run 46567317749): it goes, so the client gets the second address
+	ls, err := b.kc.Leases(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range ls {
+		if strings.EqualFold(l.MAC, testbed.ClientAMAC) {
+			if err := b.kc.DeleteLease(context.Background(), l.IP); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	log2, _ := b.udhcpcProcess(b.top.A, 8, "-r", second)
 	line, ok = waitLine(t, log2, "bound", 1, 30*time.Second)
 	if !ok || field(line, "ip") != second {

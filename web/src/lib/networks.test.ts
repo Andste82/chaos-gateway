@@ -152,6 +152,24 @@ describe('the add-client form', () => {
     expect(e({ keyMode: 'provided', publicKey: 'kso2jlxO7Hjdde1KFPmTsqV7PJV47Pqi3agv3NqKxiY=' }).publicKey).toBeUndefined();
   });
 
+  // #166: a client's name is its DNS name in the hub's domain, derived and never set apart; the gateway refuses a label
+  // that a device or another client has there, and gw, and would put the error on whichever of the two comes later by
+  // UUID, perhaps on a client the admin did not touch. The dialog says it under the new client's name.
+  it("refuses a name whose DNS name in the hub's domain is taken or the gateway's own", () => {
+    const dns = { ...ctx, domain: 'vpn.internal', dnsLabels: { 'r-a': 'WireGuard client r.A', cam: 'device Cam' } };
+    const e = (name: string, c = dns) => clientFormErrors({ ...emptyClientForm('10.99.0.3'), name }, c).name;
+    // r_A is another name than r.A (the names differ ignoring case), but both are r-a in DNS
+    expect(e('r_A')).toBe('r-a.vpn.internal is already the DNS name of WireGuard client r.A; choose another name.');
+    expect(e('CAM')).toBe('cam.vpn.internal is already the DNS name of device Cam; choose another name, or set a DNS name on device Cam.');
+    expect(e('GW')).toBe("gw.vpn.internal is the gateway's own name; choose another name.");
+    expect(e('laptop')).toBeUndefined();
+    // a label is not an inherited key of a plain object
+    expect(e('constructor')).toBeUndefined();
+    // without a domain the names are not DNS names
+    expect(e('r_A', { ...dns, domain: '' })).toBeUndefined();
+    expect(e('gw', { ...dns, domain: '' })).toBeUndefined();
+  });
+
   it('builds the client the configuration stores, which a candidate of the spec accepts', () => {
     const c = clientFromForm({
       ...emptyClientForm('10.99.0.3'),

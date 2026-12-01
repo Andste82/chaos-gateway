@@ -457,6 +457,152 @@ test('network forms: a WireGuard link is added with its peer and routes, and edi
   expect((gw.config.networks![id] as WireGuardNetwork).peer).toEqual({ address: '10.255.0.3', keepalive: '10s', key: { mode: 'generated' } });
 });
 
+test('network forms: a DNS domain is proposed from the name, refused where the gateway refuses it, and sent as dns.domain only when set (#166)', async ({ page }) => {
+  const gw = await open(page);
+  await page.getByRole('button', { name: 'Add network' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Add network' });
+  await dialog.getByLabel('Name', { exact: true }).fill('Cams');
+  await dialog.getByTestId('network-ports').getByRole('checkbox', { name: /^eth3 / }).check();
+  const domain = dialog.getByLabel('DNS domain');
+  // proposed, not written: the placeholder and a button
+  await expect(domain).toHaveValue('');
+  await expect(domain).toHaveAttribute('placeholder', 'cams.internal');
+  await expect(dialog.getByTestId('network-dns')).toContainText("Empty: the network has no names in the gateway's DNS.");
+  // an empty option 15 is the DNS domain: without one DHCP sends no search domain, and the hint does not promise one
+  await dialog.getByRole('button', { name: /^Advanced/ }).click();
+  const search = dialog.getByLabel('Search domain (option 15)');
+  await expect(search).toHaveAccessibleDescription('Empty: none, the network has no DNS domain.');
+  await dialog.getByRole('button', { name: 'Use the domain cams.internal' }).click();
+  await expect(domain).toHaveValue('cams.internal');
+  await expect(search).toHaveAccessibleDescription('Empty: the DNS domain, cams.internal.');
+  await expect(search).toHaveAttribute('placeholder', 'cams.internal');
+  await dialog.getByRole('button', { name: 'Hide advanced' }).click();
+  await expect(dialog.getByRole('button', { name: 'Use the domain cams.internal' })).toHaveCount(0);
+  await expect(dialog.getByTestId('network-dns')).toContainText('The gateway answers gw.cams.internal and a name for each device of the network');
+  // .local is mDNS: refused under the field, and the form waits
+  await domain.fill('lab.local');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(dialog.getByText("lab.local cannot be a network's domain: local is the domain of multicast DNS (RFC 6762): its names never reach a DNS server.")).toBeVisible();
+  await expect(domain).toHaveAttribute('aria-invalid', 'true');
+  await expect(dialog.getByRole('button', { name: 'Preview & apply' })).toBeDisabled();
+  // a domain outside the private namespaces is allowed, with the preview's warning under the field
+  await domain.fill('lab.testbed');
+  await expect(dialog.getByTestId('field-warning')).toHaveText(
+    'lab.testbed is not under .internal, .test or home.arpa: the gateway answers every name under it itself, so names under it no longer go upstream.',
+  );
+  await expect(domain).toHaveAttribute('aria-invalid', 'false');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  const [id, net] = Object.entries((await lastPatch(page, gw)).networks!)[0]!;
+  expect((net as LanNetwork).dns).toEqual({ domain: 'lab.testbed' });
+  await expect(drawer(page).getByTestId('preview-warnings')).toContainText('lab.testbed is not under .internal, .test or home.arpa');
+  await page.getByRole('button', { name: 'Apply revision 43' }).click();
+  await expect(toast(page, 'Revision 43 applied and verified in 87 ms')).toBeVisible();
+  await expect(settings(page).getByTestId('dns-domain')).toContainText('lab.testbed · the gateway is gw.lab.testbed');
+
+  // an edit of another network: the patch has the domain only, and the domain of Cams is not taken twice
+  await card(page, 'IoT').click();
+  await settings(page).getByRole('button', { name: 'Edit IoT' }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit IoT' });
+  await edit.getByLabel('DNS domain').fill('lab.testbed');
+  // the checks speak once Preview & apply was pressed
+  await edit.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(edit.getByText('lab.testbed is already the domain of Cams; a domain belongs to one network.')).toBeVisible();
+  await edit.getByLabel('DNS domain').fill('x.lab.testbed');
+  await expect(edit.getByText('x.lab.testbed lies under lab.testbed, the domain of Cams: two zones would answer the same names.')).toBeVisible();
+  await edit.getByLabel('DNS domain').fill('lab.internal');
+  await expect(edit.getByTestId('field-warning')).toHaveCount(0);
+  await edit.getByRole('button', { name: 'Preview & apply' }).click();
+  expect((await lastPatch(page, gw)).networks).toEqual({ [IOT]: { dns: { domain: 'lab.internal' } } });
+  // the preview warns of the candidate's domains: Cams's still, IoT's not
+  await expect(drawer(page).getByTestId('preview-warnings')).toContainText('lab.testbed is not under');
+  await expect(drawer(page).getByTestId('preview-warnings')).not.toContainText('lab.internal');
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  await expect(bar(page)).toContainText('1 change in 1 network · not applied yet');
+  expect(gw.config.networks![id]).toBeDefined();
+});
+
+test("network forms: a DNS domain that names two devices of the network alike, and a static entry in another network's zone, are refused under their fields (#166)", async ({ page }) => {
+  const gw = withNetworks(MockGateway.sample());
+  gw.config.devices = {
+    ...gw.config.devices,
+    'd0000000-0000-4000-8000-0000000000d1': { name: 'Cam_1', network: IOT },
+    'd0000000-0000-4000-8000-0000000000d2': { name: 'cam-1', network: IOT },
+  };
+  gw.config.networks![TEST] = { ...(gw.config.networks![TEST] as LanNetwork), dns: { domain: 'test.internal', static_entries: [{ name: 'broker.test.internal', addresses: ['10.20.0.5'] }] } };
+  await open(page, `/networks/${IOT}`, gw);
+  await settings(page).getByRole('button', { name: 'Edit IoT' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit IoT' });
+  // the gateway would refuse the second device's name at the device: the form says so at the domain
+  await dialog.getByLabel('DNS domain').fill('iot.internal');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(dialog.getByText('With iot.internal, the device Cam_1 and the device cam-1 would both be cam-1.iot.internal: give the device a DNS name first.')).toBeVisible();
+  await expect(dialog.getByLabel('DNS domain')).toHaveAttribute('aria-invalid', 'true');
+  await dialog.getByLabel('DNS domain').fill('');
+  // a name of Test's zone is Test's static entry, and gw.test.internal is the gateway's
+  await dialog.getByRole('button', { name: /^Advanced/ }).click();
+  const entries = dialog.getByLabel('Static DNS entries (name and addresses per line)');
+  await entries.fill('broker.test.internal 10.10.0.5');
+  await expect(dialog.getByText('broker.test.internal is a static entry of Test too; a name of the zone test.internal has one entry.')).toBeVisible();
+  await entries.fill('gw.test.internal 10.10.0.9');
+  await expect(dialog.getByText("gw.test.internal is the gateway's own name in Test; a static entry cannot take it.")).toBeVisible();
+  await entries.fill('broker.iot.internal 10.10.0.5');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  expect((await lastPatch(page, gw)).networks).toEqual({ [IOT]: { dns: { static_entries: [{ name: 'broker.iot.internal', addresses: ['10.10.0.5'] }] } } });
+});
+
+test("network forms: a DNS domain the gateway refuses lands under the field; Fix opens it again with the gateway's message (#166)", async ({ page }) => {
+  const gw = await open(page, `/networks/${IOT}`);
+  // the browser refuses what it can check itself; this stands in for a check only the gateway makes
+  gw.rejectRevision = () => [{ path: `/networks/${IOT}/dns/domain`, code: 'reserved_domain', message: 'lab.example cannot be a network\'s domain: a stand-in reason' }];
+  await settings(page).getByRole('button', { name: 'Edit IoT' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit IoT' });
+  await dialog.getByLabel('DNS domain').fill('lab.example');
+  // a domain outside the private namespaces warns at once
+  await expect(dialog.getByTestId('field-warning')).toContainText('lab.example is not under .internal, .test or home.arpa');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(page.getByTestId('preview-invalid')).toContainText("lab.example cannot be a network's domain: a stand-in reason");
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  await expect(page.getByTestId('network-refused')).toContainText("The gateway refused it: lab.example cannot be a network's domain: a stand-in reason");
+  await settings(page).getByRole('button', { name: 'Fix IoT' }).click();
+  const fix = page.getByRole('dialog', { name: 'Edit IoT' });
+  await expect(fix.getByLabel('DNS domain')).toHaveValue('lab.example');
+  await expect(fix.getByLabel('DNS domain')).toHaveAttribute('aria-invalid', 'true');
+  await expect(fix.getByText("lab.example cannot be a network's domain: a stand-in reason")).toBeVisible();
+  await expect(fix.getByRole('button', { name: 'Preview & apply' })).toBeDisabled();
+  gw.rejectRevision = undefined;
+  await fix.getByLabel('DNS domain').fill('lab.internal');
+  await fix.getByRole('button', { name: 'Preview & apply' }).click();
+  expect((await lastPatch(page, gw)).networks).toEqual({ [IOT]: { dns: { domain: 'lab.internal' } } });
+  await page.getByRole('button', { name: 'Apply revision 43' }).click();
+  await expect(toast(page, 'Revision 43 applied and verified in 87 ms')).toBeVisible();
+  await expect(settings(page).getByTestId('dns-domain')).toContainText('lab.internal');
+});
+
+test('network forms: a WireGuard hub gets a DNS domain and static entries of its own; its clients stay out of the patch (#166)', async ({ page }) => {
+  const gw = await open(page, `/networks/${HUB}`);
+  await settings(page).getByRole('button', { name: 'Edit lab-hub' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit lab-hub' });
+  await expect(dialog.getByLabel('DNS domain')).toHaveAttribute('placeholder', 'lab-hub.internal');
+  await dialog.getByLabel('DNS domain').fill('vpn');
+  await expect(dialog.getByTestId('field-warning')).toContainText('The gateway answers every name under .vpn itself');
+  await dialog.getByLabel('DNS domain').fill('vpn.internal');
+  await expect(dialog.getByTestId('network-dns')).toContainText('a client gets the domain as its search domain in its exported configuration');
+  await dialog.getByRole('button', { name: /^Advanced/ }).click();
+  await dialog.getByLabel('Static DNS entries (name and addresses per line)').fill('gw.vpn.internal 10.99.0.9');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(dialog.getByText("gw.vpn.internal is the gateway's own name in this network; a static entry cannot take it.")).toBeVisible();
+  await dialog.getByLabel('Static DNS entries (name and addresses per line)').fill('broker.vpn.internal 10.99.0.5');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  expect((await lastPatch(page, gw)).networks).toEqual({
+    [HUB]: { dns: { domain: 'vpn.internal', static_entries: [{ name: 'broker.vpn.internal', addresses: ['10.99.0.5'] }] } },
+  });
+  await expect(drawer(page).getByTestId('preview-changes')).toContainText('network lab-hub changed');
+  await page.getByRole('button', { name: 'Apply revision 43' }).click();
+  await expect(toast(page, 'Revision 43 applied and verified in 87 ms')).toBeVisible();
+  await expect(settings(page).getByTestId('dns-domain')).toContainText('vpn.internal · the gateway is gw.vpn.internal, each client <name>.vpn.internal · 1 static entry');
+  await expect(page.getByTestId('client-row')).toHaveCount(1);
+});
+
 test('network forms: a management WireGuard network is lockout-relevant — the apply waits for confirmation, Confirm makes it active', async ({ page }) => {
   const gw = await open(page);
   await page.getByRole('button', { name: 'Add network' }).first().click();

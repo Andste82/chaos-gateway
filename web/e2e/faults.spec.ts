@@ -584,6 +584,7 @@ test('Explain names the access verdict and the winning fault per family with the
   await expect(status).toHaveText('Explained: access allow by the access matrix; 3 fault families apply.');
   await expect(result).toContainText('Allow');
   await expect(result).toContainText('by the access matrix — IoT → uplink: allow (default)');
+  await expect(result.getByTestId('explain-ends')).toHaveText('From ESP32-42 (10.10.0.42) to 203.0.113.10');
   await expect(result.getByTestId('explain-family')).toHaveCount(3);
   await expect(result.getByTestId('explain-family').first()).toContainText('Impairment: an overlay (upload 200 ms ± 50 ms) wins (overlay, level 2)');
   await expect(result.getByTestId('explain-family').first()).toContainText('fault iot-slow lost: level 2 beats level 8');
@@ -595,6 +596,40 @@ test('Explain names the access verdict and the winning fault per family with the
   const reqs = gw.requestsTo('GET', '/explain');
   expect(reqs).toHaveLength(1);
   expect(reqs[0]!.query).toEqual({ device: ESP, dst: '203.0.113.10', protocol: 'tcp', port: '8883' });
+});
+
+// A name of the gateway's own DNS (#166): the card says which address the verdict was judged against and which device owns
+// it, with the DNS name of the source device, as chaosctl explain does; a name the zone does not have says it has no address.
+test('Explain shows the address a DNS name of the gateway resolves to and the DNS names of the devices at both ends', async ({ page }) => {
+  const gw = lab();
+  const camDNS = { name: 'esp32-42', derived: true, fqdn: 'esp32-42.iot.internal', address: '10.10.0.42', status: 'resolves' as const };
+  gw.explainWith = (q) => ({
+    generation: 42,
+    source: { ip: '10.10.0.42', device: { id: ESP, name: 'ESP32-42', dns: camDNS }, network: { name: 'IoT' } },
+    destination:
+      q.dst === 'unknown.iot.internal'
+        ? { hostname: q.dst, resolved: [] }
+        : { hostname: q.dst, resolved: ['10.10.0.31'], device: { id: 'b0b0b0b0-0000-4000-8000-000000000031', name: 'broker', dns: { ...camDNS, name: 'broker', fqdn: 'broker.iot.internal', address: '10.10.0.31' } } },
+    access:
+      q.dst === 'unknown.iot.internal'
+        ? { verdict: 'allow', layer: 'access_matrix', reason: 'unknown.iot.internal is not in the zone iot.internal (NXDOMAIN)' }
+        : { verdict: 'allow', layer: 'access_matrix', reason: 'IoT → IoT: allow (default)' },
+    faults: [],
+  });
+  await gw.install(page);
+  await page.goto('/faults');
+  const explain = page.getByRole('region', { name: 'Explain' });
+  await explain.getByLabel('Device').selectOption({ label: 'ESP32-42' });
+  await explain.getByLabel('Destination').fill('broker.iot.internal');
+  await explain.getByRole('button', { name: 'Explain' }).click();
+  const ends = page.getByTestId('explain-result').getByTestId('explain-ends');
+  await expect(ends).toHaveText('From ESP32-42 (10.10.0.42, network IoT, esp32-42.iot.internal) to broker.iot.internal (10.10.0.31, device broker)');
+  // the result names what was asked, not what the field says after it
+  await explain.getByLabel('Destination').fill('unknown.iot.internal');
+  await expect(ends).toContainText('to broker.iot.internal (10.10.0.31, device broker)');
+  await explain.getByRole('button', { name: 'Explain' }).click();
+  await expect(ends).toHaveText("From ESP32-42 (10.10.0.42, network IoT, esp32-42.iot.internal) to unknown.iot.internal (no address in the gateway's DNS)");
+  await expect(page.getByTestId('explain-result')).toContainText('not in the zone iot.internal (NXDOMAIN)');
 });
 
 test('empty: no faults, the dashed box offers Add fault', async ({ page }) => {

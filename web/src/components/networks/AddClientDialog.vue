@@ -13,6 +13,8 @@ import { errorMessage } from '../../api/fetcher';
 import { getActiveRevision } from '../../api/generated/hooks/revisions/revisions';
 import type { NetworkView, WireGuardClientView, WireGuardNetwork } from '../../api/generated/model';
 import { useDevices, useGatewayState } from '../../composables/gateway';
+import { domainLabels, draftDevices } from '../../lib/deviceForm';
+import { networkDomain } from '../../lib/dnsName';
 import { newId } from '../../lib/ids';
 import {
   clientFieldOf,
@@ -85,7 +87,17 @@ const takenNames = computed(() => {
   for (const c of props.clients) if (c.id !== props.fix) out.push(c.config.name.toLowerCase());
   return out;
 });
-const formErrors = computed(() => clientFormErrors(form.value, { hubAddress: wg.value.address, usedAddresses: used.value, takenNames: takenNames.value }));
+/** The hub's DNS domain as the draft has it (#166): a client's name is its DNS name there. */
+const domain = computed(() => networkDomain(draft.effectiveNetworks[props.hub.id] ?? props.hub.config));
+/** The DNS labels the devices and the other clients have in that domain: the gateway refuses a second one. */
+const dnsLabels = computed(() =>
+  domainLabels(domain.value, draft.effectiveNetworks, draftDevices(draft.baseConfig?.devices, draft.devices), (hub) =>
+    Object.fromEntries(Object.entries(draft.effectiveClients(hub)).filter(([id]) => id !== props.fix)),
+  ),
+);
+const formErrors = computed(() =>
+  clientFormErrors(form.value, { hubAddress: wg.value.address, usedAddresses: used.value, takenNames: takenNames.value, domain: domain.value, dnsLabels: dnsLabels.value }),
+);
 /** The gateway's messages while the form is the one it refused: by field, and those no field shows. */
 const server = computed(() => {
   const byField: Partial<Record<ClientField, string>> = {};

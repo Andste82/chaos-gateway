@@ -81,9 +81,9 @@ test('a fixed IP is set, changed and removed from the device detail, via preview
   dialog = page.getByRole('dialog', { name: 'Edit ESP32-42' });
   await expect(dialog.getByLabel('Fixed IP (DHCP reservation)')).toHaveValue('10.10.0.50');
   await expect(dialog.locator('[data-hint="renewal"]')).toHaveCount(0);
-  await dialog.getByLabel('Name').fill('Sensor-07');
+  await dialog.getByLabel('Name', { exact: true }).fill('Sensor-07');
   await expect(dialog.getByText('The name Sensor-07 is already used by another device.')).toBeVisible();
-  await dialog.getByLabel('Name').fill('esp-kitchen');
+  await dialog.getByLabel('Name', { exact: true }).fill('esp-kitchen');
   await dialog.getByLabel('Fixed IP (DHCP reservation)').fill('10.10.0.60');
   await expect(dialog.locator('[data-hint="first_mac"]')).toHaveText(`The reservation is for the device's first MAC, ${MAC}, not for its other one.`);
   await dialog.getByRole('button', { name: 'Preview & apply' }).click();
@@ -235,4 +235,102 @@ test("any of the device's MACs is made its first, from the list or from the othe
   expect((gw.requestsTo('POST', '/revisions').at(-1)!.body as { devices: unknown }).devices).toEqual({
     [ESP]: { fixed_ip: '10.10.0.50', identifiers: { macs: [WIFI, MAC] } },
   });
+});
+
+// #166: a device's DNS name in the domain of its network: empty, it is derived from the name; set, it is
+// `dns_name` in the configuration; cleared, the merge patch removes it and the derived name answers again.
+test('a DNS name is set and cleared in the device dialog, via preview and apply; the device detail shows the name and its address', async ({ page }) => {
+  const gw = lab();
+  gw.config.networks![IOT] = { ...(gw.config.networks![IOT] as LanNetwork), dns: { domain: 'iot.internal' } };
+  await gw.install(page);
+  await page.goto(`/devices/${ESP}`);
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('esp32-42.iot.internal → 10.10.0.42');
+
+  let dialog = await openEdit(page);
+  const dns = dialog.getByLabel('DNS name');
+  await expect(dns).toHaveValue('');
+  await expect(dns).toHaveAttribute('placeholder', 'esp32-42');
+  await expect(dialog.getByTestId('dns-name-hint')).toHaveText('Reachable as esp32-42.iot.internal (derived from the name).');
+  // a name whose derived label another device has: refused under the name, and the hint does not promise it
+  const name = dialog.getByLabel('Name', { exact: true });
+  await name.fill('Sensor_07');
+  await expect(dialog.getByText('sensor-07.iot.internal is already the DNS name of device Sensor-07; set a DNS name.')).toBeVisible();
+  await expect(dialog.getByTestId('dns-name-hint')).toHaveText('Not reachable as sensor-07.iot.internal (derived from the name): another device or client has it; set a DNS name.');
+  await name.fill('ESP32-42');
+  await expect(dialog.getByTestId('dns-name-hint')).toHaveText('Reachable as esp32-42.iot.internal (derived from the name).');
+  // the gateway's own name, and the name of another device of the domain, are refused under the field
+  await dns.fill('gw');
+  await expect(dialog.getByTestId('dns-name-error')).toHaveText("gw.iot.internal is the gateway's own name; choose another DNS name.");
+  await dns.fill('sensor-07');
+  await expect(dialog.getByTestId('dns-name-error')).toHaveText('sensor-07.iot.internal is already the DNS name of device Sensor-07; choose another DNS name.');
+  await dns.fill('Kitchen');
+  await expect(dialog.getByTestId('dns-name-error')).toHaveText('Lower-case letters, digits and dashes (not first or last), at most 63; empty for the name derived from the device name.');
+  await expect(dns).toHaveAttribute('aria-invalid', 'true');
+  await dns.fill('kitchen');
+  await expect(dialog.getByTestId('dns-name-hint')).toHaveText('Reachable as kitchen.iot.internal.');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  let drawer = page.getByRole('dialog', { name: 'Preview revision 43' });
+  await expect(drawer.getByTestId('preview-changes')).toContainText('device ESP32-42 changed');
+  expect((gw.requestsTo('POST', '/revisions').at(-1)!.body as { devices: unknown }).devices).toEqual({ [ESP]: { dns_name: 'kitchen' } });
+  // backed out, the detail says the name is not applied yet
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByTestId('device-hostname-mark')).toHaveText('kitchen not applied yet');
+  await expect(page.getByTestId('unapplied-bar')).toContainText('1 change in 1 device · not applied yet');
+  await page.getByRole('button', { name: 'Preview & apply' }).click();
+  await page.getByRole('dialog', { name: /^Preview revision/ }).getByRole('button', { name: /^Apply revision/ }).click();
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('kitchen.iot.internal → 10.10.0.42');
+  await expect(page.getByTestId('device-hostname-mark')).toHaveCount(0);
+  expect(gw.config.devices?.[ESP]?.dns_name).toBe('kitchen');
+
+  // cleared: the merge patch removes it, and the name is derived again
+  await page.getByRole('button', { name: 'Edit the DNS name of ESP32-42' }).click();
+  dialog = page.getByRole('dialog', { name: 'Edit ESP32-42' });
+  await expect(dialog.getByLabel('DNS name')).toHaveValue('kitchen');
+  await dialog.getByLabel('DNS name').fill('');
+  await expect(dialog.getByTestId('dns-name-hint')).toHaveText('Reachable as esp32-42.iot.internal (derived from the name).');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  drawer = page.getByRole('dialog', { name: /^Preview revision/ });
+  await expect(drawer).toBeVisible();
+  expect((gw.requestsTo('POST', '/revisions').at(-1)!.body as { devices: unknown }).devices).toEqual({ [ESP]: { dns_name: null } });
+  await drawer.getByRole('button', { name: /^Apply revision/ }).click();
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('esp32-42.iot.internal → 10.10.0.42');
+  expect(gw.config.devices?.[ESP]).toEqual({ name: 'ESP32-42', identifiers: { macs: [WIFI, MAC] }, network: IOT });
+});
+
+test("a DNS name the gateway refuses shows the gateway's message under the field (#166)", async ({ page }) => {
+  const gw = lab();
+  gw.config.networks![IOT] = { ...(gw.config.networks![IOT] as LanNetwork), dns: { domain: 'iot.internal' } };
+  gw.rejectRevision = [{ path: `/devices/${ESP}/dns_name`, code: 'duplicate_dns_name', message: 'kitchen.iot.internal is already the DNS name of WireGuard client kitchen; set a dns_name' }];
+  await gw.install(page);
+  await page.goto(`/devices/${ESP}`);
+  const dialog = await openEdit(page);
+  await dialog.getByLabel('DNS name').fill('kitchen');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(page.getByTestId('preview-invalid')).toContainText('kitchen.iot.internal is already the DNS name of WireGuard client kitchen');
+  await page.getByRole('button', { name: 'Back to editing' }).click();
+  await page.getByRole('button', { name: 'Fix ESP32-42' }).click();
+  const fix = page.getByRole('dialog', { name: 'Edit ESP32-42' });
+  await expect(fix.getByLabel('DNS name')).toHaveValue('kitchen');
+  await expect(fix.getByLabel('DNS name')).toHaveAttribute('aria-invalid', 'true');
+  await expect(fix.getByTestId('dns-name-error')).toHaveText('kitchen.iot.internal is already the DNS name of WireGuard client kitchen; set a dns_name');
+});
+
+// A rename changes the name the device derives its DNS name from: the detail marks the name it will have, as
+// it does for a DNS name of its own, while the draft has the rename.
+test('a rename that gives the device another DNS name marks the DNS name row until it is applied (#166)', async ({ page }) => {
+  const gw = lab();
+  gw.config.networks![IOT] = { ...(gw.config.networks![IOT] as LanNetwork), dns: { domain: 'iot.internal' } };
+  await gw.install(page);
+  await page.goto(`/devices/${ESP}`);
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('esp32-42.iot.internal → 10.10.0.42');
+  const dialog = await openEdit(page);
+  await dialog.getByLabel('Name', { exact: true }).fill('esp-kitchen');
+  await expect(dialog.getByTestId('dns-name-hint')).toHaveText('Reachable as esp-kitchen.iot.internal (derived from the name).');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  const drawer = page.getByRole('dialog', { name: /^Preview revision/ });
+  await expect(drawer.getByTestId('preview-changes')).toContainText('device');
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  // the proxy still answers the applied name; the mark says which one comes
+  await expect(page.getByTestId('device-hostname-value')).toHaveText('esp32-42.iot.internal → 10.10.0.42');
+  await expect(page.getByTestId('device-hostname-mark')).toHaveText('esp-kitchen.iot.internal not applied yet');
 });

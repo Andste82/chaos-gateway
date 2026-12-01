@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { DeviceView, DhcpLease, Device, LanNetwork, Network } from '../api/generated/model';
+import type { DeviceView, DhcpLease, Device, LanNetwork, Network, WireGuardNetwork } from '../api/generated/model';
 import { CreateRevisionBody } from '../api/generated/zod/revisions/revisions';
 import {
   adoptReservation,
   deviceFieldOf,
+  deviceDnsHint,
+  dnsNameErrors,
+  domainLabels,
+  formDnsLabel,
   deviceFormErrors,
   deviceFromForm,
   deviceNameError,
@@ -20,6 +24,7 @@ import {
   withFirstMac,
   type ReservationHintContext,
 } from './deviceForm';
+import { createMergePatch } from './mergePatch';
 import { reservationPoolHint } from './networks';
 
 const IOT = '0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21';
@@ -173,7 +178,7 @@ describe('the device dialog (#73)', () => {
 
   it('sets, changes and clears the fixed IP and keeps the rest of the device', () => {
     const f = formFromDevice(esp);
-    expect(f).toEqual({ name: 'ESP32-42', network: IOT, fixedIp: '' });
+    expect(f).toEqual({ name: 'ESP32-42', network: IOT, fixedIp: '', dnsName: '' });
     const set = deviceFromForm({ ...f, fixedIp: ' 10.10.0.50 ' }, esp);
     expect(set).toEqual({ ...esp, fixed_ip: '10.10.0.50' });
     expect(valid(set)).toBe(true);
@@ -259,7 +264,99 @@ describe('the device dialog (#73)', () => {
     expect(deviceFieldOf('fixed_ip')).toBe('fixedIp');
     expect(deviceFieldOf('name')).toBe('name');
     expect(deviceFieldOf('network')).toBe('network');
+    expect(deviceFieldOf('dns_name')).toBe('dnsName');
     expect(deviceFieldOf('identifiers')).toBeUndefined();
+  });
+});
+
+describe("the device's DNS name (#166)", () => {
+  const lab: LanNetwork = { type: 'lan', name: 'Lab', address: '10.30.0.1/24', interfaces: [{ name: 'eth3' }], dns: { domain: 'lab.internal' } };
+  const hub: WireGuardNetwork = { type: 'wireguard', kind: 'hub', name: 'lab-hub', address: '10.99.0.1/24', listen_port: 51820, dns: { domain: 'vpn.internal' } };
+  const networks: Record<string, Network> = { [IOT]: iot, lab, hub };
+  const cam: Device = { name: 'Kamera_Flur_1', identifiers: { macs: [MAC] }, network: 'lab' };
+
+  it('writes dns_name only when it is set: cleared, the name is derived again and the patch removes it', () => {
+    const f = formFromDevice(cam);
+    expect(f.dnsName).toBe('');
+    const set = deviceFromForm({ ...f, dnsName: ' flur-cam ' }, cam);
+    expect(set).toEqual({ ...cam, dns_name: 'flur-cam' });
+    expect(valid(set)).toBe(true);
+    expect(formFromDevice(set).dnsName).toBe('flur-cam');
+    const cleared = deviceFromForm({ ...formFromDevice(set), dnsName: '' }, set);
+    expect(cleared).toEqual(cam);
+    expect('dns_name' in cleared).toBe(false);
+    expect(createMergePatch(set, cleared)).toEqual({ dns_name: null });
+    // an unchanged device stays as it is, its dns_name too
+    expect(deviceFromForm(formFromDevice(set), set)).toEqual(set);
+  });
+
+  it('collects the labels of a domain: the devices of its networks and the clients of its hub, without the device itself', () => {
+    const devices: Record<string, Device> = {
+      [ESP]: cam,
+      [CAM]: { name: 'Door', network: 'lab', dns_name: 'tuer' },
+      other: { name: 'Elsewhere', network: IOT },
+      unplaced: { name: 'Roaming' },
+    };
+    const clients = (h: string): Record<string, { name: string }> => (h === 'hub' ? { c1: { name: 'rA' } } : {});
+    expect(domainLabels('lab.internal', networks, devices, clients, ESP)).toEqual({ tuer: 'device Door' });
+    expect(domainLabels('lab.internal', networks, devices, clients)).toEqual({ 'kamera-flur-1': 'device Kamera_Flur_1', tuer: 'device Door' });
+    expect(domainLabels('vpn.internal', networks, devices, clients)).toEqual({ ra: 'WireGuard client rA' });
+    expect(domainLabels('', networks, devices, clients)).toEqual({});
+  });
+
+  it('refuses a label outside the pattern, gw, and a label another device or client has in the domain', () => {
+    const ctx = { domain: 'lab.internal', dnsLabels: { tuer: 'device Door', ra: 'WireGuard client rA' } };
+    const f = formFromDevice(cam);
+    expect(dnsNameErrors(f, ctx)).toEqual({});
+    expect(formDnsLabel(f)).toEqual({ label: 'kamera-flur-1', derived: true });
+    for (const bad of ['Cam', '-cam', 'cam-', 'cam.1', 'a'.repeat(64)])
+      expect(dnsNameErrors({ ...f, dnsName: bad }, ctx).dnsName, bad).toBe('Lower-case letters, digits and dashes (not first or last), at most 63; empty for the name derived from the device name.');
+    expect(dnsNameErrors({ ...f, dnsName: 'gw' }, ctx)).toEqual({ dnsName: "gw.lab.internal is the gateway's own name; choose another DNS name." });
+    expect(dnsNameErrors({ ...f, dnsName: 'tuer' }, ctx)).toEqual({ dnsName: 'tuer.lab.internal is already the DNS name of device Door; choose another DNS name.' });
+    // a derived label's problem stands under the name, where the gateway puts it
+    expect(dnsNameErrors({ ...f, name: 'GW' }, ctx)).toEqual({ name: "gw.lab.internal is the gateway's own name; set a DNS name." });
+    expect(dnsNameErrors({ ...f, name: 'rA' }, ctx)).toEqual({ name: 'ra.lab.internal is already the DNS name of WireGuard client rA; set a DNS name.' });
+    // a DNS name of its own is the way out
+    expect(dnsNameErrors({ ...f, name: 'rA', dnsName: 'ra-2' }, ctx)).toEqual({});
+    // without a domain only the pattern counts
+    expect(dnsNameErrors({ ...f, dnsName: 'gw' }, {})).toEqual({});
+    expect(dnsNameErrors({ ...f, dnsName: 'Gw' }, {}).dnsName).toMatch(/^Lower-case letters/);
+    // in the form's checks, beside the others
+    expect(deviceFormErrors({ ...f, dnsName: 'tuer' }, { macs: [MAC], ...ctx })).toEqual({ dnsName: 'tuer.lab.internal is already the DNS name of device Door; choose another DNS name.' });
+    expect(deviceFormErrors({ ...f, name: 'gw' }, { macs: [MAC], ...ctx })).toEqual({ name: "gw.lab.internal is the gateway's own name; set a DNS name." });
+    // the name's own problem comes first
+    expect(deviceFormErrors({ ...f, name: 'rA' }, { macs: [MAC], ...ctx, takenNames: ['rA'] }).name).toBe('The name rA is already used by another device.');
+  });
+
+  it('says where the device is reachable by name, and never promises a name the gateway would refuse', () => {
+    const ctx = { domain: 'lab.internal', dnsLabels: { tuer: 'device Door', ra: 'WireGuard client rA' }, networkName: 'Lab' };
+    const f = { ...formFromDevice(cam), network: 'lab' };
+    expect(deviceDnsHint(f, ctx)).toBe('Reachable as kamera-flur-1.lab.internal (derived from the name).');
+    expect(deviceDnsHint({ ...f, dnsName: 'flur' }, ctx)).toBe('Reachable as flur.lab.internal.');
+    // a derived label that is taken or the gateway's: its error stands under the name, the hint does not contradict it
+    expect(deviceDnsHint({ ...f, name: 'rA' }, ctx)).toBe('Not reachable as ra.lab.internal (derived from the name): another device or client has it; set a DNS name.');
+    expect(deviceDnsHint({ ...f, name: 'GW' }, ctx)).toBe("Not reachable as gw.lab.internal (derived from the name): it is the gateway's own name; set a DNS name.");
+    expect(deviceDnsHint({ ...f, dnsName: 'tuer' }, ctx)).toBe('Not reachable as tuer.lab.internal: another device or client has it; choose another DNS name.');
+    expect(deviceDnsHint({ ...f, name: 'rA', dnsName: 'ra-2' }, ctx)).toBe('Reachable as ra-2.lab.internal.');
+    // without a domain, a network or a label
+    expect(deviceDnsHint(f, { networkName: 'IoT' })).toBe('IoT has no DNS domain: the gateway answers no name for the device.');
+    expect(deviceDnsHint({ ...f, network: '' }, ctx)).toMatch(/^Without a network/);
+    expect(deviceDnsHint({ ...f, name: '__' }, ctx)).toBe('The name gives no DNS label: set a DNS name.');
+  });
+
+  it("does not take the keys of Object.prototype for labels: a device called Constructor or toString is free", () => {
+    const devices: Record<string, Device> = { [ESP]: cam, [CAM]: { name: 'toString', network: 'lab' } };
+    const labels = domainLabels('lab.internal', networks, devices, () => ({}), CAM);
+    expect(labels).toEqual({ 'kamera-flur-1': 'device Kamera_Flur_1' });
+    const f = formFromDevice(cam);
+    for (const name of ['Constructor', 'constructor', 'toString', '__proto__', 'hasOwnProperty'])
+      expect(dnsNameErrors({ ...f, name }, { domain: 'lab.internal', dnsLabels: labels }), name).toEqual({});
+    // and one that another device has, in any spelling, is still refused
+    const taken = domainLabels('lab.internal', networks, { [CAM]: { name: 'Constructor', network: 'lab' } }, () => ({}), ESP);
+    expect(taken).toEqual({ constructor: 'device Constructor' });
+    expect(dnsNameErrors({ ...f, name: 'constructor_' }, { domain: 'lab.internal', dnsLabels: taken })).toEqual({
+      name: 'constructor.lab.internal is already the DNS name of device Constructor; set a DNS name.',
+    });
   });
 });
 

@@ -10,8 +10,17 @@
 // can make any of the device's MACs the first one (#111, reordering only: `withFirstMac`); the hint of a
 // lease held with another of its MACs names that MAC, so the dialog can offer it. The helpers for the
 // fixed IP take a plain context, so the adopt dialog and the leases card can use them.
-import type { DeviceView, DhcpLease, Device, LanNetwork, Network } from '../api/generated/model';
-import { completeSetupBodyConfigurationOneNetworksOneNameRegExp as nameRegExp } from '../api/generated/zod/system/system';
+//
+// A device's DNS name (#166) is its `dns_name`, else the label derived from its name, in the DNS domain of its
+// network: the form checks the label as the gateway does (the pattern, `gw` is the gateway's own name, one
+// name per domain among the devices and WireGuard clients the configuration places there) and writes
+// `dns_name` only when it is set, so a cleared field derives the name again.
+import type { DeviceView, DhcpLease, Device, LanNetwork, Network, WireGuardClient, WireGuardNetwork } from '../api/generated/model';
+import {
+  completeSetupBodyConfigurationOneDevicesDnsNameOneRegExp as dnsLabelRegExp,
+  completeSetupBodyConfigurationOneNetworksOneNameRegExp as nameRegExp,
+} from '../api/generated/zod/system/system';
+import { deviceDnsLabel, dnsLabel, gatewayLabel, networkDomain } from './dnsName';
 import { durationMs, formatDuration } from './format';
 import { formatIPv4, parseIPv4, parseSubnet, reservationPoolHint, subnetText } from './networks';
 
@@ -244,17 +253,100 @@ export interface DeviceForm {
   network: string;
   /** The fixed IP as typed; empty for none. */
   fixedIp: string;
+  /** The DNS label (`dns_name`, #166) as typed; empty for the label derived from the name. */
+  dnsName: string;
 }
 
-export type DeviceField = 'name' | 'network' | 'fixedIp';
+export type DeviceField = 'name' | 'network' | 'fixedIp' | 'dnsName';
 
 export function formFromDevice(d: Device): DeviceForm {
-  return { name: d.name, network: d.network ?? '', fixedIp: d.fixed_ip ?? '' };
+  return { name: d.name, network: d.network ?? '', fixedIp: d.fixed_ip ?? '', dnsName: d.dns_name ?? '' };
 }
 
 export interface DeviceFormContext extends ReservationContext {
   /** The names devices, WireGuard clients and probes have besides this device (one namespace, plan §2.15). */
   takenNames?: string[];
+  /** The DNS domain of the form's network (#166); undefined or empty without one. */
+  domain?: string;
+  /** The DNS labels the other devices and WireGuard clients have in that domain, with who has each ("device Cam-1"). */
+  dnsLabels?: Record<string, string>;
+}
+
+/**
+ * The DNS labels the configuration gives in a domain (#166), with who has each: the devices whose network
+ * has the domain (their `dns_name` or the label derived from their name) and the clients of a WireGuard hub
+ * that has it (derived from their name), without the device `self`. A device placed by observation (no
+ * network) is named at runtime: the gateway's preview warns of it (`dns_name_taken`).
+ */
+export function domainLabels(
+  domain: string,
+  networks: Record<string, Network>,
+  devices: Record<string, Pick<Device, 'name' | 'network' | 'dns_name'>>,
+  clients: (hub: string) => Record<string, Pick<WireGuardClient, 'name'>>,
+  self?: string,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!domain) return out;
+  for (const [id, d] of Object.entries(devices)) {
+    if (id === self || !d.network || networkDomain(networks[d.network]) !== domain) continue;
+    const { label } = deviceDnsLabel(d);
+    if (label && !Object.hasOwn(out, label)) out[label] = `device ${d.name}`;
+  }
+  for (const [id, n] of Object.entries(networks)) {
+    if (n.type !== 'wireguard' || (n as WireGuardNetwork).kind !== 'hub' || networkDomain(n) !== domain) continue;
+    for (const c of Object.values(clients(id))) {
+      const label = dnsLabel(c.name);
+      if (label && !Object.hasOwn(out, label)) out[label] = `WireGuard client ${c.name}`;
+    }
+  }
+  return out;
+}
+
+/** The DNS label a form gives the device: its DNS name as typed, else the one derived from its name. */
+export function formDnsLabel(f: Pick<DeviceForm, 'name' | 'dnsName'>): { label: string; derived: boolean } {
+  return deviceDnsLabel({ name: f.name.trim(), dns_name: f.dnsName.trim() || undefined });
+}
+
+/**
+ * The problems of the device's DNS name, by field (#166): a DNS name outside the pattern of a label; in a
+ * domain, the gateway's own `gw` and a label another device or client has there. A derived label's problem
+ * stands under the name (where the gateway puts it), with the advice to set a DNS name.
+ */
+export function dnsNameErrors(f: Pick<DeviceForm, 'name' | 'dnsName'>, ctx: Pick<DeviceFormContext, 'domain' | 'dnsLabels'>): Partial<Record<'name' | 'dnsName', string>> {
+  const typed = f.dnsName.trim();
+  if (typed && !dnsLabelRegExp.test(typed)) return { dnsName: 'Lower-case letters, digits and dashes (not first or last), at most 63; empty for the name derived from the device name.' };
+  const { label, derived } = formDnsLabel(f);
+  if (!ctx.domain || !label) return {};
+  const field = derived ? 'name' : 'dnsName';
+  const fqdn = `${label}.${ctx.domain}`;
+  const advice = derived ? 'set a DNS name' : 'choose another DNS name';
+  if (label === gatewayLabel) return { [field]: `${fqdn} is the gateway's own name; ${advice}.` };
+  // own keys only: a plain object also has Object.prototype's (the device Constructor is not the DNS name of `Object`)
+  const other = ctx.dnsLabels && Object.hasOwn(ctx.dnsLabels, label) ? ctx.dnsLabels[label] : undefined;
+  if (other) return { [field]: `${fqdn} is already the DNS name of ${other}; ${advice}.` };
+  return {};
+}
+
+/**
+ * The hint under the DNS name field (#166): where the device is reachable by name, or why it is not. A label
+ * the gateway would refuse (gw, or one another device or client has) is no promise of a name: the hint says
+ * so instead of "Reachable as", whether its error stands under the name (a derived label) or not shown yet.
+ */
+export function deviceDnsHint(
+  f: Pick<DeviceForm, 'name' | 'dnsName' | 'network'>,
+  ctx: Pick<DeviceFormContext, 'domain' | 'dnsLabels'> & { networkName?: string },
+): string {
+  const { label, derived } = formDnsLabel(f);
+  if (!f.network) return 'Without a network the device is named in the domain of the network it is seen in, if that has one.';
+  if (!ctx.domain) return `${ctx.networkName ?? 'The network'} has no DNS domain: the gateway answers no name for the device.`;
+  if (!label) return 'The name gives no DNS label: set a DNS name.';
+  const fqdn = `${label}.${ctx.domain}`;
+  const problem = dnsNameErrors(f, ctx);
+  if (problem.name || problem.dnsName) {
+    const why = label === gatewayLabel ? "it is the gateway's own name" : 'another device or client has it';
+    return derived ? `Not reachable as ${fqdn} (derived from the name): ${why}; set a DNS name.` : `Not reachable as ${fqdn}: ${why}; choose another DNS name.`;
+  }
+  return `Reachable as ${fqdn}${derived ? ' (derived from the name)' : ''}.`;
 }
 
 /** The name's problem: the pattern of a name and unique among the devices (ignoring case). */
@@ -270,6 +362,9 @@ export function deviceFormErrors(f: DeviceForm, ctx: DeviceFormContext): Partial
   const e: Partial<Record<DeviceField, string>> = {};
   const name = deviceNameError(f.name.trim(), ctx.takenNames);
   if (name) e.name = name;
+  const dns = dnsNameErrors(f, ctx);
+  if (dns.name && !e.name) e.name = dns.name;
+  if (dns.dnsName) e.dnsName = dns.dnsName;
   if (f.fixedIp.trim()) {
     const ip = fixedIpError(f.fixedIp, ctx);
     if (ip) e.fixedIp = ip;
@@ -278,14 +373,16 @@ export function deviceFormErrors(f: DeviceForm, ctx: DeviceFormContext): Partial
 }
 
 /**
- * The device with the form's name, network and fixed IP; the rest of `before` is kept, the order of its
- * MACs too. A new or changed reservation puts the MAC of the current lease first (decision on #77: the
+ * The device with the form's name, network, fixed IP and DNS name (written only when set: an emptied field
+ * removes it, so the name is derived again); the rest of `before` is kept, the order of its MACs too. A new or changed reservation puts the MAC of the current lease first (decision on #77: the
  * reservation is for the first MAC); without `leaseMac` (the admin chose the first MAC, #111) it does not.
  */
 export function deviceFromForm(f: DeviceForm, before: Device, leaseMac?: string): Device {
-  const { network: _n, fixed_ip: _f, ...rest } = before;
+  const { network: _n, fixed_ip: _f, dns_name: _d, ...rest } = before;
   const out: Device = { ...rest, name: f.name.trim() };
   if (f.network) out.network = f.network;
+  const dnsName = f.dnsName.trim();
+  if (dnsName) out.dns_name = dnsName;
   const ip = f.fixedIp.trim();
   if (ip) {
     out.fixed_ip = ip;
@@ -299,11 +396,12 @@ export function deviceFromForm(f: DeviceForm, before: Device, leaseMac?: string)
   return out;
 }
 
-/** The field of a pointer below the device (`fixed_ip`, `name`, `network`), as the gateway's 422 names it. */
+/** The field of a pointer below the device (`fixed_ip`, `name`, `network`, `dns_name`), as the gateway's 422 names it. */
 export function deviceFieldOf(pointer: string): DeviceField | undefined {
   const first = pointer.split('/')[0];
   if (first === 'name') return 'name';
   if (first === 'network') return 'network';
   if (first === 'fixed_ip') return 'fixedIp';
+  if (first === 'dns_name') return 'dnsName';
   return undefined;
 }

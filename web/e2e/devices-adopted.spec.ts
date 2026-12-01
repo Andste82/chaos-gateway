@@ -118,12 +118,12 @@ test('Edit in the list opens the device dialog of the device', async ({ page }) 
   await page.goto('/devices');
   await row(page, 'Sensor-09').getByRole('button', { name: 'Edit Sensor-09' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Sensor-09' });
-  await expect(dialog.getByLabel('Name')).toHaveValue('Sensor-09');
+  await expect(dialog.getByLabel('Name', { exact: true })).toHaveValue('Sensor-09');
   await expect(dialog.getByLabel('Fixed IP (DHCP reservation)')).toHaveValue('10.10.0.59');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   // another device: the dialog is built from that one
   await row(page, 'ESP32-42').getByRole('button', { name: 'Edit ESP32-42' }).click();
-  await expect(page.getByRole('dialog', { name: 'Edit ESP32-42' }).getByLabel('Name')).toHaveValue('ESP32-42');
+  await expect(page.getByRole('dialog', { name: 'Edit ESP32-42' }).getByLabel('Name', { exact: true })).toHaveValue('ESP32-42');
 });
 
 test('removing a device configured with an id of its own: preview and apply, it comes back as discovered under a new id', async ({ page }) => {

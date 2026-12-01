@@ -863,6 +863,8 @@ export const useDraftStore = defineStore('draft', () => {
         add('name', before.name, dv.name);
         add('network', net(before.network), net(dv.network));
         add('fixed IP', before.fixed_ip ?? '', dv.fixed_ip ?? '');
+        // the DNS name of its own (#166); without one the name is derived from the device's name
+        add('DNS name', before.dns_name ?? '', dv.dns_name ?? '');
         add('MACs', (before.identifiers?.macs ?? []).join(', '), (dv.identifiers?.macs ?? []).join(', '));
         // a change the words above do not show (setDevice keeps no edit that equals the base)
         if (out.length === count) out.push({ kind: 'device', id, name, field: 'settings', from: 'as before', to: 'changed' });

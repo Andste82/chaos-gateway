@@ -2,6 +2,8 @@
 import type {
   AccessRule,
   ConfigFault,
+  Device,
+  DeviceDns,
   DeviceView,
   FaultBody,
   Group,
@@ -16,6 +18,7 @@ import type {
 import type { DotTone } from '../components/ui/StatusDot.vue';
 import { faultChips, overlayChips, type Names } from './faults';
 import { forwardTitle } from './forwards';
+import { deviceDnsLabel, networkDomain } from './dnsName';
 import { discoveredDeviceId } from './ids';
 import { profileTitle } from './profileNames';
 
@@ -250,10 +253,62 @@ export function matchesFilter(d: DeviceView, f: DeviceFilter): boolean {
 export function matchesSearch(d: DeviceView, q: string): boolean {
   const s = q.trim().toLowerCase();
   if (!s) return true;
-  const hay = [d.name, ...(d.observed.addresses ?? []), ...(d.observed.macs ?? []), d.observed.lease?.hostname ?? '']
+  const hay = [d.name, ...(d.observed.addresses ?? []), ...(d.observed.macs ?? []), d.observed.lease?.hostname ?? '', d.dns?.fqdn ?? '']
     .join(' ')
     .toLowerCase();
   return s.split(/\s+/).every((part) => hay.includes(part));
+}
+
+/**
+ * The mark of the device detail's DNS name while the draft changes it (#166), or undefined while it does not: a
+ * new `dns_name`, one cleared (the name is derived again), and also a rename that derives another label or a
+ * move to another network, which give the device another name too although `dns_name` stays as it was.
+ * `networks` are the networks of the draft, for the domain the name will have.
+ */
+export function pendingDnsName(
+  draft: Pick<Device, 'name' | 'network' | 'dns_name'>,
+  applied: Pick<Device, 'name' | 'network' | 'dns_name'>,
+  networks: Record<string, Network>,
+): string | undefined {
+  const dnsName = draft.dns_name ?? '';
+  if (dnsName !== (applied.dns_name ?? '')) return dnsName ? `${dnsName} not applied yet` : 'derived from the name, not applied yet';
+  const label = deviceDnsLabel(draft).label;
+  const network = draft.network ?? '';
+  if (label === deviceDnsLabel(applied).label && network === (applied.network ?? '')) return undefined;
+  if (!network) return 'named in the domain of the network it is seen in, not applied yet';
+  const domain = networkDomain(networks[network]);
+  if (!domain || !label) return 'no DNS name, not applied yet';
+  return `${label}.${domain} not applied yet`;
+}
+
+/**
+ * A device's name in the gateway's DNS (#166), as the device detail shows it: `fqdn → address` while the DNS
+ * proxy answers it, else why it does not, in words (`nameOf` names the device that took the name).
+ */
+export function dnsNameText(dns: DeviceDns, nameOf: (id: string) => string | undefined = () => undefined): { text: string; resolves: boolean } {
+  const fqdn = dns.fqdn ?? '';
+  switch (dns.status) {
+    case 'resolves':
+      return { text: `${fqdn} → ${dns.address ?? ''}`, resolves: true };
+    case 'no_domain':
+      return { text: dns.network ? "none: the device's network has no DNS domain" : 'none: the device is in no network', resolves: false };
+    case 'no_label':
+      return { text: "none: the device's name gives no DNS label; set a DNS name", resolves: false };
+    case 'no_address':
+      return { text: `${fqdn}: no address yet, the name is not answered (NXDOMAIN)`, resolves: false };
+    case 'outside_network':
+      return { text: `${fqdn}: the device is seen only outside its network, the name is not answered (NXDOMAIN)`, resolves: false };
+    case 'taken':
+      return {
+        text: dns.taken_by
+          ? `${fqdn}: taken by ${nameOf(dns.taken_by) ?? dns.taken_by}, which has the name too; set a DNS name`
+          : `${fqdn}: the gateway's own name; set a DNS name`,
+        resolves: false,
+      };
+    case 'shadowed':
+      return { text: `${fqdn}: a static DNS entry with this name answers instead`, resolves: false };
+  }
+  return { text: fqdn || '—', resolves: false };
 }
 
 /** The status dot of a device: online, offline, a probe, or not adopted yet. */

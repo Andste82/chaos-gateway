@@ -4,7 +4,9 @@
 // for a link, its peer and static routes. The form is text as typed; `networkFormErrors` checks it field by
 // field (plan §2.17 "Validation"), `networkFromForm` builds the network the configuration stores, keeping
 // what the form does not edit (a hub's clients, a key generation), and `networkFieldOf` puts a message of
-// the gateway under the field it is about.
+// the gateway under the field it is about. A network's DNS domain (#166) is checked as the gateway checks it
+// (refused: reserved, the domain of another network or nested in one), and `networkFormWarnings` says what the
+// gateway's preview would warn of (a top-level or non-private domain, a search domain of DHCP that differs).
 import type {
   DhcpCustomOption,
   DhcpPool,
@@ -19,12 +21,14 @@ import type {
 } from '../api/generated/model';
 import {
   completeSetupBodyConfigurationOneNetworksOneDhcpLeaseTimeOneRegExp as durationRegExp,
+  completeSetupBodyConfigurationOneNetworksOneDnsDomainOneRegExp as domainRegExp,
   completeSetupBodyConfigurationOneNetworksOneDnsStaticEntriesItemNameRegExp as hostnameRegExp,
   completeSetupBodyConfigurationOneNetworksOneNameRegExp as nameRegExp,
   completeSetupBodyConfigurationOneNetworksOneRoutesItemDestinationRegExp as cidrRegExp,
   completeSetupBodyConfigurationOneNetworksTwoEndpointOneRegExp as endpointRegExp,
   completeSetupBodyConfigurationOneNetworksTwoPeerOneKeyPublicKeyOneRegExp as keyRegExp,
 } from '../api/generated/zod/system/system';
+import { domainConflict, domainWarning, inDomain, maxDomain, membersConflict, normalDnsName, reservedDomain, type DnsMember } from './dnsName';
 import { cloneJSON } from './mergePatch';
 import { dhcpServed, formatIPv4, hostBitsError, inSubnet, parseIPv4, parseSubnet, reservedRangeOf, subnetText, type Subnet } from './networks';
 import { seconds } from './routingForm';
@@ -50,18 +54,23 @@ export interface NetworkForm {
   pools: string;
   router: string;
   dhcpDns: string;
+  /** DHCP option 15, the search domain; empty for the default, the network's DNS domain. */
   domain: string;
+  /** DHCP sends no option 15 (`dhcp.options.domain: ""`, #166): not the same as an empty `domain`, which means the DNS domain. */
+  noSearchDomain: boolean;
   ntp: string;
   /** One custom option per line: "code value". */
   customOptions: string;
   redirectDns: boolean;
   blockDot: boolean;
+  /** The network's DNS domain (`dns.domain`, #166), a local network's or a WireGuard network's; empty for none. */
+  dnsDomain: string;
   /** The gateway's NTP server serves the network's devices (`ntp.enabled`, on by default) and redirects NTP to other servers to itself (`ntp.redirect_hardcoded`, off by default; a time fault redirects its scope either way). */
   timeService: boolean;
   redirectNtp: boolean;
   /** How long a device may be quiet before the gateway sends it an ARP request (`presence.probe_interval`, issue #164); empty for the default of 45 s, `0s` for none. */
   probeInterval: string;
-  /** One static entry per line: "name address, address". */
+  /** One static entry per line: "name address, address" (a local network's or a WireGuard network's). */
   staticEntries: string;
   /** A local network: one downstream route per line, "10.40.0.0/24 via 10.30.0.254"; a link: its static routes, "10.60.0.0/24, …". */
   routes: string;
@@ -92,6 +101,7 @@ export type NetworkField =
   | 'router'
   | 'dhcpDns'
   | 'domain'
+  | 'dnsDomain'
   | 'ntp'
   | 'customOptions'
   | 'staticEntries'
@@ -119,10 +129,12 @@ export function emptyNetworkForm(kind: NetworkKind, address = '', listenPort = '
     router: '',
     dhcpDns: '',
     domain: '',
+    noSearchDomain: false,
     ntp: '',
     customOptions: '',
     redirectDns: false,
     blockDot: false,
+    dnsDomain: '',
     timeService: true,
     redirectNtp: false,
     probeInterval: '',
@@ -175,8 +187,8 @@ export function advancedFields(kind: NetworkKind): NetworkField[] {
   return kind === 'lan'
     ? ['description', 'router', 'dhcpDns', 'domain', 'ntp', 'customOptions', 'staticEntries', 'probeInterval', 'routes']
     : kind === 'link'
-      ? ['description', 'endpoint', 'mtu', 'peerKeepalive', 'peerPublicKey']
-      : ['description', 'endpoint', 'mtu'];
+      ? ['description', 'endpoint', 'mtu', 'staticEntries', 'peerKeepalive', 'peerPublicKey']
+      : ['description', 'endpoint', 'mtu', 'staticEntries'];
 }
 
 /** Words or lines, as typed: "a, b c" → ["a", "b", "c"]. */
@@ -212,14 +224,17 @@ export function formFromNetwork(n: Network): NetworkForm {
     f.router = o?.router ?? '';
     f.dhcpDns = (o?.dns_servers ?? []).join(', ');
     f.domain = o?.domain ?? '';
+    // an explicit empty option 15 sends none, an absent one the DNS domain (#166): the form keeps them apart
+    f.noSearchDomain = o?.domain === '';
     f.ntp = (o?.ntp_servers ?? []).join(', ');
     f.customOptions = (o?.custom ?? []).map((c) => `${c.code} ${c.value}`).join('\n');
     f.redirectDns = !!lan.dns?.redirect_hardcoded;
     f.blockDot = !!lan.dns?.block_dot;
+    f.dnsDomain = lan.dns?.domain ?? '';
     f.timeService = lan.ntp?.enabled !== false;
     f.redirectNtp = !!lan.ntp?.redirect_hardcoded;
     f.probeInterval = lan.presence?.probe_interval ?? '';
-    f.staticEntries = (lan.dns?.static_entries ?? []).map((e) => `${e.name} ${e.addresses.join(', ')}`).join('\n');
+    f.staticEntries = staticText(lan.dns?.static_entries);
     f.routes = (lan.routes ?? []).map((r) => `${r.destination} via ${r.via}`).join('\n');
     return f;
   }
@@ -228,6 +243,8 @@ export function formFromNetwork(n: Network): NetworkForm {
   f.listenPort = String(wg.listen_port);
   f.mtu = wg.mtu !== undefined ? String(wg.mtu) : '';
   f.endpoint = wg.endpoint ?? '';
+  f.dnsDomain = wg.dns?.domain ?? '';
+  f.staticEntries = staticText(wg.dns?.static_entries);
   if (wg.kind === 'link') {
     f.routes = (wg.routes ?? []).join(', ');
     f.peerAddress = wg.peer?.address ?? '';
@@ -239,6 +256,11 @@ export function formFromNetwork(n: Network): NetworkForm {
     f.peerEnabled = wg.peer?.enabled !== false;
   }
   return f;
+}
+
+/** The static DNS entries as the form shows them, one per line. */
+function staticText(entries: DnsStaticEntry[] | undefined): string {
+  return (entries ?? []).map((e) => `${e.name} ${e.addresses.join(', ')}`).join('\n');
 }
 
 /** "10.30.0.100-10.30.0.199, 10.30.0.220 - 10.30.0.229" → the pools, or the first part that is none. */
@@ -293,6 +315,10 @@ export interface OtherNetwork {
   listenPort?: number;
   /** The ports of a local network, by key. */
   ports: string[];
+  /** The network's DNS domain (#166); undefined without one. */
+  domain?: string;
+  /** The names of the network's static DNS entries, as written (#166: a name of a zone is one network's entry). */
+  staticNames?: string[];
 }
 
 export interface NetworkContext {
@@ -300,6 +326,8 @@ export interface NetworkContext {
   others: OtherNetwork[];
   /** The interfaces of the uplink and the management network, by name or MAC: no test network may have them. */
   reserved: string[];
+  /** The configured devices and clients of the network edited, which its domain names (#166); none for a new network. */
+  members?: DnsMember[];
 }
 
 function overlaps(a: Subnet, b: Subnet): boolean {
@@ -328,6 +356,117 @@ function poolsError(pools: DhcpPool[], s: Subnet, address: string): string | und
     if (pools.slice(0, i).some((q) => parseIPv4(q.start)! <= b && a <= parseIPv4(q.end)!)) return `${p.start}-${p.end} overlaps another pool.`;
   }
   return undefined;
+}
+
+/**
+ * The checks of the DNS of a network, local or WireGuard: its static entries, also against the zones of
+ * every network (`reserved_name`, `duplicate_name`), and its domain as the gateway checks it (#166) — the
+ * syntax of `DnsDomain`, a reserved domain (`reserved_domain`), the domain of another network
+ * (`duplicate_domain`) or one nested in it (`nested_domain`), and the names it gives: a device or client of the
+ * network named gw or two with one name (`reserved_name`, `duplicate_dns_name`), another network's static
+ * entry gw.<domain> or one name the static entry of two networks.
+ */
+function dnsErrors(f: NetworkForm, ctx: NetworkContext, e: Partial<Record<NetworkField, string>>) {
+  const st = parseStatic(f.staticEntries);
+  if (st.bad) e.staticEntries = `${st.bad}: one entry per line, a name and its addresses, such as broker.lab 10.30.0.5.`;
+  else {
+    const bad = st.entries.find((x) => !new RegExp(hostnameRegExp).test(x.name) || x.addresses.some((a) => parseIPv4(a) === undefined));
+    const names = st.entries.map((x) => x.name.toLowerCase());
+    if (bad) e.staticEntries = `${bad.name}: a host name and IPv4 addresses.`;
+    else if (names.some((n, i) => names.indexOf(n) !== i)) e.staticEntries = 'Each name once.';
+    else {
+      const zoned = staticZoneError(st.entries, f, ctx);
+      if (zoned) e.staticEntries = zoned;
+    }
+  }
+  const domain = normalDnsName(f.dnsDomain);
+  if (!domain) return;
+  const reserved = reservedDomain(domain);
+  const conflict = domainConflict(domain, ctx.others);
+  if (domain.length > maxDomain || !new RegExp(domainRegExp).test(domain))
+    e.dnsDomain = `Labels of letters, digits and dashes separated by dots, such as lab.internal (at most ${maxDomain} characters); empty for none.`;
+  else if (reserved) e.dnsDomain = `${domain} cannot be a network's domain: ${reserved}.`;
+  else if (conflict) e.dnsDomain = conflict;
+  else {
+    const named = membersConflict(domain, ctx.members ?? []) ?? othersStaticError(domain, ctx.others);
+    if (named) e.dnsDomain = named;
+  }
+}
+
+/** The zone a name lies in among the form's domain (`self`) and the other networks' domains: the longest one. */
+function zoneOf(name: string, f: NetworkForm, others: OtherNetwork[]): { domain: string; network?: string } | undefined {
+  let zone: { domain: string; network?: string } | undefined;
+  const own = normalDnsName(f.dnsDomain);
+  const zones = [...(own ? [{ domain: own }] : []), ...others.flatMap((o) => (o.domain ? [{ domain: normalDnsName(o.domain), network: o.name }] : []))];
+  for (const z of zones) if (inDomain(name, z.domain) && (!zone || z.domain.length > zone.domain.length)) zone = z;
+  return zone;
+}
+
+/**
+ * The problem of the form's static entries that lie in a zone, of this network or another (the gateway's
+ * dnsZones): gw.<domain> is the gateway's own name in the zone's network (`reserved_name`), and a name of a
+ * zone is a static entry of one network only (`duplicate_name`). A wildcard is no name of a zone.
+ */
+function staticZoneError(entries: DnsStaticEntry[], f: NetworkForm, ctx: NetworkContext): string | undefined {
+  for (const x of entries) {
+    const name = normalDnsName(x.name);
+    if (name.startsWith('*.')) continue;
+    const zone = zoneOf(name, f, ctx.others);
+    if (!zone) continue;
+    if (name === `gw.${zone.domain}`)
+      return zone.network
+        ? `${x.name} is the gateway's own name in ${zone.network}; a static entry cannot take it.`
+        : `${x.name} is the gateway's own name in this network; a static entry cannot take it.`;
+    const other = ctx.others.find((o) => o.staticNames?.some((n) => normalDnsName(n) === name));
+    if (other) return `${x.name} is a static entry of ${other.name} too; a name of the zone ${zone.domain} has one entry.`;
+  }
+  return undefined;
+}
+
+/**
+ * The problem the form's domain makes of the other networks' static entries that lie under it: one is
+ * gw.<domain>, the gateway's own name in this network, or two networks have the same name as an entry.
+ */
+function othersStaticError(domain: string, others: OtherNetwork[]): string | undefined {
+  const seen = new Map<string, string>();
+  for (const o of others) {
+    for (const n of o.staticNames ?? []) {
+      const name = normalDnsName(n);
+      if (name.startsWith('*.') || !inDomain(name, domain)) continue;
+      if (name === `gw.${domain}`) return `${o.name} has the static entry ${name}, which ${domain} makes the gateway's own name in this network: remove the entry first.`;
+      const first = seen.get(name);
+      if (first !== undefined && first !== o.name) return `${first} and ${o.name} both have the static entry ${name}; a name of the zone ${domain} has one entry: remove one first.`;
+      seen.set(name, o.name);
+    }
+  }
+  return undefined;
+}
+
+/**
+ * What the gateway's preview would warn of in the form, by field; it does not stop the change: a domain that
+ * is a top-level domain (`domain_is_top_level`) or outside .internal, .test and home.arpa
+ * (`domain_not_private`), and a search domain of DHCP other than the DNS domain (`dhcp_domain_differs`).
+ */
+export function networkFormWarnings(f: NetworkForm): Partial<Record<NetworkField, string>> {
+  const w: Partial<Record<NetworkField, string>> = {};
+  const domain = normalDnsName(f.dnsDomain);
+  if (!domain) return w;
+  const d = domainWarning(domain);
+  if (d) w.dnsDomain = d;
+  const search = f.noSearchDomain ? '' : f.domain.trim();
+  if (f.kind === 'lan' && f.dhcpEnabled && search && normalDnsName(search) !== domain)
+    w.domain = `DHCP hands out the search domain ${search}, but the DNS domain is ${domain}: the devices' short names are looked up under ${search}, where the gateway has no names.`;
+  return w;
+}
+
+/**
+ * The hint of DHCP option 15 (#166): what DHCP sends as the search domain while the field is empty. That is the DNS
+ * domain, and without one nothing: the hint does not promise a search domain the clients never get.
+ */
+export function searchDomainHint(f: Pick<NetworkForm, 'noSearchDomain' | 'dnsDomain'>): string {
+  if (f.noSearchDomain) return 'DHCP sends no search domain.';
+  const domain = normalDnsName(f.dnsDomain);
+  return domain ? `Empty: the DNS domain, ${domain}.` : 'Empty: none, the network has no DNS domain.';
 }
 
 /** The checks of the network form, each under its field (plan §2.17 "Validation"). */
@@ -373,7 +512,8 @@ export function networkFormErrors(f: NetworkForm, ctx: NetworkContext): Partial<
       }
       if (f.router.trim() && !isUnicast(f.router.trim())) e.router = 'An IPv4 address; empty for the gateway address.';
       if (list(f.dhcpDns).some((x) => !isUnicast(x))) e.dhcpDns = 'IPv4 addresses, separated by commas; empty for the gateway (the DNS proxy).';
-      if (f.domain.trim().length > 253 || (f.domain.trim() && !new RegExp(hostnameRegExp).test(f.domain.trim()))) e.domain = 'A domain name such as lab.example.';
+      if (!f.noSearchDomain && (f.domain.trim().length > 253 || (f.domain.trim() && !new RegExp(hostnameRegExp).test(f.domain.trim()))))
+        e.domain = 'A domain name such as lab.example.';
       if (list(f.ntp).some((x) => !isUnicast(x))) e.ntp = 'IPv4 addresses, separated by commas.';
       const custom = parseCustom(f.customOptions);
       if (custom.bad) e.customOptions = `${custom.bad}: one option per line, its code and its value, such as 66 tftp.lab.`;
@@ -386,14 +526,7 @@ export function networkFormErrors(f: NetworkForm, ctx: NetworkContext): Partial<
         else if (codes.some((c, i) => codes.indexOf(c) !== i)) e.customOptions = 'Each option code once.';
       }
     }
-    const st = parseStatic(f.staticEntries);
-    if (st.bad) e.staticEntries = `${st.bad}: one entry per line, a name and its addresses, such as broker.lab 10.30.0.5.`;
-    else {
-      const bad = st.entries.find((x) => !new RegExp(hostnameRegExp).test(x.name) || x.addresses.some((a) => parseIPv4(a) === undefined));
-      const names = st.entries.map((x) => x.name.toLowerCase());
-      if (bad) e.staticEntries = `${bad.name}: a host name and IPv4 addresses.`;
-      else if (names.some((n, i) => names.indexOf(n) !== i)) e.staticEntries = 'Each name once.';
-    }
+    dnsErrors(f, ctx, e);
     const probe = f.probeInterval.trim();
     if (probe) {
       const sec = isDuration(probe) ? seconds(probe) : undefined;
@@ -426,6 +559,7 @@ export function networkFormErrors(f: NetworkForm, ctx: NetworkContext): Partial<
   }
   if (f.mtu.trim() && (!/^\d+$/.test(f.mtu.trim()) || Number(f.mtu) < 1280 || Number(f.mtu) > 1500)) e.mtu = 'From 1280 to 1500; empty for the default of 1420.';
   if (f.endpoint.trim() && !new RegExp(endpointRegExp).test(f.endpoint.trim())) e.endpoint = 'Host and port, such as gw.example.org:51820; empty for the uplink address.';
+  dnsErrors(f, ctx, e);
   if (f.kind === 'link') {
     const peer = parseIPv4(f.peerAddress.trim());
     if (!f.peerAddress.trim()) e.peerAddress = "The remote side's address in the transfer network is required.";
@@ -488,7 +622,7 @@ export function networkFromForm(f: NetworkForm, before?: Network, hosts: HostInt
       const o = { ...(dhcp.options ?? {}) };
       put(o, 'router', text(f.router));
       put(o, 'dns_servers', nonEmpty(list(f.dhcpDns)));
-      put(o, 'domain', text(f.domain));
+      put(o, 'domain', f.noSearchDomain ? '' : text(f.domain));
       put(o, 'ntp_servers', nonEmpty(list(f.ntp)));
       put(o, 'custom', nonEmpty(parseCustom(f.customOptions).options));
       put(dhcp, 'options', compact(o));
@@ -503,6 +637,7 @@ export function networkFromForm(f: NetworkForm, before?: Network, hosts: HostInt
     const dns = { ...(n.dns ?? {}) };
     put(dns, 'redirect_hardcoded', f.redirectDns ? true : n.dns?.redirect_hardcoded === false ? false : undefined);
     put(dns, 'block_dot', f.blockDot ? true : n.dns?.block_dot === false ? false : undefined);
+    put(dns, 'domain', normalDnsName(f.dnsDomain) || undefined);
     put(dns, 'static_entries', nonEmpty(parseStatic(f.staticEntries).entries));
     put(n, 'dns', compact(dns));
     // the time service is on unless it says otherwise: only an off switch is written (an explicit `true` stays as it was)
@@ -525,6 +660,11 @@ export function networkFromForm(f: NetworkForm, before?: Network, hosts: HostInt
   put(n, 'mtu', f.mtu.trim() ? Number(f.mtu.trim()) : undefined);
   put(n, 'endpoint', text(f.endpoint));
   put(n, 'nat', f.nat ? (b?.nat === true ? true : undefined) : false);
+  // a WireGuard network's DNS (#166): its domain reaches the clients through their exported configuration
+  const dns = { ...(n.dns ?? {}) };
+  put(dns, 'domain', normalDnsName(f.dnsDomain) || undefined);
+  put(dns, 'static_entries', nonEmpty(parseStatic(f.staticEntries).entries));
+  put(n, 'dns', compact(dns));
   if (f.kind === 'link') {
     const p: WireGuardLinkPeer = { ...(n.peer ?? { address: '' }) };
     p.address = f.peerAddress.trim();
@@ -575,7 +715,7 @@ export function networkFieldOf(pointer: string): NetworkField | undefined {
       if (p[1] === 'options') return ({ router: 'router', dns_servers: 'dhcpDns', domain: 'domain', ntp_servers: 'ntp', custom: 'customOptions' } as const)[p[2] as 'router'];
       return undefined;
     case 'dns':
-      return p[1] === 'static_entries' ? 'staticEntries' : undefined;
+      return p[1] === 'static_entries' ? 'staticEntries' : p[1] === 'domain' ? 'dnsDomain' : undefined;
     case 'presence':
       return p[1] === 'probe_interval' ? 'probeInterval' : undefined;
     case 'peer':

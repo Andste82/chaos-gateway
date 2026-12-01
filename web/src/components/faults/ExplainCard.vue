@@ -17,6 +17,7 @@ import { useNames } from '../../composables/gateway';
 import { isIPv4 } from '../../lib/diagnostics';
 import { tunnelOf } from '../../lib/faultForm';
 import { describeTunnel } from '../../lib/faults';
+import { explainDestinationText, explainSourceText } from '../../lib/explain';
 import { explainFromQuery } from '../../lib/flows';
 import { profileTitle } from '../../lib/profiles';
 import { useApiPanelStore } from '../../stores/apiPanel';
@@ -43,6 +44,8 @@ const dst = ref('');
 const protocol = ref<Protocol>('any');
 const port = ref('');
 const result = ref<Explanation>();
+/** The destination of the explanation shown, as it was asked (the field may have changed since). */
+const asked = ref('');
 const error = ref('');
 const busy = ref(false);
 const card = ref<{ $el: HTMLElement }>();
@@ -157,6 +160,7 @@ async function run() {
   if (port.value.trim()) params.port = Number(port.value);
   try {
     result.value = await explain(params);
+    asked.value = params.dst;
     const q = new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]));
     apiPanel.record('Explain', [{ method: 'GET', path: `/explain?${q}` }]);
   } catch (e) {
@@ -235,6 +239,11 @@ async function run() {
     <!-- the result is inserted with its text, which a live region that appears with its content does not announce (P6-AUDIT-49) -->
     <p class="sr-only" role="status" data-testid="explain-announcement">{{ announcement }}</p>
     <div v-if="result" class="flex flex-col gap-2 text-sm" data-testid="explain-result">
+      <!-- which address a name was judged against, and the DNS names of the devices at both ends (#166) -->
+      <p class="m-0 text-[13px]" data-testid="explain-ends">
+        <span class="text-text-2">From</span> <span class="mono">{{ explainSourceText(result) }}</span> <span class="text-text-2">to</span>{{ ' ' }}
+        <span class="mono">{{ explainDestinationText(result, asked) }}</span>
+      </p>
       <div class="flex flex-wrap items-center gap-2">
         <span class="text-text-2">Access</span>
         <AccessChip :action="result.access.verdict" />

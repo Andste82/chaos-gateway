@@ -1,7 +1,9 @@
 // Networks and the routing in words, for the unapplied-changes bar and the drawer (plan §2.17 "Unapplied
 // changes"; P3-M14-01): a network added ("test network 10.30.0.0/24, ports eth3, eth4"), a field changed
-// ("ports: eth1 → eth1, eth3"), a protocol of the routing added or changed.
+// ("ports: eth1 → eth1, eth3"), a protocol of the routing added or changed. The DNS domain (#166) is a line of
+// its own for both kinds of network, and a WireGuard network's static DNS entries are its DNS line.
 import type { LanNetwork, Network, Routing, RoutingProtocol, WireGuardNetwork } from '../api/generated/model';
+import { networkDomain } from './dnsName';
 import { jsonEqual } from './mergePatch';
 import { subnetText } from './networks';
 import { portKey } from './networkForm';
@@ -34,10 +36,10 @@ function dhcpText(n: LanNetwork): string {
   return parts.join(', ');
 }
 
-function dnsText(n: LanNetwork): string {
+function dnsText(n: LanNetwork | WireGuardNetwork): string {
   const parts = [];
-  if (n.dns?.redirect_hardcoded) parts.push('redirect');
-  if (n.dns?.block_dot) parts.push('DoT blocked');
+  if (n.type === 'lan' && n.dns?.redirect_hardcoded) parts.push('redirect');
+  if (n.type === 'lan' && n.dns?.block_dot) parts.push('DoT blocked');
   for (const e of n.dns?.static_entries ?? []) parts.push(`${e.name} ${e.addresses.join(' ')}`);
   return parts.join(', ');
 }
@@ -72,6 +74,7 @@ export function networkChanges(before: Network | undefined, after: Network | nul
   add('description', before.description ?? '', after.description ?? '');
   add('address', before.address, after.address);
   add('masquerade', before.nat === false ? 'no' : 'yes', after.nat === false ? 'no' : 'yes');
+  add('DNS domain', networkDomain(before), networkDomain(after));
   if (before.type === 'lan' && after.type === 'lan') {
     const a = before as LanNetwork;
     const b = after as LanNetwork;
@@ -89,6 +92,7 @@ export function networkChanges(before: Network | undefined, after: Network | nul
     add('listen port', String(a.listen_port), String(b.listen_port));
     add('MTU', String(a.mtu ?? 1420), String(b.mtu ?? 1420));
     add('endpoint', a.endpoint ?? '', b.endpoint ?? '');
+    add('DNS', dnsText(a), dnsText(b));
     add('peer', a.peer ? `${a.peer.address}${a.peer.endpoint ? ` at ${a.peer.endpoint}` : ''}` : '', b.peer ? `${b.peer.address}${b.peer.endpoint ? ` at ${b.peer.endpoint}` : ''}` : '');
     add('peer keepalive', a.peer?.keepalive ?? '', b.peer?.keepalive ?? '');
     add('peer key', peerKeyText(a), peerKeyText(b));

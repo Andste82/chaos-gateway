@@ -16,6 +16,7 @@ import (
 	"github.com/Andste82/chaos-gateway/internal/clock"
 	"github.com/Andste82/chaos-gateway/internal/compiler"
 	"github.com/Andste82/chaos-gateway/internal/domain"
+	"github.com/Andste82/chaos-gateway/internal/kea"
 	"github.com/Andste82/chaos-gateway/internal/model"
 	"github.com/Andste82/chaos-gateway/internal/secrets"
 	"github.com/Andste82/chaos-gateway/internal/store"
@@ -113,6 +114,18 @@ type Snapshot struct {
 	FlowsKnown  bool
 	// Identity is which addresses belong to which device now.
 	Identity domain.Identity
+	// Observed is the observation Identity was resolved from: the preview resolves a candidate's identity from it, so a
+	// device the candidate adds is placed where it is seen now (the DNS names of the preview, issue #166).
+	Observed domain.Observed
+	// Observations counts the observations the engine has taken in since it started that knew the DHCP leases (read by
+	// them or carried over from an earlier read): 0 until the first one, while Identity is still empty or lacks the
+	// devices known only by their lease (the DNS proxy's configuration holds the devices' names back until then,
+	// api/dns.go).
+	Observations uint64
+	// DNS is the gateway's own DNS names (issue #166, plan §2.6): the zone of every network with a domain, the reverse
+	// names and the DNS name of every configured device and WireGuard client, worked out from Config and the observation
+	// (owner.dnsPlan). The DNS proxy's configuration, the device views, explain and the preview read it, so all agree.
+	DNS domain.DNSPlan
 	// Leases are the DHCP leases of the last observation.
 	Leases []model.DhcpLease
 	// KeaNetworks maps a Kea subnet id to the UUID of its network (last applied target).
@@ -282,6 +295,12 @@ type Engine struct {
 	activeMu        sync.Mutex
 	active          map[netip.Addr]bool
 	unknown         []netip.Addr
+	// leases are what the last successful read of the DHCP leases returned; leasesRead is set once a read worked. An
+	// observation whose read fails carries them over (a device known only by its lease would otherwise lose its address
+	// and its DNS name until the next read, issue #166).
+	leasesMu   sync.Mutex
+	leases     []kea.Lease
+	leasesRead bool
 	// probeResyncAt is when the observation last asked for a resync because a probe had no DHCP client (unix nanoseconds)
 	probeResyncAt atomic.Int64
 	// neighSeen is when each neighbor entry (interface, address, MAC) was first read: of two

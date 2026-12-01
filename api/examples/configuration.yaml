@@ -22,9 +22,8 @@ networks:
     dhcp:
       pools: [{start: 10.10.0.100, end: 10.10.0.199}]
       lease_time: 1h
-      options:
-        domain: iot.test
     dns:
+      domain: iot.test
       static_entries:
         - {name: mock-broker.iot.test, addresses: [10.10.0.5]}
       redirect_hardcoded: true

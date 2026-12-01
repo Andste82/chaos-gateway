@@ -38,6 +38,14 @@ func SetDNSPoll(wait, tick time.Duration) (restore func()) {
 	return func() { dnsPoll = old }
 }
 
+// SetDNSHoldBack changes how long the DNS configuration waits for the first observation after the start (dnsHoldBack)
+// and returns a function that restores it.
+func SetDNSHoldBack(d time.Duration) (restore func()) {
+	old := dnsHoldBack
+	dnsHoldBack = d
+	return func() { dnsHoldBack = old }
+}
+
 // SetSysClassNet points the reads of interface state and counters at dir and returns a function
 // that restores them.
 func SetSysClassNet(dir string) (restore func()) {

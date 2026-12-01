@@ -444,6 +444,39 @@ func (e DestinationUplink) Valid() bool {
 	}
 }
 
+// Defines values for DeviceDnsStatus.
+const (
+	NoAddress      DeviceDnsStatus = "no_address"
+	NoDomain       DeviceDnsStatus = "no_domain"
+	NoLabel        DeviceDnsStatus = "no_label"
+	OutsideNetwork DeviceDnsStatus = "outside_network"
+	Resolves       DeviceDnsStatus = "resolves"
+	Shadowed       DeviceDnsStatus = "shadowed"
+	Taken          DeviceDnsStatus = "taken"
+)
+
+// Valid indicates whether the value is a known member of the DeviceDnsStatus enum.
+func (e DeviceDnsStatus) Valid() bool {
+	switch e {
+	case NoAddress:
+		return true
+	case NoDomain:
+		return true
+	case NoLabel:
+		return true
+	case OutsideNetwork:
+		return true
+	case Resolves:
+		return true
+	case Shadowed:
+		return true
+	case Taken:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeviceNtpLastQueryAnswer.
 const (
 	DeviceNtpLastQueryAnswerDropped        DeviceNtpLastQueryAnswer = "dropped"
@@ -4032,6 +4065,15 @@ type DestinationUplink bool
 type Device struct {
 	Description *Description `json:"description,omitempty"`
 
+	// DnsName The device's name in the DNS domain of its network (#166, plan §2.3): `<dns_name>.<domain>`, answered by the
+	// DNS proxy with `fixed_ip` (which takes effect at the device's next renewal), else the address the gateway
+	// observes for the device now inside that network (a lease outranks the neighbor table). Default - derived
+	// from `name` (lower case, every other character `-`, repeated and leading or trailing `-` removed). The
+	// network is `network`, else the one the device is observed in. Two devices with the same name in one domain
+	// are refused (`duplicate_dns_name`; for a device without `network` the preview warns with `dns_name_taken`),
+	// and so is `gw` (`reserved_name`), the gateway's own name.
+	DnsName *DnsLabel `json:"dns_name,omitempty"`
+
 	// FixedIp DHCP reservation in `network` for the device's first MAC (`identifiers.macs[0]`); the device's
 	// other MACs get no reservation, so the MAC that asks for DHCP must come first (plan §2.7).
 	// A new or changed reservation reaches the DHCP server at once, but takes effect when the device
@@ -4044,12 +4086,47 @@ type Device struct {
 	// Name Unique per object type (case-insensitive); must not have the form of a UUID.
 	Name Name `json:"name"`
 
-	// Network Expected network; informational except for `fixed_ip`.
+	// Network Expected network. Besides `fixed_ip`, it decides the device's DNS name (#166): the name is in this
+	// network's DNS domain, and the validation checks it (`duplicate_dns_name`, `reserved_name`). Without it the
+	// device is named in the domain of the network it is observed in, and a name another device has already is
+	// not refused but only warned about in the preview (`dns_name_taken`): the device whose network is configured
+	// keeps the name, else the first by UUID.
 	Network *Ref `json:"network,omitempty"`
 
 	// TrustsTestCa Whether the firmware trusts the test CA; decides expected TLS results (plan §2.8).
 	TrustsTestCa *bool `json:"trusts_test_ca,omitempty"`
 }
+
+// DeviceDns The device's name in the gateway's DNS (#166) as the DNS proxy answers it now. Configured devices and WireGuard clients only.
+type DeviceDns struct {
+	// Address The device's address for its name - `fixed_ip` (a new reservation reaches the device only at its next renewal), else the most current observed address inside the network. The name resolves to it with status `resolves`.
+	Address *Ipv4 `json:"address,omitempty"`
+
+	// Derived The label is derived from the name (no `dns_name`).
+	Derived bool `json:"derived"`
+
+	// Fqdn `<name>.<domain>`; absent while the network has no domain.
+	Fqdn *string `json:"fqdn,omitempty"`
+
+	// Name The label - `dns_name`, or derived from the device's name. Absent with status `no_label`.
+	Name *DnsLabel `json:"name,omitempty"`
+
+	// Network The network whose domain applies - the configured one, else the one the device is observed in.
+	Network *Uuid `json:"network,omitempty"`
+
+	// Status `resolves` - the proxy answers `fqdn` with `address`; `no_domain` - the device's network has no `dns.domain` (or the device has no network);
+	// `no_label` - the name gives no label and there is no `dns_name`; `no_address` - no fixed IP and no observed address, the name is NXDOMAIN;
+	// `outside_network` - the device is seen only at addresses outside its network, the name is NXDOMAIN; `taken` - another device in the domain
+	// has the name (`taken_by`, absent for the gateway's own `gw`); `shadowed` - a static entry with the same name wins.
+	Status  DeviceDnsStatus `json:"status"`
+	TakenBy *Uuid           `json:"taken_by,omitempty"`
+}
+
+// DeviceDnsStatus `resolves` - the proxy answers `fqdn` with `address`; `no_domain` - the device's network has no `dns.domain` (or the device has no network);
+// `no_label` - the name gives no label and there is no `dns_name`; `no_address` - no fixed IP and no observed address, the name is NXDOMAIN;
+// `outside_network` - the device is seen only at addresses outside its network, the name is NXDOMAIN; `taken` - another device in the domain
+// has the name (`taken_by`, absent for the gateway's own `gw`); `shadowed` - a static entry with the same name wins.
+type DeviceDnsStatus string
 
 // DeviceIdentifiers defines model for DeviceIdentifiers.
 type DeviceIdentifiers struct {
@@ -4152,6 +4229,9 @@ type DeviceView struct {
 	// this device.
 	Config *Device `json:"config,omitempty"`
 
+	// Dns The device's name in the gateway's DNS (#166) as the DNS proxy answers it now. Configured devices and WireGuard clients only.
+	Dns *DeviceDns `json:"dns,omitempty"`
+
 	// Effective Winning fault per family for the device's traffic without destination (use `/explain` for a destination).
 	Effective *[]FaultRef `json:"effective,omitempty"`
 	Groups    *[]Uuid     `json:"groups,omitempty"`
@@ -4248,7 +4328,9 @@ type DhcpOptions struct {
 	// DnsServers Option 6. Default - the network's gateway address (DNS proxy).
 	DnsServers *[]Ipv4 `json:"dns_servers,omitempty"`
 
-	// Domain Option 15.
+	// Domain Option 15. Default - the network's `dns.domain`. A value here overrides it for the DHCP clients only (the
+	// preview warns with `dhcp_domain_differs` when the two differ); an empty string sends no option 15. The DNS
+	// proxy is authoritative for `dns.domain` only.
 	Domain *string `json:"domain,omitempty"`
 
 	// NtpServers Option 42. Default - the network's gateway address (the NTP server of Chaos Gateway, M34) for a network whose
@@ -4411,6 +4493,11 @@ type DiagnosticResult struct {
 // DiagnosticResultPathStep defines model for DiagnosticResult.Path.Step.
 type DiagnosticResultPathStep string
 
+// DnsDomain A DNS domain in lower case without a trailing dot (RFC 1123 labels), for example `iot.internal`. At most 189 characters, so a 63-character device label under it stays within 253.
+//
+// Example: iot.internal
+type DnsDomain = string
+
 // DnsFault DNS family (plan §2.6, M20), implemented by the DNS proxy: an overlay of the kind `dns`, or the `dns` part of an
 // activated profile. The proxy answers a query with the first fault whose scope contains the client and whose
 // `names` match the name asked (or that names none); the faults of one client are ordered by the precedence of
@@ -4435,6 +4522,11 @@ type DnsFault struct {
 
 // DnsFaultAction defines model for DnsFault.Action.
 type DnsFaultAction string
+
+// DnsLabel One DNS label in lower case (RFC 1123) - `a-z`, `0-9` and `-` (not first or last), at most 63 characters.
+//
+// Example: kamera-flur-1
+type DnsLabel = string
 
 // DnsQueryCheck A device of the target asks the gateway's DNS proxy for the name inside the window. The time stamp of the
 // query in the DNS log decides, not the moment it is read; the log arrives after the answer, so the check is
@@ -4492,6 +4584,12 @@ type DnsResolution struct {
 	Ttl int `json:"ttl"`
 }
 
+// DnsReverseEntry defines model for DnsReverseEntry.
+type DnsReverseEntry struct {
+	Address Ipv4   `json:"address"`
+	Name    string `json:"name"`
+}
+
 // DnsServiceConfig defines model for DnsServiceConfig.
 type DnsServiceConfig struct {
 	// Faults Resolved DNS faults (precedence already applied); the first entry whose `sources` and `names` match wins.
@@ -4524,21 +4622,41 @@ type DnsServiceConfig struct {
 		// Sources Only queries from these clients (empty - all).
 		Sources *[]Ipv4OrCidr `json:"sources,omitempty"`
 	} `json:"hostname_sets,omitempty"`
-	Networks []struct {
-		// Clients Source range of the network's clients.
-		Clients *Ipv4Cidr `json:"clients,omitempty"`
+	Networks []DnsServiceNetwork `json:"networks"`
 
-		// Gateway The network's gateway address the clients query.
-		Gateway       Ipv4              `json:"gateway"`
-		Network       Uuid              `json:"network"`
-		StaticEntries *[]DnsStaticEntry `json:"static_entries,omitempty"`
-	} `json:"networks"`
-	StripAaaa *bool  `json:"strip_aaaa,omitempty"`
-	Upstream  []Ipv4 `json:"upstream"`
+	// Reverse PTR records, one name per address, sorted by address.
+	Reverse   *[]DnsReverseEntry `json:"reverse,omitempty"`
+	StripAaaa *bool              `json:"strip_aaaa,omitempty"`
+	Upstream  []Ipv4             `json:"upstream"`
+
+	// Zones The configured domains (#166). The proxy is authoritative for them and answers them for every client; a name under a domain without a record is NXDOMAIN, never forwarded. A static entry of a network whose name lies in a zone is answered from the zone only.
+	Zones *[]DnsServiceZone `json:"zones,omitempty"`
 }
 
 // DnsServiceConfigFaultsAction defines model for DnsServiceConfig.Faults.Action.
 type DnsServiceConfigFaultsAction string
+
+// DnsServiceNetwork defines model for DnsServiceNetwork.
+type DnsServiceNetwork struct {
+	// Clients Source range of the network's clients.
+	Clients *Ipv4Cidr `json:"clients,omitempty"`
+
+	// Gateway The network's gateway address the clients query.
+	Gateway       Ipv4              `json:"gateway"`
+	Network       Uuid              `json:"network"`
+	StaticEntries *[]DnsStaticEntry `json:"static_entries,omitempty"`
+}
+
+// DnsServiceZone defines model for DnsServiceZone.
+type DnsServiceZone struct {
+	// Domain A DNS domain in lower case without a trailing dot (RFC 1123 labels), for example `iot.internal`. At most 189 characters, so a 63-character device label under it stays within 253.
+	//
+	// Example: iot.internal
+	Domain DnsDomain `json:"domain"`
+
+	// Records Names of the zone, lower case, sorted - the static entries under the domain (the apex included), `gw.<domain>`, the devices.
+	Records []DnsStaticEntry `json:"records"`
+}
 
 // DnsStaticEntry defines model for DnsStaticEntry.
 type DnsStaticEntry struct {
@@ -4680,10 +4798,17 @@ type Explanation struct {
 		Verdict AccessAction `json:"verdict"`
 	} `json:"access"`
 	Destination *struct {
+		// Device The configured device or WireGuard client that owns the destination address (given or resolved from a zone,
+		Device *struct {
+			// Dns The device's name in the gateway's DNS (#166) as the DNS proxy answers it now. Configured devices and WireGuard clients only.
+			Dns  *DeviceDns `json:"dns,omitempty"`
+			Id   Uuid       `json:"id"`
+			Name *string    `json:"name,omitempty"`
+		} `json:"device,omitempty"`
 		Hostname *string `json:"hostname,omitempty"`
 		Ip       *Ipv4   `json:"ip,omitempty"`
 
-		// Resolved For a hostname - addresses in the device's DNS-derived set.
+		// Resolved For a hostname - addresses in the device's DNS-derived set, or, for a name in a zone of the gateway's DNS (#166), the zone's answer - empty when the name has no A record there.
 		Resolved *[]Ipv4 `json:"resolved,omitempty"`
 	} `json:"destination,omitempty"`
 
@@ -4794,8 +4919,10 @@ type Explanation struct {
 	Service *ExplanationService `json:"service,omitempty"`
 	Source  struct {
 		Device *struct {
-			Id   *Uuid   `json:"id,omitempty"`
-			Name *string `json:"name,omitempty"`
+			// Dns The device's name in the gateway's DNS (#166) as the DNS proxy answers it now. Configured devices and WireGuard clients only.
+			Dns  *DeviceDns `json:"dns,omitempty"`
+			Id   *Uuid      `json:"id,omitempty"`
+			Name *string    `json:"name,omitempty"`
 		} `json:"device,omitempty"`
 		Groups  *[]Uuid `json:"groups,omitempty"`
 		Ip      *Ipv4   `json:"ip,omitempty"`
@@ -5691,6 +5818,18 @@ type NetworkDns struct {
 	// an exception) and before the access matrix. DNS over HTTPS cannot be told from other HTTPS traffic and is not
 	// blocked (plan §6).
 	BlockDot *bool `json:"block_dot,omitempty"`
+
+	// Domain The network's DNS domain (#166, plan §2.6). The DNS proxy is authoritative for it: it answers
+	// `gw.<domain>` with the network's gateway address, `<device>.<domain>` for every configured device of
+	// the network (its `dns_name`, else the name derived from `name`) and the static entries under it, for
+	// clients of every network; any other name under it is NXDOMAIN and never goes upstream. It is the default
+	// of DHCP option 15 (`dhcp.options.domain`). Refused (`reserved_domain`): `local`, `localhost`, `invalid`,
+	// `onion`, `alt` and `arpa` and names under them (`home.arpa` is allowed), and a domain whose last label is
+	// all digits; also the domain of another network (`duplicate_domain`) and a subdomain of one
+	// (`nested_domain`). A single label other than `internal` or `test` warns with `domain_is_top_level`, any
+	// other domain outside `internal`, `test` and `home.arpa` with `domain_not_private`. Without it the
+	// network has no zone.
+	Domain *DnsDomain `json:"domain,omitempty"`
 
 	// RedirectHardcoded Redirect DNS (UDP/TCP 53) to other resolvers than the gateway to the DNS proxy (M20): the queries of the
 	// network's devices are answered by the proxy, its faults apply to them, and an access rule judges them by the
@@ -6724,7 +6863,11 @@ type Preview struct {
 	// fixed address inside a DHCP pool of its network (while another client holds the address the device gets a
 	// pool address until that lease is released), `fixed_ip_dhcp_off` at `/devices/{id}/fixed_ip` for a fixed
 	// address in a network with DHCP off (no reservation is made), `faults_not_on_forwards` at a port forward, a
-	// compiler warning at its network.
+	// compiler warning at its network. The DNS names (#166): `domain_not_private` and `domain_is_top_level` at
+	// `/networks/{id}/dns/domain`, `static_entry_shadows_device` at `/networks/{id}/dns/static_entries/{i}/name`,
+	// `dhcp_domain_differs` at `/networks/{id}/dhcp/options/domain`, `dns_domain_bypassed` at
+	// `/networks/{id}/dhcp/options/dns_servers`, and `dns_name_taken` and `dns_name_underivable` at
+	// `/devices/{id}/dns_name` (an explicit `dns_name`) or `/devices/{id}/name` (a derived one).
 	Warnings *[]struct {
 		Code    string  `json:"code"`
 		Message string  `json:"message"`
@@ -8262,14 +8405,20 @@ type WireGuardClient struct {
 
 // WireGuardClientDns DNS server written into the client's exported configuration.
 type WireGuardClientDns struct {
-	// Mode `gateway` - the hub address (DNS proxy, so DNS faults and hostname selectors apply).
+	// Mode `gateway` - the hub address (DNS proxy, so DNS faults and hostname selectors apply). With `gateway` (or
+	// without a mode) and a hub with `dns.domain`, the exported configuration names the domain too
+	// (`DNS = <hub address>, <domain>`). A client without the `dns` block counts as `gateway` there; with a hub
+	// without a domain it gets no DNS line.
 	Mode *WireGuardClientDnsMode `json:"mode,omitempty"`
 
 	// Servers Only with `custom`.
 	Servers *[]Ipv4 `json:"servers,omitempty"`
 }
 
-// WireGuardClientDnsMode `gateway` - the hub address (DNS proxy, so DNS faults and hostname selectors apply).
+// WireGuardClientDnsMode `gateway` - the hub address (DNS proxy, so DNS faults and hostname selectors apply). With `gateway` (or
+// without a mode) and a hub with `dns.domain`, the exported configuration names the domain too
+// (`DNS = <hub address>, <domain>`). A client without the `dns` block counts as `gateway` there; with a hub
+// without a domain it gets no DNS line.
 type WireGuardClientDnsMode string
 
 // WireGuardClientView defines model for WireGuardClientView.
@@ -8336,6 +8485,9 @@ type WireGuardNetwork struct {
 	Clients     *map[string]WireGuardClient `json:"clients,omitempty"`
 	Description *Description                `json:"description,omitempty"`
 
+	// Dns The DNS of a WireGuard network (#166); a WireGuard network has no DHCP, so the domain reaches its clients through the exported configuration.
+	Dns *WireGuardNetworkDns `json:"dns,omitempty"`
+
 	// Endpoint Address clients use to reach the gateway. Default - uplink address and `listen_port`.
 	Endpoint   *Endpoint            `json:"endpoint,omitempty"`
 	Kind       WireGuardNetworkKind `json:"kind"`
@@ -8367,6 +8519,13 @@ type WireGuardNetworkRole string
 
 // WireGuardNetworkType defines model for WireGuardNetwork.Type.
 type WireGuardNetworkType string
+
+// WireGuardNetworkDns The DNS of a WireGuard network (#166); a WireGuard network has no DHCP, so the domain reaches its clients through the exported configuration.
+type WireGuardNetworkDns struct {
+	// Domain As `NetworkDns.domain`. A client whose `dns.mode` is `gateway` or absent gets it as its search domain in the exported configuration (`DNS = <hub address>, <domain>`).
+	Domain        *DnsDomain        `json:"domain,omitempty"`
+	StaticEntries *[]DnsStaticEntry `json:"static_entries,omitempty"`
+}
 
 // WireGuardPeerStatus defines model for WireGuardPeerStatus.
 type WireGuardPeerStatus struct {

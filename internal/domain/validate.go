@@ -83,6 +83,16 @@ const (
 	CodeOverlappingForward     = "overlapping_forward"
 	CodePortRangeLength        = "port_range_length"
 	CodeManagementIsUplink     = "management_is_uplink"
+	// CodeReservedDomain is a network's dns.domain that is, or lies under, a reserved domain (local,
+	// localhost, invalid, onion, alt, arpa except home.arpa), or whose last label is all digits (#166).
+	CodeReservedDomain = "reserved_domain"
+	// CodeDuplicateDomain is a dns.domain that another network has too (#166).
+	CodeDuplicateDomain = "duplicate_domain"
+	// CodeNestedDomain is a dns.domain that lies under another network's domain (#166).
+	CodeNestedDomain = "nested_domain"
+	// CodeDuplicateDNSName is a device's DNS name that another device or WireGuard client has in the same
+	// domain (#166).
+	CodeDuplicateDNSName = "duplicate_dns_name"
 )
 
 // reservedDHCPOptions are the DHCPv4 option codes Kea or the compiler already manage (router,
@@ -167,6 +177,7 @@ func (v *validator) run() {
 	v.uplinkAndManagement()
 	v.networks()
 	v.devices()
+	v.dnsNames()
 	v.groups()
 	v.probes()
 	v.accessMatrix()

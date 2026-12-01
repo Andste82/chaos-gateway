@@ -27,6 +27,14 @@ const dnsLogSize = 20000
 // dnsPoll are the long poll's wait and the interval at which it looks for a new configuration.
 var dnsPoll = struct{ wait, tick time.Duration }{30 * time.Second, 100 * time.Millisecond}
 
+// dnsHoldBack is how long after the API's start the DNS proxy's configuration waits for the engine's first observation
+// that knew the DHCP leases (Snapshot.Observations) when the configuration has zones (issue #166): before it the identity
+// is empty or lacks the leases, so a device known only by its lease or its neighbor entry has no record, and the proxy
+// would answer its name NXDOMAIN (cached by the clients for the SOA minimum) although the device never changed. A proxy
+// that outlived a restart of the API keeps its configuration meanwhile; the bound keeps an engine that cannot read the
+// observed state, or the leases, from leaving the proxy without one.
+var dnsHoldBack = 10 * time.Second
+
 type dnsState struct {
 	mu sync.Mutex
 	// gen counts configurations; it starts at the boot time in milliseconds, so a proxy that holds
@@ -34,6 +42,8 @@ type dnsState struct {
 	gen  int64
 	hash string
 	cur  *model.DnsServiceConfig
+	// started is when the server was made: the start of dnsHoldBack
+	started time.Time
 
 	resolvers   []string
 	resolversAt time.Time
@@ -95,10 +105,17 @@ func (s *Server) dnsLastPoll() time.Time {
 }
 
 // dnsConfig computes what the proxy needs from the engine's snapshot: the networks with their
-// gateway address and client range, their static entries, the upstream resolvers. The generation
-// changes with the content.
+// gateway address and client range, their static entries, the zones of the networks' domains with the
+// names of the devices and their reverse names (issue #166), the upstream resolvers. The generation
+// changes with the content: a device's name follows its address because the snapshot's DNS plan does.
 func (s *Server) dnsConfig() *model.DnsServiceConfig {
 	snap := s.cfg.Engine.Snapshot()
+	if snap.Observations == 0 && len(snap.DNS.Zones) > 0 && s.clk.Now().Sub(s.dns.started) < dnsHoldBack {
+		// the devices' names are not known yet: the proxy keeps what it has (dnsHoldBack)
+		s.dns.mu.Lock()
+		defer s.dns.mu.Unlock()
+		return s.dns.cur
+	}
 	type network struct {
 		Network       string                 `json:"network"`
 		Gateway       string                 `json:"gateway"`
@@ -107,20 +124,15 @@ func (s *Server) dnsConfig() *model.DnsServiceConfig {
 	}
 	nets := []network{}
 	for _, b := range snap.Bridges {
-		n := network{Network: b.NetworkID, Gateway: b.Address.Addr().String(), Clients: b.Address.Masked().String()}
-		if snap.Config != nil && snap.Config.Networks != nil {
-			if cn, ok := (*snap.Config.Networks)[b.NetworkID]; ok {
-				if lan, err := cn.AsLanNetwork(); err == nil && lan.Dns != nil && lan.Dns.StaticEntries != nil {
-					n.StaticEntries = *lan.Dns.StaticEntries
-				}
-			}
-		}
-		nets = append(nets, n)
+		nets = append(nets, network{Network: b.NetworkID, Gateway: b.Address.Addr().String(), Clients: b.Address.Masked().String(),
+			StaticEntries: dnsStaticEntries(snap.Config, b.NetworkID)})
 	}
 	for _, w := range snap.WireGuardInterfaces {
-		nets = append(nets, network{Network: w.NetworkID, Gateway: w.Address.Addr().String(), Clients: w.Address.Masked().String()})
+		nets = append(nets, network{Network: w.NetworkID, Gateway: w.Address.Addr().String(), Clients: w.Address.Masked().String(),
+			StaticEntries: dnsStaticEntries(snap.Config, w.NetworkID)})
 	}
 	sort.Slice(nets, func(i, j int) bool { return nets[i].Network < nets[j].Network })
+	zones, reverse := dnsZones(snap.DNS)
 
 	upstream := []string{}
 	if snap.Config != nil && snap.Config.Uplink.DnsUpstream != nil {
@@ -152,7 +164,8 @@ func (s *Server) dnsConfig() *model.DnsServiceConfig {
 		}
 		sets = append(sets, map[string]any{"set": ds.ID, "names": []string{ds.Pattern}, "sources": srcs})
 	}
-	doc := map[string]any{"upstream": upstream, "strip_aaaa": true, "networks": nets, "faults": faults, "hostname_sets": sets}
+	doc := map[string]any{"upstream": upstream, "strip_aaaa": true, "networks": nets, "faults": faults, "hostname_sets": sets,
+		"zones": zones, "reverse": reverse}
 	raw, _ := json.Marshal(doc)
 	sum := string(raw)
 
@@ -174,6 +187,44 @@ func (s *Server) dnsConfig() *model.DnsServiceConfig {
 		s.dns.cur, s.dns.hash = &cfg, sum
 	}
 	return s.dns.cur
+}
+
+// dnsStaticEntries are the static DNS entries of a network of the configuration, LAN or WireGuard.
+func dnsStaticEntries(cfg *model.Configuration, id string) []model.DnsStaticEntry {
+	if cfg == nil || cfg.Networks == nil {
+		return nil
+	}
+	n, ok := (*cfg.Networks)[id]
+	if !ok {
+		return nil
+	}
+	switch kind, _ := n.Discriminator(); kind {
+	case string(model.LanNetworkTypeLan):
+		if lan, err := n.AsLanNetwork(); err == nil && lan.Dns != nil && lan.Dns.StaticEntries != nil {
+			return *lan.Dns.StaticEntries
+		}
+	case string(model.WireGuardNetworkTypeWireguard):
+		if wg, err := n.AsWireGuardNetwork(); err == nil && wg.Dns != nil && wg.Dns.StaticEntries != nil {
+			return *wg.Dns.StaticEntries
+		}
+	}
+	return nil
+}
+
+// dnsZones are the zones and the reverse names of the DNS plan as the proxy's configuration holds them, both sorted
+// (the plan is) and never nil, so the document is the same for the same names.
+func dnsZones(plan domain.DNSPlan) ([]model.DnsServiceZone, []model.DnsReverseEntry) {
+	zones := make([]model.DnsServiceZone, 0, len(plan.Zones))
+	for _, z := range plan.Zones {
+		records := make([]model.DnsStaticEntry, 0, len(z.Records))
+		records = append(records, z.Records...)
+		zones = append(zones, model.DnsServiceZone{Domain: z.Domain, Records: records})
+	}
+	reverse := make([]model.DnsReverseEntry, 0, len(plan.Reverse))
+	for _, r := range plan.Reverse {
+		reverse = append(reverse, model.DnsReverseEntry{Address: r.Address.String(), Name: r.Name})
+	}
+	return zones, reverse
 }
 
 // hostResolvers are the host's resolvers; the files are read at most every 5 s (a long poll asks

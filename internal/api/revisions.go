@@ -291,6 +291,11 @@ func (s *Server) PreviewRevision(c *gin.Context, revisionId model.RevisionId) {
 		for _, w := range domain.Warnings(cand) {
 			warnings = append(warnings, gin.H{"code": w.Code, "message": w.Message, "path": w.Path})
 		}
+		// the DNS name of a device without a network depends on where it is seen now (issue #166): another device may
+		// have it there, which the validation cannot know
+		for _, w := range s.dnsNameWarnings(cand) {
+			warnings = append(warnings, gin.H{"code": w.Code, "message": w.Message, "path": w.Path})
+		}
 		var base *model.Configuration
 		if p.Base != 0 {
 			_, base, _ = s.cfg.Store.Get(p.Base)
@@ -552,3 +557,13 @@ func formatExt(f *model.ExportRevisionParamsFormat) string {
 }
 
 var _ = strings.TrimSpace
+
+// dnsNameWarnings are the warnings about the DNS names of a candidate's devices without a network (dns_name_taken,
+// static_entry_shadows_device): the candidate's names worked out with the identity resolved for the candidate from the
+// last observation, so a device the candidate adds, or one it gives a MAC address, is placed where it is seen now and
+// competes for its name as it will after the apply.
+func (s *Server) dnsNameWarnings(cand *model.Configuration) []domain.Warning {
+	snap := s.cfg.Engine.Snapshot()
+	id := domain.ResolveIdentity(cand, snap.Observed, &snap.Identity)
+	return domain.DNSNameWarnings(cand, id, domain.DNSPlacement(cand, id))
+}

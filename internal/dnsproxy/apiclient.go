@@ -158,9 +158,15 @@ func (s *Server) Follow(ctx context.Context, c *APIClient, log *slog.Logger) {
 			pause = min(pause*2, limit)
 			continue
 		case cfg != nil:
+			namesOnly := onlyNamesChanged(s.Config(), cfg)
 			s.SetConfig(cfg)
 			after, inUse = cfg.Generation, true
-			log.Info("the DNS configuration is in use", "generation", cfg.Generation, "networks", len(cfg.Networks), "upstream", cfg.Upstream)
+			if namesOnly {
+				// a named device's address moved (issue #166): that happens with the observation, not worth a line each time
+				log.Debug("the DNS configuration is in use (new device names)", "generation", cfg.Generation)
+			} else {
+				log.Info("the DNS configuration is in use", "generation", cfg.Generation, "networks", len(cfg.Networks), "upstream", cfg.Upstream)
+			}
 		}
 		if warned != "" {
 			log.Info("the DNS configuration can be fetched again")

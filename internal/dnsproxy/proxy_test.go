@@ -101,12 +101,7 @@ func (s *memSink) all() []model.DnsQueryLogEntry {
 func ptr[T any](v T) *T { return &v }
 
 func baseConfig() *model.DnsServiceConfig {
-	return &model.DnsServiceConfig{Generation: 1, Upstream: []string{"192.0.2.53"}, Networks: []struct {
-		Clients       *model.Ipv4Cidr         `json:"clients,omitempty"`
-		Gateway       model.Ipv4              `json:"gateway"`
-		Network       model.Uuid              `json:"network"`
-		StaticEntries *[]model.DnsStaticEntry `json:"static_entries,omitempty"`
-	}{{Gateway: "10.10.0.1", Clients: ptr("10.10.0.0/24"), StaticEntries: &[]model.DnsStaticEntry{{Name: "printer.lab", Addresses: []string{"10.10.0.77"}}}}}}
+	return &model.DnsServiceConfig{Generation: 1, Upstream: []string{"192.0.2.53"}, Networks: []model.DnsServiceNetwork{{Gateway: "10.10.0.1", Clients: ptr("10.10.0.0/24"), StaticEntries: &[]model.DnsStaticEntry{{Name: "printer.lab", Addresses: []string{"10.10.0.77"}}}}}}
 }
 
 // running starts a server on the loopback and returns its address and a client.

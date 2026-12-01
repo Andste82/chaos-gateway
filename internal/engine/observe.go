@@ -186,10 +186,14 @@ func (e *Engine) readObservedWait(ctx context.Context, wait, fromTick bool) erro
 		e.returnEnded(ended) // no read to count them in: they wait for the next one
 	}
 	if e.cfg.DHCP != nil {
-		if ls, err := e.cfg.DHCP.Leases(ctx); err == nil {
+		ls, err := e.cfg.DHCP.Leases(ctx)
+		if err != nil {
+			e.cfg.Log.Debug("cannot read the DHCP leases", "error", err)
+		}
+		if ls, ok := e.lastLeases(ls, err); ok {
 			obs.Leases = leasesOf(ls, snap.KeaNetworks, obs.At)
 		} else {
-			e.cfg.Log.Debug("cannot read the DHCP leases", "error", err)
+			obs.LeasesUnknown = true
 		}
 	}
 	var reply chan struct{}
@@ -316,6 +320,20 @@ func (e *Engine) setActive(a map[netip.Addr]bool, unknown []netip.Addr) {
 	e.activeMu.Lock()
 	e.active, e.unknown = a, unknown
 	e.activeMu.Unlock()
+}
+
+// lastLeases keeps the leases of a successful read and returns them, or, when the read failed (Kea's control socket not
+// up yet after a start, Kea restarting, a page that timed out), the leases of the last read that worked: a failed read
+// is not "no leases", and a device known only by its lease keeps its address and its DNS name (issue #166). A lease
+// that ran out meanwhile is still judged by the observation's time (leasesOf). ok is false before any read worked.
+func (e *Engine) lastLeases(ls []kea.Lease, err error) ([]kea.Lease, bool) {
+	e.leasesMu.Lock()
+	defer e.leasesMu.Unlock()
+	if err == nil {
+		e.leases, e.leasesRead = ls, true
+		return ls, true
+	}
+	return e.leases, e.leasesRead
 }
 
 // lastActive returns what the last conntrack read found: the addresses in use and the hosts behind a

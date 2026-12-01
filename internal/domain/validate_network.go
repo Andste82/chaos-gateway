@@ -141,6 +141,7 @@ func (v *validator) networks() {
 			v.wireguard(n, ports, keys)
 		}
 	}
+	v.dnsZones()
 	v.checkInterfaces(ifaces)
 }
 
@@ -192,7 +193,9 @@ func (v *validator) lan(n *NetInfo, ifaces *[]interfaceRef) {
 		}
 	}
 	v.dhcp(n, subnet, addr.Addr())
-	v.networkDNS(n)
+	if lan.Dns != nil {
+		v.networkDNS(n.Path+"/dns", lan.Dns.StaticEntries, lan.Dns.Domain)
+	}
 	v.presence(n)
 }
 
@@ -273,27 +276,6 @@ func (v *validator) dhcpOptions(path string, o *model.DhcpOptions) {
 	}
 }
 
-func (v *validator) networkDNS(n *NetInfo) {
-	d := n.Lan.Dns
-	if d == nil {
-		return
-	}
-	seen := map[string]bool{}
-	for i, e := range deref(d.StaticEntries) {
-		path := schema.Pointer(n.Path+"/dns/static_entries", itoa(i))
-		name := lower(e.Name)
-		if seen[name] {
-			v.add(path+"/name", CodeDuplicateName, "%q has two static entries", e.Name)
-		}
-		seen[name] = true
-		for j, a := range e.Addresses {
-			if _, ok := parseAddr(a); !ok {
-				v.add(schema.Pointer(path+"/addresses", itoa(j)), CodeInvalidAddress, "must be an IPv4 address")
-			}
-		}
-	}
-}
-
 // ---- WireGuard --------------------------------------------------------------------------
 
 func (v *validator) endpoint(path, ep string) {
@@ -331,6 +313,9 @@ func (v *validator) wireguard(n *NetInfo, ports map[int]string, pubKeys map[stri
 	ports[wg.ListenPort] = quote(wg.Name)
 	if wg.Endpoint != nil {
 		v.endpoint(n.Path+"/endpoint", *wg.Endpoint)
+	}
+	if wg.Dns != nil {
+		v.networkDNS(n.Path+"/dns", wg.Dns.StaticEntries, wg.Dns.Domain)
 	}
 
 	switch {

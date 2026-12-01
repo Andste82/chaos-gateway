@@ -252,6 +252,14 @@ type owner struct {
 	// tracker works out identity, device state and their events from observations.
 	tracker  *tracker
 	identity *domain.Identity
+	// observations counts the observations taken in (observed); with the configuration the kernel runs it is what the
+	// DNS plan of the snapshot is worked out from, so dnsPlan recomputes it only when one of them changed (dnsOf).
+	observations uint64
+	dnsOf        *dnsKey
+	// ranCfg is the configuration of the last verified apply: the one the kernel runs, a revision that waits for its
+	// confirmation included. The DNS plan is worked out from it, as the rest of the DNS proxy's state (the DNS-derived
+	// sets, the DNS faults) and the domain Kea hands out (option 15) are, and as the identity is resolved (observed).
+	ranCfg *model.Configuration
 	// ov is the overlay store and what waits for the kernel to confirm its changes (overlays.go).
 	ov *overlayState
 	// batch is the run of overlay writes that is being taken in; it is closed (checked and made one
@@ -450,6 +458,7 @@ func (o *owner) flush() {
 func (o *owner) now() time.Time { return o.e.cfg.Clock.Now() }
 
 func (o *owner) publish() {
+	o.dnsPlan()
 	s := o.snap
 	s.Host = o.host
 	s.Generation = o.gen
@@ -459,6 +468,42 @@ func (o *owner) publish() {
 		s.Pending = nil
 	}
 	o.e.snap.Store(&s)
+}
+
+// dnsKey is what the DNS plan of the snapshot is worked out from: the configuration the kernel runs (the pointer changes
+// with every apply of a revision, a rollback and a recovery) and the observation (Identity and Devices change only with
+// one).
+type dnsKey struct {
+	cfg *model.Configuration
+	obs uint64
+}
+
+// dnsPlan works out the DNS plan of the snapshot (issue #166, plan §2.6) when its inputs may have changed, and keeps
+// the one it has otherwise: every snapshot goes out through publish, most of them for something else (an overlay, a
+// poll of the peers). The plan is deterministic, so a recompute with the same content gives the same plan, and the DNS
+// proxy's configuration moves only when a name or an address does.
+func (o *owner) dnsPlan() {
+	// The configuration the kernel runs, not the committed one (snap.Config): while a revision waits for its
+	// confirmation, the identity is resolved against it (observed), Kea already hands out its domains and the DNS
+	// proxy has its sets and faults. Names of the committed revision with the addresses of the pending one would leave
+	// a device the pending revision re-adopts under a new UUID without an address (NXDOMAIN), and the short names of a
+	// domain the pending revision adds unanswered, for the whole window. Before the first apply the committed revision
+	// is what is being applied.
+	cfg := o.ranCfg
+	if cfg == nil {
+		cfg = o.snap.Config
+	}
+	k := dnsKey{cfg, o.observations}
+	if o.dnsOf != nil && *o.dnsOf == k {
+		return
+	}
+	o.dnsOf = &k
+	if cfg == nil {
+		o.snap.DNS = domain.DNSPlan{}
+		return
+	}
+	// a configured device without a network is named in the domain of the network of its most current address
+	o.snap.DNS = domain.DNSNames(cfg, o.snap.Identity, domain.DNSPlacement(cfg, o.snap.Identity))
 }
 
 func (o *owner) event(typ string, data map[string]any) { o.e.events.publish(o.now(), typ, data) }
@@ -695,6 +740,7 @@ func (o *owner) result(ctx context.Context, r applyResult) {
 			o.event(EventUplinkChanged, map[string]any{"old": o.lastApp.Uplink, "new": r.target.Uplink})
 		}
 		o.lastApp = r.target
+		o.ranCfg = r.d.Config
 		applied := map[string]any{"generation": r.d.Generation, "revision": r.d.Revision, "hash": r.target.Hash}
 		if !r.cut.empty() {
 			// the rules that cut and the connections they deleted, so a test or the UI can say what the cut did
@@ -969,7 +1015,13 @@ func (o *owner) observed(obs observation) {
 	id, states, events := o.tracker.step(cfg, obs)
 	changed := o.identity == nil || !sameIdentity(*o.identity, id, cfg)
 	o.identity = &id
-	o.snap.Identity, o.snap.Devices, o.snap.Leases = id, states, obs.Leases
+	o.snap.Identity, o.snap.Devices, o.snap.Leases, o.snap.Observed = id, states, obs.Leases, o.tracker.observed
+	o.observations++ // the DNS plan follows the devices' addresses (dnsPlan)
+	if !obs.LeasesUnknown {
+		// an observation without the leases leaves out every device known only by its lease: the DNS proxy's
+		// configuration keeps holding their names back after a start (api/dns.go)
+		o.snap.Observations++
+	}
 	o.snap.FlowsActive, o.snap.FlowsKnown = o.tracker.flowsActive, o.tracker.flowsKnown
 	o.snap.ObserveError = obs.ObserveError
 

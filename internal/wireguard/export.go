@@ -225,7 +225,7 @@ func ClientConfig(in ExportInput, networkID, clientID string) (Export, error) {
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Chaos Gateway: %s on %s\n[Interface]\nPrivateKey = %s\nAddress = %s/32\n", c.Name, hub.Name, priv, c.Address)
-	if dns := clientDNS(c, hubPrefix); dns != "" {
+	if dns := clientDNS(c, hubPrefix, hubDomain(hub)); dns != "" {
 		fmt.Fprintf(&b, "DNS = %s\n", dns)
 	}
 	mtu := 1420
@@ -255,17 +255,38 @@ func wantsPSK(ks *model.WireGuardKeySettings) bool {
 	return ks != nil && ks.PresharedKey != nil && *ks.PresharedKey
 }
 
-func clientDNS(c model.WireGuardClient, hub netip.Prefix) string {
-	if c.Dns == nil {
+// clientDNS is the DNS line of a client's configuration. A hub with a domain (issue #166) gives the clients that use the
+// gateway's DNS (mode gateway, and also a client without a mode, the spec's default) the domain as their search domain:
+// wg-quick and the apps take a name among the servers as one. Without a domain, a client without a mode gets no line, as
+// before: a `DNS =` line needs resolvconf where wg-quick brings the tunnel up.
+func clientDNS(c model.WireGuardClient, hub netip.Prefix, domain string) string {
+	var mode string
+	if c.Dns != nil && c.Dns.Mode != nil {
+		mode = string(*c.Dns.Mode)
+	}
+	switch {
+	case mode == "custom":
+		if c.Dns.Servers != nil {
+			return strings.Join(*c.Dns.Servers, ", ")
+		}
 		return ""
-	}
-	if c.Dns.Mode != nil && string(*c.Dns.Mode) == "custom" && c.Dns.Servers != nil {
-		return strings.Join(*c.Dns.Servers, ", ")
-	}
-	if c.Dns.Mode != nil && string(*c.Dns.Mode) == "gateway" {
+	case mode == "none":
+		return ""
+	case domain != "":
+		// the gateway's DNS proxy answers on the hub address, and is authoritative for the domain
+		return hub.Addr().String() + ", " + domain
+	case mode == "gateway":
 		return hub.Addr().String() // the gateway's DNS proxy answers on the hub address
 	}
 	return ""
+}
+
+// hubDomain is a hub's DNS domain, "" without one.
+func hubDomain(hub model.WireGuardNetwork) string {
+	if hub.Dns == nil || hub.Dns.Domain == nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(*hub.Dns.Domain), ".")
 }
 
 // LinkRemoteConfig renders the configuration of the remote side of a link: what the other gateway,

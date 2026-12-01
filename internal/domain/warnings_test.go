@@ -194,3 +194,151 @@ func TestFixedIPInPoolSeveralDevices(t *testing.T) {
 		}
 	}
 }
+
+// ---- the warnings about domains and DNS names (#166) ----------------------------------------
+
+func TestADomainOutsideThePrivateTopLevelDomainsWarns(t *testing.T) {
+	for _, c := range []struct{ domain, code string }{
+		{"lab.testbed", CodeDomainNotPrivate},
+		{"x.lan", CodeDomainNotPrivate},
+		{"example.com", CodeDomainNotPrivate},
+		{"lab", CodeDomainIsTopLevel},
+		{"com", CodeDomainIsTopLevel},
+		{"lan", CodeDomainIsTopLevel},
+		{"internal", ""},
+		{"x.internal", ""},
+		{"x.test", ""},
+		{"home.arpa", ""},
+		{"x.home.arpa", ""},
+	} {
+		t.Run(c.domain, func(t *testing.T) {
+			d := baseDoc(t)
+			d.set(t, c.domain, "networks", idIoT, "dns", "domain")
+			ws := d.warnings(t)
+			got := append(warningsWith(ws, CodeDomainNotPrivate), warningsWith(ws, CodeDomainIsTopLevel)...)
+			if c.code == "" {
+				if len(got) != 0 {
+					t.Fatalf("%s is private: %+v", c.domain, got)
+				}
+				return
+			}
+			// exactly one of the two per domain
+			if len(got) != 1 || got[0].Code != c.code || got[0].Path != iotDomain {
+				t.Fatalf("want one %s at %s, got %+v", c.code, iotDomain, got)
+			}
+			if !strings.Contains(got[0].Message, c.domain) {
+				t.Errorf("the message does not name the domain: %s", got[0].Message)
+			}
+			if c.code == CodeDomainIsTopLevel && !strings.Contains(got[0].Message, "NXDOMAIN") {
+				t.Errorf("the message does not say what happens to real names: %s", got[0].Message)
+			}
+		})
+	}
+	// a WireGuard network's domain too
+	d := baseDoc(t)
+	d.set(t, obj(t, `{domain: lab.testbed}`), "networks", idHub, "dns")
+	if ws := warningsWith(d.warnings(t), CodeDomainNotPrivate); len(ws) != 1 || ws[0].Path != hubDomain {
+		t.Errorf("hub: %+v", ws)
+	}
+}
+
+func TestAStaticEntryThatShadowsADeviceNameWarns(t *testing.T) {
+	d := dnsDoc(t)
+	d.set(t, []any{obj(t, `{name: mock-broker.iot.test, addresses: [10.10.0.5]}`), obj(t, `{name: ESP32-42.lab.internal, addresses: [10.10.0.77]}`)},
+		"networks", idIoT, "dns", "static_entries")
+	ws := warningsWith(d.warnings(t), CodeStaticEntryShadowsDevice)
+	path := "/networks/" + idIoT + "/dns/static_entries/1/name"
+	if len(ws) != 1 || ws[0].Path != path || !strings.Contains(ws[0].Message, `device "esp32-42"`) {
+		t.Fatalf("want one %s at %s, got %+v", CodeStaticEntryShadowsDevice, path, ws)
+	}
+	// a WireGuard client's name, and a static entry of another network
+	d = dnsDoc(t)
+	d.set(t, obj(t, `{domain: vpn.internal}`), "networks", idHub, "dns")
+	d.set(t, obj(t, `{name: x, addresses: [10.10.0.5]}`), "networks", idIoT, "dns", "static_entries", 0)
+	d.set(t, "lab-ra.vpn.internal", "networks", idIoT, "dns", "static_entries", 0, "name")
+	ws = warningsWith(d.warnings(t), CodeStaticEntryShadowsDevice)
+	if len(ws) != 1 || !strings.Contains(ws[0].Message, `WireGuard client "lab-rA"`) {
+		t.Fatalf("client: %+v", ws)
+	}
+	// without a domain the entry shadows nothing
+	d = baseDoc(t)
+	d.del(t, "networks", idIoT, "dns", "domain")
+	d.set(t, []any{obj(t, `{name: esp32-42.lab.internal, addresses: [10.10.0.77]}`)}, "networks", idIoT, "dns", "static_entries")
+	if ws := warningsWith(d.warnings(t), CodeStaticEntryShadowsDevice); len(ws) != 0 {
+		t.Errorf("no domain: %+v", ws)
+	}
+}
+
+func TestAnOption15ThatDiffersFromTheDomainWarns(t *testing.T) {
+	path := "/networks/" + idIoT + "/dhcp/options/domain"
+	for _, c := range []struct {
+		name, option string
+		domain       bool
+		want         bool
+	}{
+		{"another domain", "iot.test", true, true},
+		{"the same domain in another case and with a dot", "LAB.internal.", true, false},
+		{"an empty option 15 sends none", "", true, false},
+		{"no domain", "iot.test", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := dnsDoc(t)
+			if !c.domain {
+				d.del(t, "networks", idIoT, "dns", "domain")
+			}
+			d.set(t, obj(t, `{domain: "`+c.option+`"}`), "networks", idIoT, "dhcp", "options")
+			ws := warningsWith(d.warnings(t), CodeDHCPDomainDiffers)
+			if !c.want {
+				if len(ws) != 0 {
+					t.Fatalf("want none, got %+v", ws)
+				}
+				return
+			}
+			if len(ws) != 1 || ws[0].Path != path || !strings.Contains(ws[0].Message, "lab.internal") || !strings.Contains(ws[0].Message, "iot.test") {
+				t.Fatalf("want one %s at %s, got %+v", CodeDHCPDomainDiffers, path, ws)
+			}
+		})
+	}
+	// without an option 15 the domain is the default: nothing differs
+	d := dnsDoc(t)
+	d.del(t, "networks", idIoT, "dhcp", "options")
+	if ws := warningsWith(d.warnings(t), CodeDHCPDomainDiffers); len(ws) != 0 {
+		t.Errorf("no option 15: %+v", ws)
+	}
+}
+
+func TestADomainWithForeignDHCPResolversWarns(t *testing.T) {
+	path := "/networks/" + idIoT + "/dhcp/options/dns_servers"
+	for _, c := range []struct {
+		name     string
+		servers  []any
+		redirect bool
+		domain   bool
+		want     bool
+	}{
+		{"foreign resolvers", []any{"9.9.9.9", "1.1.1.1"}, false, true, true},
+		{"the gateway among them", []any{"9.9.9.9", "10.10.0.1"}, false, true, false},
+		{"hardcoded DNS is redirected", []any{"9.9.9.9"}, true, true, false},
+		{"no domain", []any{"9.9.9.9"}, false, false, false},
+		{"the default resolver", []any{}, false, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := dnsDoc(t)
+			if !c.domain {
+				d.del(t, "networks", idIoT, "dns", "domain")
+			}
+			d.set(t, c.redirect, "networks", idIoT, "dns", "redirect_hardcoded")
+			d.set(t, map[string]any{"dns_servers": c.servers}, "networks", idIoT, "dhcp", "options")
+			ws := warningsWith(d.warnings(t), CodeDNSDomainBypassed)
+			if !c.want {
+				if len(ws) != 0 {
+					t.Fatalf("want none, got %+v", ws)
+				}
+				return
+			}
+			if len(ws) != 1 || ws[0].Path != path || !strings.Contains(ws[0].Message, "10.10.0.1") {
+				t.Fatalf("want one %s at %s, got %+v", CodeDNSDomainBypassed, path, ws)
+			}
+		})
+	}
+}

@@ -31,6 +31,9 @@ type deviceView struct {
 	// revision, since overlays act on what runs.
 	Effective []model.FaultRef `json:"effective,omitempty"`
 	Overlays  []string         `json:"overlays,omitempty"`
+	// DNS is the device's name in the gateway's DNS as the DNS proxy answers it now (issue #166): configured
+	// devices and WireGuard clients of the active revision only, since it is the running state.
+	DNS *model.DeviceDns `json:"dns,omitempty"`
 }
 
 type deviceObserved struct {
@@ -122,6 +125,11 @@ func (s *Server) deviceViews(cfg *model.Configuration, withDiscovered bool) []de
 		if world, err := domain.NewWorld(cfg, snap.Overlays); err == nil {
 			for i := range out {
 				out[i].Effective, out[i].Overlays = effectiveOf(world, snap, out[i], states[out[i].ID])
+			}
+		}
+		for i := range out {
+			if out[i].Origin == string(domain.OriginConfigured) || out[i].Origin == string(domain.OriginClient) {
+				out[i].DNS, _ = snap.DeviceDNS(out[i].ID)
 			}
 		}
 	}

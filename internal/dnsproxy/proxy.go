@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,17 +88,45 @@ func New(o Options) *Server {
 }
 
 // SetConfig replaces the configuration. A new generation drops the cache: a changed upstream or
-// static entry must not be hidden by an old answer.
+// static entry must not be hidden by an old answer. A generation that changes only the gateway's own
+// names (the zones and the reverse names, which follow the devices' addresses with every observation,
+// issue #166) keeps it, and keeps what the hostname-set reporter knows: those names are answered before
+// the cache and never enter it, so no cached answer can hide them, and dropping the upstream answers of
+// every client whenever a named device moves would only send them all upstream again.
 func (s *Server) SetConfig(c *model.DnsServiceConfig) {
-	s.parsed.Store(parseConfig(c))
+	pc := parseConfig(c)
+	s.parsed.Store(pc)
 	old := s.cfg.Swap(c)
 	if old == nil || old.Generation != c.Generation {
+		if len(pc.dropped) > 0 {
+			s.opt.Log.Warn("names of the gateway's zones that cannot be DNS names are not answered", "generation", c.Generation, "names", pc.dropped)
+		}
+		if onlyNamesChanged(old, c) {
+			return
+		}
 		s.cache.flush()
 		// what was reported for the sets of the old configuration is not known to hold in the new one
 		if s.rep != nil {
 			s.rep.forget()
 		}
 	}
+}
+
+// onlyNamesChanged reports whether c is the next configuration of the same run of the API and differs from old in the
+// zones or the reverse names and in nothing else. The API counts the generation up by one within a run and starts it
+// anew from its boot time after a restart: a restarted API has forgotten the reported resolutions, so its first
+// configuration resets the reporter (and the cache) even when its content is the same.
+func onlyNamesChanged(old, c *model.DnsServiceConfig) bool {
+	if old == nil || c == nil || c.Generation != old.Generation+1 {
+		return false
+	}
+	if reflect.DeepEqual(old.Zones, c.Zones) && reflect.DeepEqual(old.Reverse, c.Reverse) {
+		return false
+	}
+	a, b := *old, *c
+	a.Generation, a.Zones, a.Reverse = 0, nil, nil
+	b.Generation, b.Zones, b.Reverse = 0, nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 // Config returns the configuration in use; nil before the first one.
@@ -319,7 +348,12 @@ func (s *Server) answerFaulted(ctx context.Context, r *dns.Msg, client netip.Add
 // answer builds the reply to one query and the log entry that describes it.
 func (s *Server) answer(ctx context.Context, r *dns.Msg, client netip.Addr) (*dns.Msg, model.DnsQueryLogEntry) {
 	var e model.DnsQueryLogEntry
-	cfg := s.cfg.Load()
+	// the parsed configuration and the one it was made from: one generation for the whole query
+	pc := s.parsed.Load()
+	var cfg *model.DnsServiceConfig
+	if pc != nil {
+		cfg = pc.cfg
+	}
 	fail := func(rcode int) *dns.Msg {
 		m := new(dns.Msg)
 		m.SetRcode(r, rcode)
@@ -353,7 +387,16 @@ func (s *Server) answer(ctx context.Context, r *dns.Msg, client netip.Addr) (*dn
 	// the name itself exists (static or upstream): a missing name is NXDOMAIN, an existing one with no
 	// AAAA record is NOERROR/NODATA.
 	strip := cfg.StripAaaa == nil || *cfg.StripAaaa
-	if m, ok := s.static(cfg, r, name, q, client); ok {
+	// the configuration's own names: the static entries of the client's networks, then the gateway's zones and the
+	// reverse names of their devices (zones.go); none of them goes upstream or into the cache
+	m, ok := s.static(pc, r, name, q, client)
+	if !ok {
+		m, ok = pc.zones.answerZone(r, q, name)
+	}
+	if !ok {
+		m, ok = pc.zones.answerReverse(r, q, name)
+	}
+	if ok {
 		if q.Qtype == dns.TypeAAAA && strip {
 			t := true
 			e.StrippedAaaa = &t
@@ -402,6 +445,8 @@ func answers(m *dns.Msg) *[]string {
 			out = append(out, v.A.String())
 		case *dns.CNAME:
 			out = append(out, strings.TrimSuffix(v.Target, "."))
+		case *dns.PTR:
+			out = append(out, strings.TrimSuffix(v.Ptr, "."))
 		default:
 			out = append(out, strings.TrimPrefix(rr.String(), rr.Header().String()))
 		}
@@ -410,11 +455,15 @@ func answers(m *dns.Msg) *[]string {
 }
 
 // static answers an entry of the configuration: A queries get the addresses, every other type gets
-// an empty answer (the name exists).
-func (s *Server) static(cfg *model.DnsServiceConfig, r *dns.Msg, name string, q dns.Question, client netip.Addr) (*dns.Msg, bool) {
+// an empty answer (the name exists). A name in one of the gateway's zones is not answered here: the zone
+// holds the static entries under its domain and answers them the same way for every client.
+func (s *Server) static(pc *parsedConfig, r *dns.Msg, name string, q dns.Question, client netip.Addr) (*dns.Msg, bool) {
 	plain := strings.TrimSuffix(name, ".")
+	if pc.zones.zoneOf(plain) != nil {
+		return nil, false
+	}
 	var found *model.DnsStaticEntry
-	for _, n := range networksFor(cfg, client) {
+	for _, n := range networksFor(pc.cfg, client) {
 		if n.StaticEntries == nil {
 			continue
 		}

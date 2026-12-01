@@ -173,6 +173,7 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, log: cfg.Log, clk: cfg.Clock, ops: ops, traffic: &uplinkTraffic{interval: cfg.TrafficInterval, period: cfg.TrafficPeriod}}
+	s.dns.started = cfg.Clock.Now()
 	if s.idem, err = openIdempotency(cfg.StateDir, cfg.Clock); err != nil {
 		return nil, err
 	}

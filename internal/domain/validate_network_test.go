@@ -69,12 +69,14 @@ func TestNetworkRules(t *testing.T) {
 			d.set(t, []any{obj(t, `{"start":"10.10.0.100","end":"10.10.0.150"}`), obj(t, `{"start":"10.10.0.150","end":"10.10.0.199"}`)}, "networks", idIoT, "dhcp", "pools")
 		}, iot + "/dhcp/pools/1", CodePoolOverlap},
 		{"lease time below one second", func(t *testing.T, d doc) { d.set(t, "0s", "networks", idIoT, "dhcp", "lease_time") }, iot + "/dhcp/lease_time", CodeInvalidDuration},
-		{"dhcp router is multicast", func(t *testing.T, d doc) { d.set(t, "224.0.0.1", "networks", idIoT, "dhcp", "options", "router") }, iot + "/dhcp/options/router", CodeInvalidAddress},
+		{"dhcp router is multicast", func(t *testing.T, d doc) {
+			d.set(t, obj(t, `{"router":"224.0.0.1"}`), "networks", idIoT, "dhcp", "options")
+		}, iot + "/dhcp/options/router", CodeInvalidAddress},
 		{"dhcp custom option set twice", func(t *testing.T, d doc) {
-			d.set(t, []any{obj(t, `{"code":128,"value":"a"}`), obj(t, `{"code":128,"value":"b"}`)}, "networks", idIoT, "dhcp", "options", "custom")
+			d.set(t, map[string]any{"custom": []any{obj(t, `{"code":128,"value":"a"}`), obj(t, `{"code":128,"value":"b"}`)}}, "networks", idIoT, "dhcp", "options")
 		}, iot + "/dhcp/options/custom/1/code", CodeDuplicateIdentifier},
 		{"dhcp custom option uses a code Kea manages", func(t *testing.T, d doc) {
-			d.set(t, []any{obj(t, `{"code":6,"value":"a"}`)}, "networks", idIoT, "dhcp", "options", "custom")
+			d.set(t, map[string]any{"custom": []any{obj(t, `{"code":6,"value":"a"}`)}}, "networks", idIoT, "dhcp", "options")
 		}, iot + "/dhcp/options/custom/0/code", CodeReservedOption},
 		{"static dns entry twice", func(t *testing.T, d doc) {
 			d.set(t, []any{obj(t, `{"name":"a.test","addresses":["10.10.0.5"]}`), obj(t, `{"name":"A.test","addresses":["10.10.0.6"]}`)}, "networks", idIoT, "dns", "static_entries")

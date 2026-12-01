@@ -677,6 +677,8 @@ type fakeDHCP struct {
 	mu     sync.Mutex
 	leases []kea.Lease
 	err    error
+	// leasesErr, when set, fails the reads of the leases (Kea's control socket not up yet)
+	leasesErr error
 	// deleted are the calls of DeleteLeases: the subnet and the MAC addresses
 	deleted []fakeDeletion
 	// refuse, when set, is what Test answers for a configuration with this domain option (a server that refuses it)
@@ -729,8 +731,13 @@ func (f *fakeDHCP) setRefuse(domain string) { f.mu.Lock(); f.refuse = domain; f.
 func (f *fakeDHCP) Leases(context.Context) ([]kea.Lease, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.leasesErr != nil {
+		return nil, f.leasesErr
+	}
 	return append([]kea.Lease(nil), f.leases...), nil
 }
+
+func (f *fakeDHCP) setLeasesErr(err error) { f.mu.Lock(); f.leasesErr = err; f.mu.Unlock() }
 
 func (f *fakeDHCP) set(l ...kea.Lease) { f.mu.Lock(); f.leases = l; f.mu.Unlock() }
 

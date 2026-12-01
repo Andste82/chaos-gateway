@@ -37,6 +37,8 @@ type fakeDHCP struct {
 	// testFn, when set, decides what Test answers for a target (instead of testErr)
 	testFn func(*compiler.KeaTarget) error
 	leases []kea.Lease
+	// leasesErr, when set, fails the reads of the leases (Kea's control socket not up, a page that timed out)
+	leasesErr error
 	// deleted records the deletions of leases (DeleteLeases); deleteErr fails them
 	deleted   []deletion
 	deleteErr error
@@ -71,8 +73,13 @@ func (f *fakeDHCP) Apply(_ context.Context, t *compiler.KeaTarget) error {
 func (f *fakeDHCP) Leases(context.Context) ([]kea.Lease, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.leasesErr != nil {
+		return nil, f.leasesErr
+	}
 	return append([]kea.Lease(nil), f.leases...), nil
 }
+
+func (f *fakeDHCP) setLeasesErr(err error) { f.mu.Lock(); f.leasesErr = err; f.mu.Unlock() }
 
 // deletion is a call of DeleteLeases.
 type deletion struct {

@@ -98,13 +98,16 @@ func printExplanation(w io.Writer, ex *model.Explanation, dst, protocol string, 
 	if ex.Source.Network != nil && deref(ex.Source.Network.Name) != "" {
 		detail = append(detail, "network "+deref(ex.Source.Network.Name))
 	}
+	// the source's name in the gateway's DNS, only while the proxy answers it (#166)
+	if ex.Source.Device != nil {
+		if fqdn := resolvingName(ex.Source.Device.Dns); fqdn != "" {
+			detail = append(detail, fqdn)
+		}
+	}
 	if len(detail) > 0 {
 		from += " (" + strings.Join(detail, ", ") + ")"
 	}
-	to := dst
-	if ex.Destination != nil && ex.Destination.Resolved != nil && len(*ex.Destination.Resolved) > 0 {
-		to += " (" + strings.Join(*ex.Destination.Resolved, ", ") + ")"
-	}
+	to := destinationString(ex, dst)
 	tuple := ""
 	if protocol != "" && protocol != "any" {
 		tuple = " " + protocol
@@ -176,6 +179,67 @@ func printExplanation(w io.Writer, ex *model.Explanation, dst, protocol string, 
 			fmt.Fprintln(w, line)
 		}
 	}
+}
+
+// resolvingName is the FQDN of a device's DNS name while the gateway's DNS answers it with the device's address, else "".
+func resolvingName(d *model.DeviceDns) string {
+	if d == nil || d.Status != model.Resolves || d.Fqdn == nil {
+		return ""
+	}
+	return *d.Fqdn
+}
+
+// destinationString is the destination as asked, with what the gateway knows about it: the addresses a hostname
+// resolves to, and the device that owns the address with its DNS name. A name in a zone of the gateway's DNS that has
+// no address there (resolved is an empty list) says so: the gateway answers it itself, nothing goes upstream (#166).
+func destinationString(ex *model.Explanation, dst string) string {
+	d := ex.Destination
+	if d == nil {
+		return dst
+	}
+	var detail []string
+	if d.Resolved != nil {
+		if len(*d.Resolved) == 0 {
+			return dst + " (" + notInZone(ex) + ")"
+		}
+		detail = append(detail, *d.Resolved...)
+	}
+	if dev := d.Device; dev != nil {
+		name := deref(dev.Name)
+		if name == "" {
+			name = dev.Id.String()
+		}
+		detail = append(detail, "device "+name)
+		// the device's name, unless it is what was asked
+		if fqdn := resolvingName(dev.Dns); fqdn != "" && !strings.EqualFold(strings.TrimSuffix(dst, "."), fqdn) {
+			detail = append(detail, fqdn)
+		}
+	}
+	if len(detail) == 0 {
+		return dst
+	}
+	return dst + " (" + strings.Join(detail, ", ") + ")"
+}
+
+// notInZone says why a name in a zone of the gateway has no address: NXDOMAIN, or NODATA for a name that exists without
+// an A record (the zone's own name, a name with names under it). The explanation has no field for the zone; the access
+// reason names it ("<name> is not in the zone <domain> (NXDOMAIN)", "… has no A record (NODATA)").
+func notInZone(ex *model.Explanation) string {
+	reason := deref(ex.Access.Reason)
+	zone := ""
+	if i := strings.Index(reason, "the zone "); i >= 0 {
+		if f := strings.Fields(reason[i+len("the zone "):]); len(f) > 0 {
+			zone = strings.TrimRight(f[0], ".,;:)")
+		}
+	}
+	answer := "NXDOMAIN"
+	if strings.Contains(reason, "NODATA") {
+		answer = "NODATA, no A record"
+	}
+	if zone == "" {
+		return answer + " in the gateway's DNS"
+	}
+	return answer + " in " + zone
 }
 
 // faultRefString names a fault or profile part: its name (else its id), the layer it is on, and what it does.

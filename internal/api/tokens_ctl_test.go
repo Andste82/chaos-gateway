@@ -328,11 +328,12 @@ func TestChaosctlTokenListMarksTheTokenItRunsWithAndRevokeWarnsWhenItRevokesItsO
 	}
 }
 
-// buildChaosctl builds the chaosctl binary, as examples_test.go does.
+// buildChaosctl builds the chaosctl binary, as examples_test.go does. Without VCS stamping: in the privileged container
+// of the level 1 jobs the checkout belongs to another user, and git refuses its status (CI run of PR #176).
 func buildChaosctl(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "chaosctl")
-	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/chaosctl").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "../../cmd/chaosctl").CombinedOutput(); err != nil {
 		t.Fatalf("go build chaosctl: %v\n%s", err, out)
 	}
 	return bin

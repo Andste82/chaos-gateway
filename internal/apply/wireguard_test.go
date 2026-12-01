@@ -216,6 +216,43 @@ func TestChangingAClientSynchronizesWithoutLosingTheOthers(t *testing.T) {
 	}
 }
 
+// #167: a client is a peer by its public key and its keys are stored under its UUID, so a new name is no
+// change of the kernel: no WireGuard operation, no wg syncconf, the session of the peer stays and verify
+// finds the kernel as the target wants it. The device keeps its configuration (the export only gets the
+// new name in its comment line), so the rename needs no new export.
+func TestRenamingAClientLeavesItsTunnelAlone(t *testing.T) {
+	e := newWGEnv(t)
+	e.apply()
+	tg := e.compile()
+	rA := tg.WireGuard[1].Peers[0].PublicKey // wg-lab-hub
+	e.k.Handshake("wg-lab-hub", rA, 1760000000, 1000, 2000)
+	e.k.ClearLog()
+
+	n := (*e.cfg.Networks)[hubID]
+	wg, _ := n.AsWireGuardNetwork()
+	c := (*wg.Clients)[clientA]
+	c.Name = "rB"
+	(*wg.Clients)[clientA] = c
+	_ = n.FromWireGuardNetwork(wg)
+	(*e.cfg.Networks)[hubID] = n
+	// the keys are looked up again, as the engine does at every apply: still the client's (by its UUID)
+	e.provision()
+	res := e.apply()
+	if e.wgOps(res) != 0 || e.syncs() != 0 {
+		t.Errorf("a rename synchronized WireGuard: %d ops, %d syncconf, plan %v", e.wgOps(res), e.syncs(), res.Plan.Summary)
+	}
+	if len(res.Mismatches) != 0 {
+		t.Errorf("verify after the rename: %v", res.Mismatches)
+	}
+	peers := res.After.WireGuard["wg-lab-hub"].Peers
+	if len(peers) != 1 || peers[0].PublicKey != rA || peers[0].LatestHandshake != 1760000000 || peers[0].RxBytes != 1000 {
+		t.Errorf("the renamed client's peer or its session changed: %+v", peers)
+	}
+	if got := e.compile().WireGuard[1].Peers[0].PublicKey; got != rA {
+		t.Errorf("the renamed client has the public key %s, not its old %s", got, rA)
+	}
+}
+
 func TestDisablingAClientRemovesItsPeerAndItsRoutes(t *testing.T) {
 	e := newWGEnv(t)
 	e.apply()

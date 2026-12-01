@@ -4,10 +4,13 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick, ref } from 'vue';
+import { copyText } from '../../lib/clipboard';
 import { noteGatewayDate, resetGatewayClock } from '../../lib/clock';
+import { anyOverlayOpen } from '../../lib/overlays';
 import { useToastStore } from '../../stores/toasts';
 import AccessChip from './AccessChip.vue';
 import AppBanner from './AppBanner.vue';
+import CopyButton, { copiedMs } from './CopyButton.vue';
 import CountdownBanner from './CountdownBanner.vue';
 import DisclosureButton from './DisclosureButton.vue';
 import EmptyState from './EmptyState.vue';
@@ -20,6 +23,9 @@ import StatusDot from './StatusDot.vue';
 import StickyActionBar from './StickyActionBar.vue';
 import SwitchToggle from './SwitchToggle.vue';
 import ToastHost from './ToastHost.vue';
+
+// The copy button's own behaviour is tested here; how lib/clipboard copies is lib/clipboard.test.ts.
+vi.mock('../../lib/clipboard', () => ({ copyText: vi.fn(), selectContents: vi.fn() }));
 
 beforeEach(() => setActivePinia(createPinia()));
 afterEach(() => {
@@ -245,6 +251,32 @@ describe('dialogs', () => {
     expect(open.value).toBe(false);
   });
 
+  // #167: the configuration of a client just added opens by itself only while no dialog or drawer of the page is open
+  it('an open modal dialog or side drawer is counted as open until it closes or is unmounted', async () => {
+    expect(anyOverlayOpen()).toBe(false);
+    const open = ref(false);
+    const dialog = mount(
+      defineComponent(() => () => h(ModalDialog, { title: 'Edit lab-hub', open: open.value, 'onUpdate:open': (v: boolean) => (open.value = v) })),
+      { attachTo: document.body },
+    );
+    expect(anyOverlayOpen()).toBe(false);
+    open.value = true;
+    await nextTick();
+    expect(anyOverlayOpen()).toBe(true);
+    open.value = false;
+    await nextTick();
+    expect(anyOverlayOpen()).toBe(false);
+    const drawer = mount(SideDrawer, { props: { title: 'Preview', open: true }, attachTo: document.body });
+    expect(anyOverlayOpen()).toBe(true);
+    // a dialog torn down with its page while open is not counted any more
+    drawer.unmount();
+    expect(anyOverlayOpen()).toBe(false);
+    open.value = true;
+    await nextTick();
+    dialog.unmount();
+    expect(anyOverlayOpen()).toBe(false);
+  });
+
   it('a side drawer carries its badge ("dry run · nothing changed yet")', async () => {
     mount(SideDrawer, { props: { title: 'Preview', badge: 'dry run · nothing changed yet', open: true }, attachTo: document.body });
     await flushPromises();
@@ -266,5 +298,89 @@ describe('toasts', () => {
     (document.querySelector('[aria-label="Dismiss"]') as HTMLElement).click();
     await flushPromises();
     expect(store.toasts).toHaveLength(0);
+  });
+});
+
+describe('copy button', () => {
+  const copy = vi.mocked(copyText);
+  afterEach(() => copy.mockReset());
+
+  it('reads Copied for two seconds after a copy and says so to screen readers', async () => {
+    vi.useFakeTimers();
+    copy.mockResolvedValue(true);
+    const w = mount(CopyButton, { props: { text: '[Interface]\n' }, attachTo: document.body });
+    const button = w.get('button');
+    const status = w.get('[role="status"]');
+    expect(button.text()).toBe('Copy to clipboard');
+    expect(status.attributes('aria-live')).toBe('polite');
+    expect(status.text()).toBe('');
+    await button.trigger('click');
+    await flushPromises();
+    expect(copy).toHaveBeenCalledWith('[Interface]\n', null);
+    expect(button.text()).toBe('Copied');
+    expect(status.text()).toBe('Copied to the clipboard');
+    // the live region stands beside the button, so the button's name is its label alone
+    expect(button.element.contains(status.element)).toBe(false);
+    expect(w.emitted('copied')).toHaveLength(1);
+    vi.advanceTimersByTime(copiedMs - 1);
+    await nextTick();
+    expect(button.text()).toBe('Copied');
+    vi.advanceTimersByTime(1);
+    await nextTick();
+    expect(button.text()).toBe('Copy to clipboard');
+    expect(status.text()).toBe('');
+  });
+
+  it('emits failed and stays Copy to clipboard when the copy fails', async () => {
+    copy.mockResolvedValue(false);
+    const w = mount(CopyButton, { props: { text: 'x' } });
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.emitted('failed')).toHaveLength(1);
+    expect(w.emitted('copied')).toBeUndefined();
+    expect(w.get('button').text()).toBe('Copy to clipboard');
+  });
+
+  it('a copy button unmounted while it says Copied leaves no timer', async () => {
+    vi.useFakeTimers();
+    copy.mockResolvedValue(true);
+    const w = mount(CopyButton, { props: { text: 'x' } });
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.get('button').text()).toBe('Copied');
+    expect(vi.getTimerCount()).toBe(1);
+    w.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('a new text ends Copied: it belonged to the text copied before', async () => {
+    copy.mockResolvedValue(true);
+    const w = mount(CopyButton, { props: { text: 'a' } });
+    await w.get('button').trigger('click');
+    await flushPromises();
+    expect(w.get('button').text()).toBe('Copied');
+    await w.setProps({ text: 'b' });
+    expect(w.get('button').text()).toBe('Copy to clipboard');
+  });
+
+  it('calls copyText within the click, before anything is awaited, with the dialog it stands in', () => {
+    copy.mockResolvedValue(true);
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    document.body.appendChild(dialog);
+    const w = mount(CopyButton, { props: { text: 'conf' }, attachTo: dialog });
+    // no await, no flushPromises: the fallback of copyText needs the click's user activation
+    (w.get('button').element as HTMLButtonElement).click();
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(copy).toHaveBeenCalledWith('conf', dialog);
+  });
+
+  it('is disabled without a text, and its attributes go to the button', () => {
+    const w = mount(CopyButton, { props: { disabled: false }, attrs: { 'data-testid': 'copy' } });
+    expect(w.get('button').attributes('disabled')).toBeDefined();
+    expect(w.get('button').attributes('data-testid')).toBe('copy');
+    const off = mount(CopyButton, { props: { text: 'x', disabled: true, label: 'Copy the snippet' } });
+    expect(off.get('button').attributes('disabled')).toBeDefined();
+    expect(off.get('button').text()).toBe('Copy the snippet');
   });
 });

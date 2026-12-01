@@ -166,6 +166,31 @@ test('probes: the form checks the name and the network under their fields before
   await expect(dialog.getByRole('option', { name: /lab-hub/ })).toHaveCount(0);
 });
 
+// #167: a client renamed in the draft has its new name only there (the device views still have the old one until the
+// apply); a probe of the same draft must not take it, the gateway would refuse the revision.
+test('probes: the name a WireGuard client gets in the draft is taken for a probe', async ({ page }) => {
+  const gw = withProbes(withNetworks(MockGateway.sample()));
+  await gw.install(page);
+  await page.goto('/networks');
+  await page.getByTestId('network-card').filter({ hasText: 'lab-hub' }).click();
+  await page.getByRole('button', { name: 'Rename rA', exact: true }).click();
+  const rename = page.getByRole('dialog', { name: 'Rename rA' });
+  await rename.getByLabel('Name').fill('rC');
+  await rename.getByRole('button', { name: 'Rename', exact: true }).click();
+  await expect(rename).toBeHidden();
+  await expect(page.getByTestId('unapplied-bar')).toHaveText(/1 change in 1 WireGuard client/);
+
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Diagnostics' }).click();
+  await page.getByTestId('probe-add').click();
+  const dialog = page.getByRole('dialog', { name: 'Add probe' });
+  await dialog.getByLabel('Network').selectOption({ label: 'IoT (10.10.0.0/24)' });
+  await dialog.getByLabel('Name').fill('RC');
+  await dialog.getByRole('button', { name: 'Preview & apply' }).click();
+  await expect(dialog.getByText('RC is already the name of a device, a WireGuard client or a probe.')).toBeVisible();
+  await dialog.getByLabel('Name').fill('probe-b');
+  await expect(dialog.getByText('is already the name of')).toHaveCount(0);
+});
+
 test("probes: a probe the gateway refuses is shown at its field, and Fix opens it again with the gateway's message", async ({ page }) => {
   const gw = await open(page);
   gw.rejectRevision = (patch) => {

@@ -127,6 +127,45 @@ test("a client's keys rotated while another revision changes it: their field sta
   expect((gw.config.networks![HUB] as WireGuardNetwork).clients![CLIENT_RA]!.keepalive).toBe('5s');
 });
 
+// #167: the rename dialog keeps the revision it opened on, like the rotation: the name is the one field of the edit,
+// the field the other revision changed stays theirs.
+test('a client renamed while another revision changes it: their field stays', async ({ page }) => {
+  const gw = withNetworks(MockGateway.sample());
+  await gw.install(page);
+  await page.goto(`/networks/${HUB}`);
+  const rA = page.getByTestId('client-row').filter({ hasText: 'rA' });
+  await rA.getByRole('button', { name: 'Rename rA' }).click();
+  const d = page.getByRole('dialog', { name: 'Rename rA' });
+  await expect(d).toBeVisible();
+  await appliedMeanwhile(page, gw, { networks: { [HUB]: { clients: { [CLIENT_RA]: { keepalive: '5s' } } } } });
+  await d.getByLabel('Name').fill('rB');
+  await d.getByRole('button', { name: 'Rename', exact: true }).click();
+  const req = await reapplied(page, gw);
+  expect((req.body as { networks: unknown }).networks).toEqual({ [HUB]: { clients: { [CLIENT_RA]: { name: 'rB' } } } });
+  await page.getByRole('button', { name: 'Apply revision 44' }).click();
+  await expect(page.getByTestId('client-row').getByRole('button', { name: 'Configuration and QR code of rB' })).toBeVisible();
+  expect((gw.config.networks![HUB] as WireGuardNetwork).clients![CLIENT_RA]).toMatchObject({ name: 'rB', keepalive: '5s' });
+});
+
+// #167: the reapply brings a client another revision deleted back whole, so it is new to the gateway again
+// (perhaps with a new key): its configuration opens after the apply, as for a client added in the dialog.
+test('a client disabled here and deleted by another revision comes back with the reapply, and its configuration opens after the apply', async ({ page }) => {
+  const gw = withNetworks(MockGateway.sample());
+  await gw.install(page);
+  await page.goto(`/networks/${HUB}`);
+  const rA = page.getByTestId('client-row').filter({ hasText: 'rA' });
+  await rA.getByRole('button', { name: 'Disable rA' }).click();
+  await appliedMeanwhile(page, gw, { networks: { [HUB]: { clients: { [CLIENT_RA]: null } } } });
+  const req = await reapplied(page, gw);
+  expect((req.body as { networks: unknown }).networks).toEqual({
+    [HUB]: { clients: { [CLIENT_RA]: { name: 'rA', address: '10.99.0.2', client_networks: ['10.50.0.0/24'], keepalive: '1s', key: { mode: 'generated', preshared_key: true }, enabled: false } } },
+  });
+  await page.getByRole('button', { name: 'Apply revision 44' }).click();
+  const config = page.getByRole('dialog', { name: 'Configuration of rA' });
+  await expect(config.getByRole('img', { name: 'QR code of the configuration of rA' })).toBeVisible();
+  expect(gw.requestsTo('GET', `/networks/${HUB}/clients/${CLIENT_RA}/export`)).toHaveLength(1);
+});
+
 test('a probe removed while another revision is applied: the first removal meets the concurrent-change dialog (P6-AUDIT-42)', async ({ page }) => {
   const gw = withProbes(withNetworks(MockGateway.sample()));
   await gw.install(page);

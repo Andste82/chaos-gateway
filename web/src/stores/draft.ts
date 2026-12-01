@@ -596,6 +596,17 @@ export const useDraftStore = defineStore('draft', () => {
     return out;
   }
 
+  /**
+   * The clients the draft adds to the gateway's configuration, in the order they came into the draft: a
+   * client the base revision's hub does not have (a new one, or one another revision deleted that the
+   * reapply brought back whole). Their configuration opens after the apply (#167).
+   */
+  function newClients(): { network: string; id: string }[] {
+    return Object.entries(clients.value)
+      .filter(([id, e]) => e.client !== null && clientsIn(baseConfig.value, e.network)[id] === undefined)
+      .map(([id, e]) => ({ network: e.network, id }));
+  }
+
   function setClient(network: string, id: string, client: WireGuardClient | null) {
     clearServerErrors(id);
     const before = clientsIn(baseConfig.value, network)[id];
@@ -1407,6 +1418,7 @@ export const useDraftStore = defineStore('draft', () => {
     effectiveProfiles,
     effectiveMatrix,
     effectiveClients,
+    newClients,
     effectiveNetworks,
     effectiveRouting,
     effectiveForwards,

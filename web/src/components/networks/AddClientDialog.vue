@@ -7,7 +7,9 @@
 // a hub with the role management makes the change lockout-relevant, so the apply waits for confirmation.
 // A client of the draft the gateway refused, or a new one not applied yet, opens again in this dialog
 // (`fix`): its fields as they were, the gateway's messages under the fields they are about until the
-// form is changed.
+// form is changed. Once the apply has added the client, its configuration opens by itself (#167: the
+// drawer hands the client to the added-clients store, the client list opens it when the gateway lists it,
+// on a management hub after the confirmation).
 import { computed, ref, useId, watch } from 'vue';
 import { errorMessage } from '../../api/fetcher';
 import { getActiveRevision } from '../../api/generated/hooks/revisions/revisions';
@@ -17,6 +19,7 @@ import { domainLabels, draftDevices } from '../../lib/deviceForm';
 import { networkDomain } from '../../lib/dnsName';
 import { newId } from '../../lib/ids';
 import {
+  baseConfigNames,
   clientFieldOf,
   clientFormErrors,
   clientFromForm,
@@ -25,6 +28,7 @@ import {
   nextFreeAddress,
   reachChoices as networkReachChoices,
   subnetText,
+  takenClientNames,
   type ClientField,
   type ClientForm,
 } from '../../lib/networks';
@@ -78,15 +82,23 @@ watch(open, (o) => {
   error.value = '';
 });
 
-const takenNames = computed(() => {
-  const out = (devices.data.value ?? []).map((d) => d.name.toLowerCase());
-  for (const n of props.networks) {
-    if (n.config.type !== 'wireguard') continue;
-    for (const [id, c] of Object.entries(draft.effectiveClients(n.id))) if (id !== props.fix) out.push(c.name.toLowerCase());
-  }
-  for (const c of props.clients) if (c.id !== props.fix) out.push(c.config.name.toLowerCase());
-  return out;
-});
+/**
+ * The names taken in the configuration the draft would make (#167, as the rename dialog checks them): a name another
+ * client or a configured device gives up in the same draft is free, as it is for the gateway.
+ */
+const takenNames = computed(() =>
+  takenClientNames({
+    deviceViews: devices.data.value ?? [],
+    devices: draftDevices(draft.baseConfig?.devices, draft.devices),
+    probes: draft.effectiveProbes,
+    hubs: Object.entries(draft.effectiveNetworks)
+      .filter(([, n]) => n.type === 'wireguard')
+      .map(([id]) => id),
+    clientsOf: (hub) => draft.effectiveClients(hub),
+    self: props.fix,
+    base: baseConfigNames(draft.baseConfig),
+  }),
+);
 /** The hub's DNS domain as the draft has it (#166): a client's name is its DNS name there. */
 const domain = computed(() => networkDomain(draft.effectiveNetworks[props.hub.id] ?? props.hub.config));
 /** The DNS labels the devices and the other clients have in that domain: the gateway refuses a second one. */
@@ -276,8 +288,10 @@ function toggleReach(key: string, on: boolean) {
         <div class="mb-1 text-xs text-text-3">What changes</div>
         Client <strong>{{ form.name || '…' }}</strong> is added to {{ wg.name }} with the tunnel address
         <span class="mono">{{ form.address || '…' }}</span> in a new revision based on revision {{ draft.base ?? state.data.value?.active_revision }}. After the apply,
-        its configuration and QR code are in the client list.
-        <span v-if="management" class="mt-1 block text-fault-text">{{ wg.name }} is a management network: the apply waits for your confirmation, and the client is listed once it is confirmed.</span>
+        its configuration opens here: QR code, download and copy.
+        <span v-if="management" class="mt-1 block text-fault-text"
+          >{{ wg.name }} is a management network: the apply waits for your confirmation, and its configuration opens once it is confirmed.</span
+        >
       </div>
       <p v-if="server.general.length" class="field-error" role="alert" data-testid="add-client-refused">The gateway refused the client: {{ server.general.join(' ') }}</p>
       <p v-if="pendingConfirm" class="m-0 text-sm text-fault-text">Another revision waits for confirmation; add the client after it is resolved.</p>

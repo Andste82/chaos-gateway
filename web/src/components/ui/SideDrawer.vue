@@ -4,12 +4,15 @@
 // close the focus back on the control that opened it, or on the page's heading when that is gone.
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui';
 import { useFocusReturn } from '../../lib/focus';
+import { trackOverlay } from '../../lib/overlays';
 import AppIcon from './AppIcon.vue';
 
 /** `busy`: an action runs that must finish here; the drawer cannot be closed until it has. */
 defineProps<{ title: string; badge?: string; description?: string; busy?: boolean }>();
 const open = defineModel<boolean>('open', { required: true });
 const focus = useFocusReturn();
+// counted as open, for a dialog that opens by itself and waits until none is (lib/overlays.ts)
+trackOverlay(() => open.value);
 </script>
 
 <template>

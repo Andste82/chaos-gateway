@@ -5,6 +5,7 @@ import App from './App.vue';
 import { ApiError, onReachable, onUnauthorized, onUnavailable, onUnreachable } from './api/fetcher';
 import { getSetup } from './api/generated/hooks/system/system';
 import { createAppRouter } from './router';
+import { useAddedClientsStore } from './stores/addedClients';
 import { useConnectionStore } from './stores/connection';
 import { useDraftStore } from './stores/draft';
 import { onLoggedOut, useSessionStore } from './stores/session';
@@ -31,10 +32,13 @@ onReachable(() => connection.answered());
 onUnreachable(() => connection.unreachable());
 // a logout leaves nothing of the session in the page: the server data it read and the draft it edited
 // (Phase 3 audit). An export-once WireGuard configuration not yet shown stays (ClientConfigDialog): it is
-// the only copy of the client's key, for the same admin's next login.
+// the only copy of the client's key, for the same admin's next login. The clients whose configuration
+// was to open after the apply (#167) go: that opening is the export, which the next session must not take
+// unasked; the client is in its hub's list, and nothing was exported yet.
 onLoggedOut(() => {
   queryClient.clear();
   useDraftStore(pinia).forget();
+  useAddedClientsStore(pinia).forget();
 });
 onUnauthorized(() => {
   const session = useSessionStore(pinia);

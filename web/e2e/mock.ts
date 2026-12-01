@@ -616,7 +616,7 @@ export class MockGateway {
   ruleViews: Record<string, Partial<AccessRuleView>> = {};
   faultViews: Record<string, Partial<FaultView>> = {};
   systemRuleCounters = { packets: 4812, bytes: 38_000_000, epoch: 1, last_match: new Date().toISOString() };
-  /** The next POST /revisions is refused with 422 and these errors (or those made from its merge patch). */
+  /** The next POST /revisions is refused with 422 and these errors (or those made from its merge patch); 409 name_taken when one is a duplicate_name, as the gateway does. */
   rejectRevision?: ValidationError[] | ((patch: unknown) => ValidationError[]);
   /** POST /revisions answers only after this settles (a candidate that takes its time). */
   revisionGate?: Promise<void>;
@@ -1191,6 +1191,9 @@ export class MockGateway {
       if (this.rejectRevision || dangling.length) {
         const errors = this.rejectRevision ? (typeof this.rejectRevision === 'function' ? this.rejectRevision(body) : this.rejectRevision) : dangling;
         this.rejectRevision = undefined;
+        // like the gateway (internal/api/problem.go): a duplicate name among the problems makes it 409 name_taken, with all of them
+        const dup = errors.find((e) => e.code === 'duplicate_name');
+        if (dup) return json(409, { type: 'about:blank', title: 'Name taken', status: 409, code: 'name_taken', detail: dup.message, errors });
         return json(422, { type: 'about:blank', title: 'validation_failed', status: 422, code: 'validation_failed', detail: `the configuration is not valid (${errors.length} problems)`, errors });
       }
       const rev: Revision = {
@@ -1265,15 +1268,7 @@ export class MockGateway {
     const confirm = /^\/revisions\/(\d+)\/confirm$/.exec(path);
     if (confirm) {
       if (this.state.pending_confirm?.revision !== Number(confirm[1])) return problem(409, 'not_a_candidate', `revision ${confirm[1]} does not wait for confirmation`);
-      const { pending_confirm: _done, ...rest } = this.state;
-      this.state = { ...rest, last_known_good: Number(confirm[1]) };
-      if (this.pending) {
-        this.config = this.pending.config;
-        this.activeBy = { type: 'user', id: 'admin', name: 'admin' };
-        this.noteApplied(this.pending.revision, this.activeBy);
-        this.state = { ...this.state, active_revision: this.pending.revision, generation: this.state.generation + 1 };
-        this.pending = undefined;
-      }
+      this.confirmPending();
       return json(200, { id: Number(confirm[1]), status: 'active', schema_version: 1, created_at: new Date().toISOString(), created_by: { type: 'user', id: 'admin' } });
     }
     return problem(404, 'not_found', `the mock has no ${method} ${path}`);
@@ -1772,7 +1767,8 @@ export class MockGateway {
   }
 
   /**
-   * The wg-quick configuration the gateway would export for a client (keys made up, stable per client). Its DNS
+   * The wg-quick configuration the gateway would export for a client (keys made up, stable per client id, so a rename
+   * keeps them, as the gateway's are stored under the client's id), after a comment line with its name. Its DNS
    * line follows the gateway (#166): a hub with a domain gives a client without a mode or with `gateway` the hub
    * and the domain; without a domain only `gateway` gets the hub; `custom` its servers; `none` nothing.
    */
@@ -1795,6 +1791,8 @@ export class MockGateway {
     const priv = c.private_key_stored ? key(`private ${c.id}`) : '<PRIVATE_KEY>';
     const allowed = [hub.address.replace(/\.\d+\//, '.0/'), ...(c.config.reachable ?? []).map((r: NonNullable<WireGuardClient['reachable']>[number]) => (r.uplink ? '0.0.0.0/0' : (this.config.networks?.[r.network ?? ''] as { address?: string } | undefined)?.address?.replace(/\.\d+\//, '.0/') ?? ''))];
     return [
+      // the comment line names the client (#167: it is the one line a rename changes)
+      `# Chaos Gateway: ${c.config.name} on ${hub.name}`,
       '[Interface]',
       `PrivateKey = ${priv}`,
       `Address = ${c.config.address}/32`,
@@ -1818,6 +1816,24 @@ export class MockGateway {
       const after = (p!.networks![id] ?? {}) as { role?: string };
       return before?.role === 'management' || after.role === 'management';
     });
+  }
+
+  /**
+   * The revision that waits for confirmation is confirmed (by POST …/confirm, or by another tab or a script
+   * through the API): it becomes the active one. Returns the event the gateway would send.
+   */
+  confirmPending(): Omit<GatewayEvent, 'id' | 'time'> {
+    const rev = this.state.pending_confirm?.revision ?? this.pending?.revision ?? this.state.active_revision;
+    const { pending_confirm: _done, ...rest } = this.state;
+    this.state = { ...rest, last_known_good: rev };
+    if (this.pending) {
+      this.config = this.pending.config;
+      this.activeBy = { type: 'user', id: 'admin', name: 'admin' };
+      this.noteApplied(this.pending.revision, this.activeBy);
+      this.state = { ...this.state, active_revision: this.pending.revision, generation: this.state.generation + 1 };
+      this.pending = undefined;
+    }
+    return { type: 'revision_confirmed', message: `revision ${rev} confirmed`, data: { revision: rev } };
   }
 
   /**

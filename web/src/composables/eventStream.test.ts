@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/vue-query';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useAddedClientsStore } from '../stores/addedClients';
 import { useConnectionStore } from '../stores/connection';
 import { useEventStore } from '../stores/events';
 import { useToastStore } from '../stores/toasts';
@@ -127,6 +128,19 @@ describe('the event stream', () => {
       ['error', 'Revision 43 rolled back'],
     ]);
     expect(t[1]?.detail).toMatch(/not confirmed in time/);
+  });
+
+  // #167: their configuration does not open after the rollback
+  it('a rollback event drops the clients its revision added', () => {
+    const { es } = setup();
+    const added = useAddedClientsStore();
+    added.applied({ revision: 42, status: 'active' }, [{ network: 'hub', id: 'rC' }], () => true);
+    added.applied({ revision: 43, status: 'pending_confirm' }, [{ network: 'admin', id: 'laptop' }], () => true);
+    es.send('revision_rolled_back', { data: { revision: 43, reason: 'confirmation timeout', restored: 42 } });
+    expect(added.awaiting.map((e) => e.id)).toEqual(['rC']);
+    // one without a revision drops nothing
+    es.send('revision_rolled_back', { data: { reason: 'requested' } });
+    expect(added.awaiting.map((e) => e.id)).toEqual(['rC']);
   });
 
   it('reads the captures and their storage again when a capture starts or ends and when the disk runs low', () => {

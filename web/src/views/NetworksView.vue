@@ -325,7 +325,8 @@ watch(unknownNetwork, async (unknown) => {
     />
     <LeasesCard v-if="selected?.config.type === 'lan' && selected.status.state !== 'pending'" :network="selected" />
     <ReservationsCard v-if="selected?.config.type === 'lan' && marks[selected.id] !== 'DELETED'" :network="selected" />
-    <ClientsCard v-if="hub" :network="hub" />
+    <!-- keyed by the hub: the dialogs of one hub's clients do not carry over to another, and its configuration opening (#167) watches that hub's list -->
+    <ClientsCard v-if="hub" :key="hub.id" :network="hub" />
   </template>
   <NetworkDialog v-model:open="formOpen" :network="editing" @saved="saved" />
   <ForwardDialog v-model:open="forwardOpen" :forward="forwardEditing" :entry="forwardEntry" :device="forwardDevice" :two-port="twoPort" />

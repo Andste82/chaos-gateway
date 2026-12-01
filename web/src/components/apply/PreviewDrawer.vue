@@ -4,9 +4,12 @@
 // gateway's dry run says what changes in domain terms (rule, field, old → new) and, expandable, in
 // Linux terms (nftables, tc, routes, … and the verify step); nothing changes until "Apply revision
 // N". Back to editing discards the candidate. A base that is not active any more opens the
-// concurrent-change dialog; a refused candidate (422) lists the problems and marks the objects; a
+// concurrent-change dialog; a refused candidate (422, or 409 name_taken, which the gateway sends with the
+// same list of problems when one of them is a duplicate name) lists the problems and marks the objects; a
 // failed apply shows the failing step and the revision the gateway restored. The port forwards after
 // the change are listed with the note that faults do not apply to forwarded connections (M35a, M35b).
+// A successful apply hands the WireGuard clients it adds to the added-clients store, so their
+// configuration opens in the hub's client list (#167); a refused or failed one hands over nothing.
 import { useQueryClient } from '@tanstack/vue-query';
 import { computed, ref, useId, watch } from 'vue';
 import { ApiError, errorMessage } from '../../api/fetcher';
@@ -15,6 +18,7 @@ import { getState } from '../../api/generated/hooks/system/system';
 import type { ApplyResult, Preview } from '../../api/generated/model';
 import { useGatewayState, useNames } from '../../composables/gateway';
 import { entryLabels, forwardTitle } from '../../lib/forwards';
+import { useAddedClientsStore } from '../../stores/addedClients';
 import { useApiPanelStore, type ApiCall } from '../../stores/apiPanel';
 import { useConnectionStore } from '../../stores/connection';
 import { useDraftStore } from '../../stores/draft';
@@ -30,6 +34,7 @@ const connection = useConnectionStore();
 const queryClient = useQueryClient();
 const toasts = useToastStore();
 const apiPanel = useApiPanelStore();
+const addedClients = useAddedClientsStore();
 const { names } = useNames();
 
 const phase = ref<Phase>('creating');
@@ -164,7 +169,9 @@ async function prepare() {
       draft.conflict = { base };
       return;
     }
-    if (e instanceof ApiError && e.status === 422) {
+    // a duplicate name (a rename or a new client whose name another revision took meanwhile, #167) is 409 name_taken,
+    // with every problem of the candidate in errors[] as for a 422: the objects are marked the same way
+    if (e instanceof ApiError && (e.status === 422 || (e.code === 'name_taken' && !!e.problem?.errors?.length))) {
       const errs = e.problem?.errors ?? [];
       draft.setServerErrors(errs);
       problems.value = errs.length ? errs.map((x) => ({ where: where(x.path), message: messageOf(x) })) : [{ where: 'configuration', message: e.message }];
@@ -200,12 +207,21 @@ async function apply() {
   const applyCall: ApiCall = { method: 'POST', path: `/revisions/${id}/apply${force.value ? '?force=true' : ''}`, note: 'apply: validate → apply → verify' };
   try {
     const res = await applyRevision(id, params);
+    // the clients this revision adds, and every client of the configuration it applies, taken before the
+    // draft is discarded: their configuration opens in the hub's client list (#167)
+    const added = draft.newClients();
+    const hubs = Object.entries(draft.effectiveNetworks)
+      .filter(([, n]) => n.type === 'wireguard')
+      .map(([hub]) => hub);
+    const inConfig = new Set(hubs.flatMap((hub) => Object.keys(draft.effectiveClients(hub)).map((c) => `${hub}/${c}`)));
     apiPanel.record(`Preview & apply revision ${res.revision}`, [...calls, applyCall]);
     toasts.push(
       'success',
       appliedTitle(res),
       res.status === 'pending_confirm' ? 'Confirm it in the banner before the time runs out, or the gateway rolls back.' : draft.summary(names.value) + '.',
     );
+    // also an apply that adds no client: it drops the clients of earlier applies its configuration does not have
+    addedClients.applied(res, added, (hub, c) => inConfig.has(`${hub}/${c}`));
     candidate.value = undefined;
     draft.discard();
     // edits made while it waits for confirmation move onto it once it is confirmed

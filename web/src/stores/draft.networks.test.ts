@@ -189,4 +189,50 @@ describe('the networks and the routing in the draft (P3-M14-01)', () => {
     d.rebase(revision(45, theirs));
     expect(d.clients[RA]).toEqual({ network: HUB, client: { name: 'rA', address: '10.99.0.2', enabled: false } });
   });
+
+  // #167: a rename is the name alone in the merge patch; every other field of the client (here also the ones the UI does
+  // not show) stays as the configuration has it, and the same name again is no change
+  it('a rename of a client of the gateway is a change of its name alone: the merge patch is {name}, the change reads name: rA → rB, renaming back leaves no change', () => {
+    const d = useDraftStore();
+    const cfg = config();
+    const ra = { name: 'rA', address: '10.99.0.2', description: 'the lab laptop', labels: { owner: 'qa' }, key: { mode: 'generated' as const, generation: 3, export_once: true } };
+    (cfg.networks[HUB] as { clients: Record<string, unknown> }).clients = { [RA]: ra };
+    d.track(revision(42, cfg));
+    d.setClient(HUB, RA, { ...d.effectiveClients(HUB)[RA]!, name: 'rB' });
+    expect(d.patch()).toEqual({ networks: { [HUB]: { clients: { [RA]: { name: 'rB' } } } } });
+    expect(d.changes(names)).toEqual([{ kind: 'client', id: RA, name: 'rB', field: 'name', from: 'rA', to: 'rB' }]);
+    expect(d.summary()).toBe('1 change in 1 WireGuard client');
+    expect(d.newClients()).toEqual([]);
+    d.setClient(HUB, RA, { ...d.effectiveClients(HUB)[RA]!, name: 'rA' });
+    expect(d.dirty).toBe(false);
+  });
+
+  // #167: their configuration opens after the apply
+  it('newClients lists the clients the draft adds, not the ones it changes or deletes', () => {
+    const RD = 'c1000000-0000-4000-8000-000000000004';
+    const d = useDraftStore();
+    d.track(revision(42));
+    d.setClient(HUB, RD, { name: 'rD', address: '10.99.0.4' });
+    d.setClient(HUB, RA, { name: 'rA', address: '10.99.0.2', enabled: false });
+    d.setClient(HUB, RC, { name: 'rC', address: '10.99.0.3' });
+    // edited again: it keeps its place
+    d.setClient(HUB, RD, { name: 'rD2', address: '10.99.0.4' });
+    expect(d.newClients()).toEqual([
+      { network: HUB, id: RD },
+      { network: HUB, id: RC },
+    ]);
+    d.setClient(HUB, RA, null);
+    d.setClient(HUB, RC, null);
+    expect(d.newClients()).toEqual([{ network: HUB, id: RD }]);
+
+    // a client another revision deleted that the reapply brings back is new to the gateway again
+    d.discard();
+    d.track(revision(43));
+    d.setClient(HUB, RA, { name: 'rA', address: '10.99.0.2', enabled: false });
+    expect(d.newClients()).toEqual([]);
+    const theirs: Configuration = config();
+    delete (theirs.networks![HUB] as { clients?: object }).clients;
+    d.rebase(revision(44, theirs));
+    expect(d.newClients()).toEqual([{ network: HUB, id: RA }]);
+  });
 });

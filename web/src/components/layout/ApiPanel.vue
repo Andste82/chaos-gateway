@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The `</> API` panel (plan §2.17: "every UI action has an API equivalent, and the UI can show it"):
 // what the open dialog would send, else the requests of the last action on this screen ("the same
-// action from a test"), else what the screen reads, as HTTP or as curl with an API token.
+// action from a test"), else what the screen reads, as HTTP or as curl with an API token. The hint
+// links to the API tokens page (#169), where such a token is made.
 import { computed, ref } from 'vue';
 import { curlOf, httpOf, useApiPanelStore } from '../../stores/apiPanel';
 import SegmentedControl from '../ui/SegmentedControl.vue';
@@ -27,8 +28,8 @@ const heading = computed(() => (store.draft ? 'This dialog' : store.last ? 'Last
     </div>
     <template v-if="shown">
       <p class="m-0 text-[13px] text-text-2">
-        {{ heading }}: {{ shown.title }}. Authenticate with an API token (<span class="mono">Authorization: Bearer …</span>; create one with
-        <span class="mono">POST /api/v1/auth/tokens</span>).
+        {{ heading }}: {{ shown.title }}. Authenticate with an API token (<span class="mono">Authorization: Bearer …</span>); make one on the
+        <RouterLink to="/tokens" class="text-text underline" data-testid="api-panel-tokens">API tokens</RouterLink> page.
       </p>
       <div v-for="(c, i) in shown.calls" :key="i" class="flex flex-col gap-1">
         <span v-if="c.note" class="text-xs text-text-3">{{ c.note }}</span>

@@ -8,12 +8,14 @@
 // it has, neither by Escape nor by a click outside nor by the X (the SideDrawer's `busy`, P6-AUDIT-41).
 // `returnFocus`: a selector of the element that takes the focus on close instead of the opener, for a
 // dialog that opened by itself (#167: the configuration of a client just added goes back to its row).
+// `stayOnOutsideClick`: a click outside does not close the dialog, while Escape and the X still do, for a
+// dialog that shows what cannot be shown again (#169: an API token's value).
 import { DialogClose, DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui';
 import { useFocusReturn } from '../../lib/focus';
 import { trackOverlay } from '../../lib/overlays';
 import AppIcon from './AppIcon.vue';
 
-const props = defineProps<{ title: string; description?: string; width?: string; busy?: boolean; returnFocus?: string }>();
+const props = defineProps<{ title: string; description?: string; width?: string; busy?: boolean; returnFocus?: string; stayOnOutsideClick?: boolean }>();
 const open = defineModel<boolean>('open', { required: true });
 const focus = useFocusReturn(() => props.returnFocus);
 // counted as open, for a dialog that opens by itself and waits until none is (lib/overlays.ts)
@@ -28,8 +30,8 @@ trackOverlay(() => open.value);
         class="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-48px)] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 overflow-auto rounded-[10px] border border-border-strong bg-surface p-6 text-text shadow-2xl has-[.dialog-actions]:pb-0"
         :style="{ width: width ?? '520px', maxWidth: 'calc(100vw - 32px)' }"
         @escape-key-down="(e: Event) => busy && e.preventDefault()"
-        @pointer-down-outside="(e: Event) => busy && e.preventDefault()"
-        @interact-outside="(e: Event) => busy && e.preventDefault()"
+        @pointer-down-outside="(e: Event) => (busy || stayOnOutsideClick) && e.preventDefault()"
+        @interact-outside="(e: Event) => (busy || stayOnOutsideClick) && e.preventDefault()"
         @open-auto-focus="focus.onOpen"
         @close-auto-focus="focus.onClose"
       >

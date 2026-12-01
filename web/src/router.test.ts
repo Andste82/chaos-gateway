@@ -24,6 +24,7 @@ vi.mock('./views/RunView.vue', () => ({ default: { name: 'PageStub', render: () 
 vi.mock('./views/NetworksView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 vi.mock('./views/RoutingView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 vi.mock('./views/LinuxStateView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
+vi.mock('./views/TokensView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 vi.mock('./views/NotFoundView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 
 function respond(status: number, body: unknown): Response {
@@ -108,6 +109,20 @@ describe('the router', () => {
     expect(r.currentRoute.value.query).toEqual({ device: 'd1', forwarded: '1' });
     await r.push('/activity');
     expect(r.currentRoute.value.name).toBe('not-found');
+  });
+
+  it('/tokens resolves to the API tokens page when authenticated and to the login without a session (issue #169)', async () => {
+    gateway(true, true);
+    const r = createAppRouter();
+    await r.push('/tokens');
+    expect(r.currentRoute.value.name).toBe('tokens');
+
+    setActivePinia(createPinia());
+    gateway(true, false);
+    const anonymous = createAppRouter();
+    await anonymous.push('/tokens');
+    expect(anonymous.currentRoute.value.name).toBe('login');
+    expect(anonymous.currentRoute.value.query.next).toBe('/tokens');
   });
 
   it('stubs every page (a new page needs its vi.mock above, or these tests load it for real)', async () => {

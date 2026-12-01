@@ -189,19 +189,21 @@ jobs:
           retention-days: 90
           if-no-files-found: warn
 
-  # The browser flows of M12, M13 and M14 against the real stack (plan §5 M12, M13 and M14 Tests):
+  # The browser flows of M12, M13, M14 and #169 against the real stack (plan §5 M12, M13 and M14 Tests):
   # the gateway runs on the real executor in the namespace testbed and serves the built web app, and
   # Chromium walks through the setup wizard until the device list shows a discovered device (M12,
   # TestFirstStartInTheBrowserUntilADiscoveredDevice), creates a fault in the UI whose effect is
   # then measured on the wire (M13, TestAFaultCreatedInTheBrowserTakesEffectOnTheWire), and creates
   # a WireGuard client in the UI, scans its QR code, brings its tunnel up and sees an unconfirmed
-  # change rolled back (M14, TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel); `-run
-  # InTheBrowser` selects all three, and `-expect-pass` fails the job unless each of the three
-  # passed (a renamed flow or a lost build tag must not leave the job green with no flow run; the
-  # runner also fails a run in which no test ran at all). The 45 minutes leave room for the three
-  # flows (the M14 flow waits out a 90 s commit-confirm window; under software emulation in the VM
-  # it alone took 18 minutes); CI run 38447039664 ran the three flows within them (closed open item
-  # P3-M14-04). Level 1 (a privileged container) like the job above; the tag browser keeps the
+  # change rolled back (M14, TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel), and makes
+  # an API token on the API tokens page, runs the dialog's export line with the real chaosctl and
+  # revokes it in the UI (#169, TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked,
+  # no namespaces, seconds); `-run InTheBrowser` selects all four, and `-expect-pass` fails the job
+  # unless each of the four passed (a renamed flow or a lost build tag must not leave the job green
+  # with no flow run; the runner also fails a run in which no test ran at all). The 45 minutes leave
+  # room for the three testbed flows (the M14 flow waits out a 90 s commit-confirm window; under
+  # software emulation in the VM it alone took 18 minutes); CI run 38447039664 ran the three flows
+  # within them (closed open item P3-M14-04). Level 1 (a privileged container) like the job above; the tag browser keeps the
   # tests out of the other testbed jobs, which have no web build and no browser.
   testbed-ui:
     name: testbed UI flow (level 1, privileged container)
@@ -221,7 +223,7 @@ jobs:
           docker run --rm --privileged -v /lib/modules:/lib/modules:ro -v "$PWD:/workspace" -w /workspace chaos-gateway-dev
           bash -c 'cd web && npm ci && npx playwright install chromium && npm run build && cd ..
           && make test-privileged ARGS="-tags testbed,browser -run InTheBrowser -test-timeout 45m
-          -expect-pass TestFirstStartInTheBrowserUntilADiscoveredDevice,TestAFaultCreatedInTheBrowserTakesEffectOnTheWire,TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel
+          -expect-pass TestFirstStartInTheBrowserUntilADiscoveredDevice,TestAFaultCreatedInTheBrowserTakesEffectOnTheWire,TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel,TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked
           ./internal/api"'
 
   # arm64: the image is built for both architectures, and the unit tests run as arm64 binaries

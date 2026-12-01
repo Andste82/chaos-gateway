@@ -5369,15 +5369,15 @@ what they leave out.
   the command line (`--insecure=false` included) means the trust variables are not read, so a variable of the shell cannot
   override a pin; `--insecure` next to a pin or a CA file from the same source is a usage error (2), and `--insecure` prints a
   warning on standard error (P4-AUDIT-11). A token with the
-  scope `overlays` does everything except `wg export`, `probe add`, `probe remove`, `device set`, `certificate install` and
-  `certificate reset` (scope `full`) and `reset --all`.
+  scope `overlays` does everything except `wg export`, `probe add`, `probe remove`, `device set`, `certificate install`,
+  `certificate reset` and `token list|create|revoke` (scope `full`) and `reset --all`.
 - **Output.** Standard output is the result and nothing else: the id of the overlay or run a command created (so
   `id=$(chaosctl fault set …)` works), the result of a waited run, a table. Progress and explanations go to standard error
   (`[  12.3s] step cut applied at +10.0s`). `--json` prints the API's JSON where a command has a result.
 - **Commands.** `profile apply <profile>` and `fault set` (impairment flags, or `--body` for a whole fault) create an
   overlay for `--device`, `--group`, `--network` or `--global` with `--ttl` and `--lease`; `overlay create -f`, `overlay
   list`, `overlay delete`, `overlay renew`, `reset [--all]`; `run [scenario] [-f file] [--set k=v] [--wait] …`, `abort`, `wait run`, `wait
-  device`; `with`; `explain`; `wg export`; `probe list|add|remove` (M26a); `device show|set` (#166); `version`. Every command's `--help` has the details and examples.
+  device`; `with`; `explain`; `wg export`; `probe list|add|remove` (M26a); `device show|set` (#166); `token list|create|revoke` (#169); `version`. Every command's `--help` has the details and examples.
 - **`run`.** The scenario is a stored one (by name or UUID) or a YAML/JSON file (`-f`, `-` for standard input), sent as
   `inline` with the `parameters` of `--set`; the server validates it (the CLI interprets nothing of it). Without `--wait` the
   command prints the run id and returns 0. With `--wait` it polls the run (every second), reports the steps, checks and

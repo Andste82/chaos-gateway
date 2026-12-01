@@ -350,3 +350,50 @@ func TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel(t *testing.T) {
 		t.Errorf("state after the rollback: %v", st)
 	}
 }
+
+// Issue #169 (acceptance "use it right away with chaosctl" and "revoke → the next request gets 401"): in
+// web/e2e-testbed/tokens.spec.ts Chromium logs in, makes the token browser-check (scope read, never expires) on the
+// API tokens page, runs the export line the dialog shows in front of the real chaosctl (built here, passed as
+// CHAOSCTL) and asks the API who it is, closes the dialog, revokes the token in the UI, and then both get 401. The
+// flow needs no network namespaces: the gateway runs on the simulated kernel and serves the built web app. Back in
+// Go: the gateway has no token of that name any more, and the audit has its creation and its deletion.
+func TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked(t *testing.T) {
+	web, browsers := webDir(t)
+	g := newGW(t, func(o *options) { o.ui = os.DirFS(filepath.Join(web, "dist")) })
+	g.finishSetup()
+	bin := buildChaosctl(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	runBrowser(ctx, t, web, browsers, "tokens.spec.ts", map[string]string{
+		"CHAOSGW_URL":            g.ts.URL,
+		"CHAOSGW_ADMIN_PASSWORD": adminPassword,
+		"CHAOSCTL":               bin,
+	}, func() string {
+		return "tokens of the gateway:\n" + string(g.do("GET", "/auth/tokens", nil, nil, nil).Body)
+	})
+
+	for _, tok := range g.au.ListTokens() {
+		if tok.Name == "browser-check" {
+			t.Errorf("the token revoked in the browser is still there: %+v", tok)
+		}
+	}
+	id := ""
+	seen := map[string]bool{}
+	for _, i := range g.do("GET", "/audit?limit=500", nil, nil, nil).json(t)["items"].([]any) {
+		e := i.(map[string]any)
+		o, _ := e["object"].(map[string]any)
+		if o == nil || o["kind"] != "token" || o["name"] != "browser-check" {
+			continue
+		}
+		if id == "" {
+			id, _ = o["id"].(string)
+		}
+		if o["id"] == id {
+			seen[e["action"].(string)] = true
+		}
+	}
+	if !seen["token.create"] || !seen["token.delete"] {
+		t.Errorf("the audit of browser-check (%s): %v", id, seen)
+	}
+}

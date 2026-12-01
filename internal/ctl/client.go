@@ -81,7 +81,7 @@ func newClient(c connection) (*client, error) {
 		token = strings.TrimSpace(string(b))
 	}
 	if token == "" {
-		return nil, errors.New("no API token: give --token-file or --token, or set CHAOSGW_TOKEN (docs/install.md, \"Command line client\", says how to create one)")
+		return nil, errors.New("no API token: give --token-file or --token, or set CHAOSGW_TOKEN (make one on the API tokens page of the web app; docs/install.md, \"Command line client\", has the details)")
 	}
 	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	switch {

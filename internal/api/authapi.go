@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
@@ -192,7 +193,9 @@ func (s *Server) CreateToken(c *gin.Context) {
 		return
 	}
 	var errs []model.ValidationError
-	if len(body.Name) > 64 {
+	// The spec's maxLength counts characters (code points), as JSON Schema does, not bytes: a
+	// name of 64 umlauts is 128 bytes and must pass like 64 ASCII letters (#169).
+	if utf8.RuneCountInString(body.Name) > 64 {
 		errs = append(errs, model.ValidationError{Path: "/name", Code: "max_length", Message: "at most 64 characters"})
 	}
 	if !auth.Scope(body.Scope).Valid() {

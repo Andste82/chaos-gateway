@@ -325,6 +325,39 @@ func ctlReadsTheTokenFromAFile(t *testing.T, g *gw, clk *clock.Fake) {
 	}
 }
 
+// #169 (D11): the token is one setting with two spellings, like the trust settings. A token flag replaces both token
+// variables, so --token-file in a shell that exports CHAOSGW_TOKEN runs with the file's token (it used to run with
+// the variable's and ignore the file), and --token beats CHAOSGW_TOKEN_FILE. With the variables alone CHAOSGW_TOKEN
+// still wins over CHAOSGW_TOKEN_FILE. `reset` tells the tokens apart: it needs the scope overlays, read gets 403.
+func ctlATokenFlagWinsOverTheTokenVariables(t *testing.T, g *gw, clk *clock.Fake) {
+	read, overlays := g.mustTokenOf("read"), g.mustTokenOf("overlays")
+	readFile, overlaysFile := writeFile(t, "read.token", read+"\n"), writeFile(t, "overlays.token", overlays+"\n")
+	run := func(vars map[string]string, args ...string) ctlOut {
+		t.Helper()
+		vars["CHAOSGW_URL"] = g.ts.URL
+		return g.startCtl(func(e *ctl.Env) { e.Getenv = func(k string) string { return vars[k] } }, args...).wait(t)
+	}
+	if r := run(map[string]string{"CHAOSGW_TOKEN": read}, "--token-file", overlaysFile, "reset"); r.code != 0 {
+		t.Errorf("--token-file with CHAOSGW_TOKEN set: the file's token must be used: %+v", r)
+	}
+	if r := run(map[string]string{"CHAOSGW_TOKEN": overlays}, "--token-file", readFile, "reset"); r.code != 2 || !strings.Contains(r.err, "403") {
+		t.Errorf("--token-file with a read token and CHAOSGW_TOKEN of scope overlays: want 403 (the file's token): %+v", r)
+	}
+	if r := run(map[string]string{"CHAOSGW_TOKEN_FILE": readFile}, "--token", overlays, "reset"); r.code != 0 {
+		t.Errorf("--token with CHAOSGW_TOKEN_FILE set: %+v", r)
+	}
+	if r := run(map[string]string{"CHAOSGW_TOKEN": overlays, "CHAOSGW_TOKEN_FILE": readFile}, "reset"); r.code != 0 {
+		t.Errorf("the variables alone: CHAOSGW_TOKEN must win over CHAOSGW_TOKEN_FILE: %+v", r)
+	}
+	if r := run(map[string]string{"CHAOSGW_TOKEN": read, "CHAOSGW_TOKEN_FILE": overlaysFile}, "reset"); r.code != 2 || !strings.Contains(r.err, "403") {
+		t.Errorf("the variables alone with CHAOSGW_TOKEN of scope read: want 403: %+v", r)
+	}
+	// both flags at once: --token wins, as before
+	if r := run(map[string]string{}, "--token", overlays, "--token-file", readFile, "reset"); r.code != 0 {
+		t.Errorf("--token and --token-file: %+v", r)
+	}
+}
+
 // A run from a file passes: exit 0, the steps in the progress on standard error, the result on standard output, the
 // JUnit file and the artifacts in the directory; the active revision and the overlays are as before.
 func ctlRunsAScenarioFromAFileAndSavesItsReports(t *testing.T, g *gw, clk *clock.Fake) {
@@ -841,6 +874,7 @@ func TestChaosctlOverlays(t *testing.T) {
 	sub("MakesDHCPActions", ctlMakesDHCPActions)
 	sub("ManagesProbes", ctlManagesProbes)
 	sub("ReadsTheTokenFromAFile", ctlReadsTheTokenFromAFile)
+	sub("ATokenFlagWinsOverTheTokenVariables", ctlATokenFlagWinsOverTheTokenVariables)
 	sub("WaitsForADeviceToBeOnlineAndConnected", ctlWaitsForADeviceToBeOnlineAndConnected)
 	sub("WaitsForADeviceThatComesOnline", ctlWaitsForADeviceThatComesOnline)
 	sub("ShowsWhatTheGatewayRefusesAndExitsWith2", ctlShowsWhatTheGatewayRefusesAndExitsWith2)

@@ -187,7 +187,7 @@ name as the placeholder and says where the device will be reachable. Two devices
 `gw`; set a DNS name for one of them. The network dialog checks this too when you give a network a domain: a domain that would give
 two of its devices the same name, or one of them `gw`, is refused under the domain field. A WireGuard client is named after its name in its hub's domain (`rc.vpn.internal`) and has no
 DNS name of its own: a client whose name gives a name another client or device has there (`rA_` and `rA` are both `ra`), or `gw`, is
-refused, and the *Add client* dialog says so under the name; rename the client, or set a DNS name on the device. Probes and
+refused, and the *Add client* and *Rename* dialogs say so under the name; rename the client (*Rename* in its row), or set a DNS name on the device. Probes and
 discovered devices have no name. A device without a network is named in the domain of the network it is seen in; a name collision
 there is not refused, only warned about in the preview (`dns_name_taken`), so set the device's network to have its name checked.
 
@@ -440,6 +440,22 @@ what to remove). IPv6 is blocked in this version.
   clients, subject to rules and faults) or *management* (the administrator's tunnel, never impaired or recorded, and confirmed like any
   change that could lock you out). Tunnel faults (latency, loss, blackout, flapping of the encrypted traffic) and WireGuard actions
   (peer off, wrong key, endpoint blocked) test how a client copes with a bad link.
+- **A new client's configuration** opens by itself once the apply that added it succeeded: the QR code, **Download** (the `.conf`
+  file) and **Copy to clipboard**, all from one export. On a management hub it opens after **Confirm**; a rolled-back or failed
+  apply opens nothing. Several new clients open one after the other. A client with *export once* is exported by that opening, so save
+  or copy its configuration then; a dialog closed before the export arrived shows it at the next *Configuration* of the row, and after
+  that only the placeholder is left. *Copy to clipboard* copies
+  exactly the text the download saves, also when the UI is opened over plain HTTP; when the browser refuses it, the dialog says so and
+  selects the text for Ctrl+C. The copied text holds the client's private key like the file, so do not paste it where others read it.
+  A link's *Remote configuration* and *BIRD snippet* have *Copy to clipboard* too.
+- **Rename** in a client's row changes its name and nothing else, through the draft like any change: the row says "Renamed from rA
+  once applied" until the apply. The client keeps its id, its keys and its tunnel, so the device needs no new export; after the
+  apply its export is `<new name>.conf` with the new name in its comment line, and events and metrics carry the new name. The new
+  name is checked like a new client's (unique among clients and devices, and its DNS name neither `gw` nor another's in the hub's
+  domain), and the dialog says how the DNS name changes (`ra.vpn.internal` to `rd.vpn.internal`). What still uses the old name has
+  to follow: scripts that look the client up by name (`chaosctl wg export lab-hub rA`, the API by name; use the id instead) and
+  rules or faults that match the old DNS name as a host name. A rename on a management hub waits for confirmation like any change
+  of it.
 - **Routing**: static routes and BIRD (BGP, OSPF, Babel) towards other sites over links, with import filters, protected prefixes and
   a maximum number of prefixes, so a remote site cannot divert your traffic. Learned routes live only in the gateway's own tables.
 - **Port forwarding** (on the uplink and management cards) forwards a port of the gateway's address to a device, for a remote

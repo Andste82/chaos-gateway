@@ -11,9 +11,10 @@ import { listAccessRules, listFaults, listGroups, listNetworks, listPortForwards
 import { getCaptureStorage, listCaptures } from '../api/generated/hooks/captures/captures';
 import { getRun, listRuns } from '../api/generated/hooks/runs/runs';
 import { listOverlays } from '../api/generated/hooks/overlays/overlays';
+import { listTokens } from '../api/generated/hooks/auth/auth';
 import { getActiveRevision, getGetActiveRevisionQueryKey } from '../api/generated/hooks/revisions/revisions';
 import { getCapabilities, useGetHealth, useGetState, useGetSystemInfo } from '../api/generated/hooks/system/system';
-import type { AccessRuleView, Capture, DeviceView, DnsQueryLogEntry, Flow, ListFlowsParams, ProbeView, InterceptFlowPage, ListInterceptFlowsParams, DhcpLease, FaultView, GroupView, ListRunsParams, NetworkView, Overlay, PortForwardView, ProfileView, Run, ScenarioView, SystemAccessRule, WireGuardClientView } from '../api/generated/model';
+import type { AccessRuleView, ApiToken, Capture, DeviceView, DnsQueryLogEntry, Flow, ListFlowsParams, ProbeView, InterceptFlowPage, ListInterceptFlowsParams, DhcpLease, FaultView, GroupView, ListRunsParams, NetworkView, Overlay, PortForwardView, ProfileView, Run, ScenarioView, SystemAccessRule, WireGuardClientView } from '../api/generated/model';
 import { describeMatch, describeScope, describeTunnel, faultChips, overlayChips, type Names } from '../lib/faults';
 import { scopeLink } from '../lib/links';
 import { isRunOf, mergeRuns } from '../lib/runs';
@@ -214,6 +215,21 @@ export function useCaptures(enabled: () => boolean = () => true) {
     queryFn: ({ signal }) => fetchAll<Capture>((cursor) => listCaptures({ limit: 500, cursor }, { signal }), signal),
     enabled: computed(enabled),
     refetchInterval: (q) => (q.state.data?.some((c) => c.status === 'running') ? 2_000 : 15_000),
+  });
+}
+
+/**
+ * The API tokens of the gateway, in its order (oldest first), never with their value (issue #169). All token
+ * operations need the scope `full`, so `enabled` is that check: a smaller session asks nothing it would get a 403 for.
+ * The list is read every 10 s, as a token's last use changes without an event; a create or a revoke invalidates
+ * `['auth', 'tokens']` at once.
+ */
+export function useTokens(enabled: () => boolean = () => true) {
+  return useQuery({
+    queryKey: ['auth', 'tokens', 'all'],
+    queryFn: ({ signal }) => fetchAll<ApiToken>((cursor) => listTokens({ limit: 500, cursor }, { signal }), signal),
+    enabled: computed(enabled),
+    refetchInterval: 10_000,
   });
 }
 

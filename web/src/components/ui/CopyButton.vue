@@ -44,6 +44,9 @@ async function copy() {
 // "Copied" belongs to the text that was copied
 watch(() => props.text, stop);
 onBeforeUnmount(stop);
+
+/** Moves the focus to the button, for a dialog whose content changes to what is to be copied (the new token, #169). */
+defineExpose({ focus: () => button.value?.focus() });
 </script>
 
 <template>

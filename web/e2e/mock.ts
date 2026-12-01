@@ -10,6 +10,8 @@ import { inSubnet, parseIPv4, parseSubnet, reservationPool } from '../src/lib/ne
 import type {
   AccessRuleView,
   Actor,
+  ApiToken,
+  ApiTokenCreate,
   ApplyResult,
   Artifact,
   AuditEntry,
@@ -18,6 +20,7 @@ import type {
   Capture,
   CaptureRequest,
   CaptureStorage,
+  CertificateInfo,
   Configuration,
   DeviceNtp,
   DhcpLease,
@@ -564,6 +567,25 @@ export class MockGateway {
   calibrationDelay = 0;
   /** The exchanges the interception proxy saw, oldest first (GET /intercept/flows lists them newest first). */
   interceptFlows: InterceptFlow[] = [];
+  /** The API tokens, as the gateway keeps them: never with their value (issue #169). GET /auth/tokens lists them oldest first. */
+  tokens: ApiToken[] = [];
+  private nextToken = 1;
+  /** The value of the token the last POST /auth/tokens made: the only place the mock keeps one, for a test to look for it. */
+  lastTokenValue?: string;
+  /** The next POST /auth/tokens is refused with 422 and these errors, or, without errors, with this problem. */
+  rejectToken?: { errors?: ValidationError[]; status?: number; code?: string; detail?: string };
+  /** The next DELETE /auth/tokens/{id} is refused with this problem. */
+  rejectTokenDelete?: { status: number; code?: string; detail?: string };
+  /** GET /system/certificate: the gateway's own self-signed certificate. */
+  certificate: CertificateInfo = {
+    subject: 'CN=gw-lab-01',
+    issuer: 'CN=gw-lab-01',
+    self_signed: true,
+    source: 'own',
+    fingerprint_sha256: '3f'.repeat(32),
+    dns_names: ['gw-lab-01'],
+    chain_length: 1,
+  };
   /** The next POST /tls/ca/regenerate is refused with this status; the number of replacements so far. */
   rejectRegenerate?: { status: number; code: string; detail: string };
   regenerated = 0;
@@ -599,7 +621,10 @@ export class MockGateway {
   clockSkewMs = 0;
   /** GET paths (without /api/v1) the gateway answers with this error status instead of the data. */
   failing: Record<string, number> = {};
-  /** GET paths (without /api/v1) the gateway answers only after the promise settles (a slow read: the loading states). */
+  /**
+   * GET paths (without /api/v1) the gateway answers only after the promise settles (a slow read: the loading states);
+   * another method is held by the key `${method} ${path}` (a slow POST /auth/tokens is `POST /auth/tokens`).
+   */
   holding: Record<string, Promise<void>> = {};
   /** The next POST /revisions is refused with 409 revision_conflict (someone else applied one). */
   conflictOnce = false;
@@ -690,6 +715,7 @@ export class MockGateway {
     m.config = { ...m.config, faults: Object.fromEntries(m.faults.map((f) => [f.id, f.config])) };
     m.faultViews = Object.fromEntries(m.faults.map((f) => [f.id, { state: f.state, counters: f.counters }]));
     m.faults = [];
+    m.tokens = sampleTokens();
     m.audit = [
       { id: '1', time: new Date(Date.now() - 60_000).toISOString(), actor: { type: 'user', id: 'admin', name: 'admin' }, via: 'ui', action: 'revision.apply', revision: 42 },
     ];
@@ -808,7 +834,7 @@ export class MockGateway {
     const problem = (status: number, code: string, detail: string) => json(status, { type: 'about:blank', title: code, status, code, detail });
     const failure = method === 'GET' ? this.failing[path] : undefined;
     if (failure) return problem(failure, 'internal', `the gateway failed to read ${path}`);
-    const hold = method === 'GET' ? this.holding[path] : undefined;
+    const hold = method === 'GET' ? this.holding[path] : this.holding[`${method} ${path}`];
     if (hold) await hold;
 
     if (path === '/setup' && method === 'GET') return json(200, this.setup);
@@ -841,6 +867,50 @@ export class MockGateway {
       return route.fulfill({ status: 204 });
     }
     if (method !== 'GET' && request.headers()['x-csrf-token'] !== 'csrf-1') return problem(403, 'csrf_failed', 'CSRF');
+
+    if (path === '/auth/tokens' || path.startsWith('/auth/tokens/')) {
+      // like the gateway: every token operation needs the scope full, and no answer but the create's holds a value
+      if (this.sessionScope !== 'full') return problem(403, 'forbidden', 'this operation needs the scope "full"');
+      if (path === '/auth/tokens' && method === 'GET') {
+        const byAge = [...this.tokens].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        return json(200, this.page(byAge, url));
+      }
+      if (path === '/auth/tokens' && method === 'POST') {
+        if (this.rejectToken) {
+          const r = this.rejectToken;
+          this.rejectToken = undefined;
+          if (r.errors) return json(422, { type: 'about:blank', title: 'validation_failed', status: 422, code: 'validation_failed', detail: 'the request body is not valid', errors: r.errors });
+          return problem(r.status ?? 500, r.code ?? 'internal', r.detail ?? 'the gateway could not store the token');
+        }
+        const errors = tokenRequestErrors(body);
+        if (errors.length) return json(422, { type: 'about:blank', title: 'validation_failed', status: 422, code: 'validation_failed', detail: 'the request body is not valid', errors });
+        const req = body as ApiTokenCreate;
+        const n = this.nextToken++;
+        const now = this.now();
+        const token: ApiToken = {
+          id: `70000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+          name: req.name,
+          scope: req.scope,
+          created_at: new Date(now).toISOString(),
+          ...(req.expires_in ? { expires_at: new Date(now + goDurationMs(req.expires_in)!).toISOString() } : {}),
+        };
+        this.tokens.push(token);
+        this.lastTokenValue = `cgw_mock${String(n).padStart(4, '0')}${'k'.repeat(28)}`;
+        return json(201, { ...token, token: this.lastTokenValue });
+      }
+      const one = /^\/auth\/tokens\/([^/]+)$/.exec(path);
+      if (one && method === 'DELETE') {
+        if (this.rejectTokenDelete) {
+          const r = this.rejectTokenDelete;
+          this.rejectTokenDelete = undefined;
+          return problem(r.status, r.code ?? 'internal', r.detail ?? 'the gateway could not revoke the token');
+        }
+        if (!this.tokens.some((t) => t.id === one[1])) return problem(404, 'not_found', 'no such token');
+        this.tokens = this.tokens.filter((t) => t.id !== one[1]);
+        return route.fulfill({ status: 204, headers });
+      }
+    }
+    if (path === '/system/certificate' && method === 'GET') return json(200, this.certificate);
 
     if (path === '/state') return json(200, this.state);
     if (path === '/system/info') return json(200, this.info);
@@ -1910,6 +1980,67 @@ export class MockGateway {
     this.state = open.state;
     this.loggedIn = false;
   }
+}
+
+/** The milliseconds of a Go duration (`720h`, `1h30m`, `90s`), undefined for a string that is none. */
+export function goDurationMs(d: string): number | undefined {
+  if (!/^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$/.test(d)) return undefined;
+  const unit: Record<string, number> = { ns: 1e-6, us: 1e-3, µs: 1e-3, ms: 1, s: 1_000, m: 60_000, h: 3_600_000 };
+  let ms = 0;
+  for (const [, n, , u] of d.matchAll(/([0-9]+(\.[0-9]+)?)(ns|us|µs|ms|s|m|h)/g)) ms += Number(n) * unit[u];
+  return ms;
+}
+
+/**
+ * What the gateway refuses in POST /auth/tokens (internal/api/authapi.go `CreateToken`): an unknown field, a missing
+ * name or scope, a name of more than 64 characters (code points, as the spec's maxLength counts them), a scope that
+ * is none, and an `expires_in` that is no positive Go duration or one past what Go can hold (about 2562047 h).
+ */
+export function tokenRequestErrors(body: unknown): ValidationError[] {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(b).filter((k) => !['name', 'scope', 'expires_in'].includes(k));
+  if (unknown.length) return unknown.map((k) => ({ path: `/${k}`, code: 'unknown_field', message: `unknown field "${k}"` }));
+  const errors: ValidationError[] = [];
+  if (typeof b.name !== 'string' || b.name === '') errors.push({ path: '/name', code: 'required', message: 'name is required' });
+  if (typeof b.scope !== 'string' || b.scope === '') errors.push({ path: '/scope', code: 'required', message: 'scope is required' });
+  if (errors.length) return errors;
+  if ([...(b.name as string)].length > 64) errors.push({ path: '/name', code: 'max_length', message: 'at most 64 characters' });
+  if (!['read', 'overlays', 'full'].includes(b.scope as string)) errors.push({ path: '/scope', code: 'enum', message: 'one of read, overlays, full' });
+  if (b.expires_in !== undefined && b.expires_in !== '') {
+    const ms = typeof b.expires_in === 'string' ? goDurationMs(b.expires_in) : undefined;
+    if (ms === undefined || ms <= 0 || ms >= 2_562_047 * 3_600_000) errors.push({ path: '/expires_in', code: 'pattern', message: 'a positive Go duration such as 720h' });
+  }
+  return errors;
+}
+
+/**
+ * Three tokens as a lab has them (issue #169): a CI token of scope overlays used 5 minutes ago that expires in 60 days,
+ * a dashboard token of scope read that was never used and never expires, and an old full token that expired yesterday.
+ */
+export function sampleTokens(now = Date.now()): ApiToken[] {
+  const day = 86_400_000;
+  return [
+    { id: '70000000-0000-4000-8000-0000000000c1', name: 'old-ci', scope: 'full', created_at: new Date(now - 400 * day).toISOString(), expires_at: new Date(now - day).toISOString() },
+    { id: '70000000-0000-4000-8000-0000000000c2', name: 'grafana', scope: 'read', created_at: new Date(now - 30 * day).toISOString() },
+    {
+      id: '70000000-0000-4000-8000-0000000000c3',
+      name: 'ci-nightly',
+      scope: 'overlays',
+      created_at: new Date(now - 2 * day).toISOString(),
+      last_used_at: new Date(now - 300_000).toISOString(),
+      expires_at: new Date(now + 60 * day).toISOString(),
+    },
+  ];
+}
+
+/** `n` tokens of scope read, made a minute apart (a long list). */
+export function manyTokens(n: number, now = Date.now()): ApiToken[] {
+  return Array.from({ length: n }, (_, i) => ({
+    id: `7a000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    name: `bulk-${String(i + 1).padStart(3, '0')}`,
+    scope: 'read' as const,
+    created_at: new Date(now - (n - i) * 60_000).toISOString(),
+  }));
 }
 
 /** A diagnostic that succeeded, as the gateway would answer the request (the default of MockGateway.diagnose). */

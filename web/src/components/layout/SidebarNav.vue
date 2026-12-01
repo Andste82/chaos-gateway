@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // The navigation of plan §2.17. Screens of later milestones are listed, but not yet links, so the
-// structure is visible from the start and nothing leads to an empty page.
+// structure is visible from the start and nothing leads to an empty page. The footer holds the host,
+// API tokens (#169) and Log out.
 import { useRouter } from 'vue-router';
 import { useSystemInfo } from '../../composables/gateway';
 import { useSessionStore } from '../../stores/session';
@@ -73,6 +74,15 @@ async function logout() {
           · kernel {{ info.data.value.kernel }}</template
         >
       </div>
+      <!-- #169: the tokens are about access to the gateway, not lab work, so they sit with Log out, not in the list above -->
+      <RouterLink
+        to="/tokens"
+        class="-mx-2.5 mt-2 flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 no-underline hover:bg-surface hover:text-text"
+        exact-active-class="!bg-surface-2 !text-text"
+        active-class="!bg-surface-2 !text-text"
+      >
+        <AppIcon name="key" />API tokens
+      </RouterLink>
       <button type="button" class="mt-2 inline-flex cursor-pointer items-center gap-2 border-0 bg-transparent p-0 text-xs text-text-2 hover:text-text" @click="logout">
         <AppIcon name="logout" />Log out
       </button>

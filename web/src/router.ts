@@ -2,7 +2,7 @@ import { createRouter, createWebHistory, type Router } from 'vue-router';
 import { useSessionStore } from './stores/session';
 
 /**
- * The routes of M12, M13, M14, M19, M23a, M23c, M24 and M26. Every page but the setup wizard and the login lives in the shell. Before the
+ * The routes of M12, M13, M14, M19, M23a, M23c, M24 and M26, and the API tokens of #169. Every page but the setup wizard and the login lives in the shell. Before the
  * first page the router asks the gateway where the browser stands: an open setup leads to the
  * wizard, no session to the login (and back to the page asked for afterwards).
  */
@@ -33,6 +33,7 @@ export function createAppRouter(): Router {
           { path: 'networks/routing', name: 'routing', component: () => import('./views/RoutingView.vue') },
           { path: 'networks/:id', name: 'network', component: () => import('./views/NetworksView.vue'), props: true },
           { path: 'linux', name: 'linux', component: () => import('./views/LinuxStateView.vue') },
+          { path: 'tokens', name: 'tokens', component: () => import('./views/TokensView.vue') },
           { path: ':rest(.*)*', name: 'not-found', component: () => import('./views/NotFoundView.vue') },
         ],
       },

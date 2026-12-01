@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { ESP32, MockGateway, manyDevices, withForwards, withNetworks, withProbes, withRules, withScenarios } from './mock';
+import { ESP32, MockGateway, manyDevices, manyTokens, withForwards, withNetworks, withProbes, withRules, withScenarios } from './mock';
 
 // Issue #165: a page has one vertical scrollbar, the one of <main>. No view scrolls a part of the
 // page on its own, and the document itself does not scroll (an absolutely positioned element of a
@@ -39,7 +39,7 @@ async function expectOneScrollbar(page: Page, where: string) {
   }
 }
 
-const nav = ['Overview', 'Devices', 'Flows', 'Networks', 'Access rules', 'Faults', 'Profiles', 'Scenarios', 'Captures', 'Interception', 'Diagnostics'];
+const nav = ['Overview', 'Devices', 'Flows', 'Networks', 'Access rules', 'Faults', 'Profiles', 'Scenarios', 'Captures', 'Interception', 'Diagnostics', 'API tokens'];
 const direct = [`/devices/${ESP32}`, '/networks/routing', '/linux'];
 
 for (const [width, height] of [
@@ -49,6 +49,8 @@ for (const [width, height] of [
   test(`one vertical scrollbar on every page at ${width}×${height} (issue #165)`, async ({ page }) => {
     const gw = withProbes(withForwards(withScenarios(withNetworks(withRules(MockGateway.sample())))));
     gw.devices = [...gw.devices, ...manyDevices(80)];
+    // the API tokens page with a long list (#169)
+    gw.tokens = [...gw.tokens, ...manyTokens(60)];
     gw.state = { ...gw.state, safe_mode: true, safe_mode_reason: 'revision 42 failed to apply' };
     await page.setViewportSize({ width, height });
     await gw.install(page);

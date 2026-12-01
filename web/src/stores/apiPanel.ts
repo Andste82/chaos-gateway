@@ -41,7 +41,7 @@ export const useApiPanelStore = defineStore('apiPanel', () => {
 });
 
 /** A word in single quotes for a POSIX shell: an apostrophe in it ends the quote, is escaped and reopens it. */
-function shellQuote(s: string): string {
+export function shellQuote(s: string): string {
   return `'${s.replaceAll("'", `'\\''`)}'`;
 }
 

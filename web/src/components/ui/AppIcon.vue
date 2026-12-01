@@ -25,6 +25,7 @@ const paths: Record<string, string> = {
   close: '<path d="m4 4 8 8M12 4l-8 8"/>',
   warning: '<path d="M8 1.5 14.5 13.5h-13Z"/><path d="M8 6v3.5M8 11.5v.5"/>',
   offline: '<path d="M2 6.5a9 9 0 0 1 12 0M4.5 9a5.5 5.5 0 0 1 7 0M7 11.5a2 2 0 0 1 2 0"/><path d="M2 2l12 12"/>',
+  key: '<circle cx="5" cy="11" r="3"/><path d="m7.2 8.8 6.3-6.3M10.5 5.5l2 2M12.3 3.7l1.5 1.5"/>',
   logout: '<path d="M6 2.5H3v11h3M10 5l3 3-3 3M13 8H6"/>',
   check: '<path d="m3 8.5 3 3 7-7"/>',
   chevron: '<path d="m6 3 5 5-5 5"/>',

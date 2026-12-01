@@ -63,6 +63,9 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
   items the phase raised, P7-M27-01, -02, P7-M28-01, P7-M29-01 and -02, were decided by the maintainer on 2026-10-31 and are closed. **Phase 7 is closed on 2026-11-02 with the release of V1 (`v1.0.0`, `image.yml` run 41543627145).** No item of the phase is open. One CI item remains as maintenance after V1, not as scope of Phase 7: P7-CI-01 (three timing tests of the weekly emulated jobs, not caused by Phase 7; one green Weekly run of the two asked for); P7-CI-02 (a probe namespace seen by a test of another package) was closed on 2026-11-05 after 14 level 1 runs on `main` without the failure; P7-M27-05 (what the engine does when the active revision fails because the executor is not there) was decided by the maintainer on 2026-11-02 and is closed.
 - **M34** (NTP server and time faults, delivered in four stages, D37, branch `m34-ntp`): the questions the stages raise and that no later stage of M34 settles are under
   [M34 open items](#m34-open-items) at the end of the file. Stage 1 (specification and domain) raised P34-01 to P34-03, stage 2 (server and wiring) P34-04 to P34-06 and stage 3 (scenarios, API reads and `chaosctl`) P34-07 and P34-08, and stage 4 (web app and documents) P34-09, and the first CI run of the level 1 tests P34-10, and the audit after stage 4 P34-11. P34-01 to P34-09 were decided on 2026-11-05 (each keeps what the code does); P34-10 was decided by the maintainer the same day (the median). The PR #157 merged on 2026-11-05 with green CI, the 35 findings of the audit were fixed with PR #160, and M34 counts as done in the plan. P34-11 (WireGuard variants of two level 1 tests) is the only open item of M34, open for the maintainer.
+- **Issue #166** (DNS names for devices and a domain per network, branch `feat/166-dns-names`): what the implementation could not settle
+  is under [Issue #166 open items](#issue-166-open-items) at the end of the file, I166-01 to I166-04; each records the option that was
+  implemented so the work was not blocked.
 
 ## Phase 1 audit result
 
@@ -3650,3 +3653,73 @@ These fixes are tested at level 0 and wait for a run that is not available on th
 - Acceptance: for (a) two level 1 tests in `M34_LEVEL1` that fail on the old behaviour and pass in CI; for (b) the acceptance map says "open: P34-11" until the maintainer decides.
 - Needs maintainer: yes
 - Effort: M for (a), none for (b)
+
+## Issue #166 open items
+
+Found while implementing issue #166 (a DNS domain per network, DNS names for configured devices and WireGuard clients) on the branch
+`feat/166-dns-names`. Each item records the option that was implemented so the work was not blocked; the level 1 tests of the issue
+(in `M20_LEVEL1` and `M23_LEVEL1`) were written and vetted in a container without namespaces and are proven only by CI.
+
+### I166-01 A WireGuard client of a hub without a domain gets no DNS line although its mode defaults to `gateway`
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The spec's default DNS mode of a client is `gateway`, and the web app writes no `dns` block for it. A hub with
+  a domain therefore exports `DNS = <hub address>, <domain>` for a client without a block or mode. A hub without a domain keeps the old
+  export: no DNS line without a mode, so such a client does not use the gateway's DNS unless it is configured by hand.
+- Evidence: `internal/wireguard/export.go` (`clientDNS`), `TestWithoutAHubDomainTheExportIsUnchanged`,
+  `TestAClientAsTheUIWritesItExportsTheHubsDomain`, plan §2.2.1.
+- Task: decide whether a client without a mode of a hub without a domain should get `DNS = <hub address>`.
+- Options: (a) as implemented: unchanged for hubs without a domain; (b) the line for every such client: the CI image needs
+  `resolvconf` (a `DNS =` line makes `wg-quick up` fail without it), or the seven level 1 tests that bring tunnels up strip the line.
+- Recommendation: (a) for this issue; (b) together with `resolvconf` in the testbed image if the default should hold everywhere.
+- Needs maintainer: yes
+- Effort: S
+
+### I166-02 `Kamera Flur 1`: device names with spaces
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision (a deviation from the issue's first acceptance). The `Name` schema
+  (`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`) refuses spaces, and it is shared by every object type and by the references of chaosctl and the
+  overlays. The acceptance is proven with `Kamera_Flur_1`, which derives to the same label `kamera-flur-1`; the derivation of
+  `Kamera Flur 1` itself is in the Go and TS vectors.
+- Evidence: `api/openapi.yaml` (`Name`), `TestADeviceNameDerivesToOneLowerCaseLabel`, `web/src/lib/dnsName.test.ts`,
+  `TestAClientResolvesADeviceNameOfAnyNetworkOnTheRealKernel`.
+- Task: decide whether device names may contain spaces.
+- Options: (a) keep `Name` as it is (the acceptance with `Kamera_Flur_1`); (b) a separate schema for the device name that allows
+  spaces, with the references by name quoted where they are parsed (chaosctl, overlays, scenarios).
+- Recommendation: (a); (b) only if users ask for it, as its own issue.
+- Needs maintainer: yes
+- Effort: none for (a), M for (b)
+
+### I166-03 Unknown reverse names of the test networks go upstream
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The proxy answers PTR only for the addresses of device names and `gw`; any other reverse name (another
+  address of a test network) is forwarded upstream as before. A public resolver answers the private ranges with NXDOMAIN (AS112), and a
+  client resolver that applies RFC 8020 may then treat the whole reverse zone as missing, the gateway's own PTR records included, until
+  its negative cache expires.
+- Evidence: `internal/dnsproxy/zones.go`, `TestAnUnknownReverseNameStillGoesUpstream`, docs/troubleshooting.md "A device name does
+  not resolve".
+- Task: decide whether the proxy answers the reverse zones of the test networks itself (RFC 6303).
+- Options: (a) as implemented: only the known addresses; (b) the proxy is authoritative for the reverse zones of every test network
+  and answers NXDOMAIN for the rest, never forwarding them.
+- Recommendation: (b) as a separate change: it also keeps the addresses of the test networks from leaking upstream.
+- Needs maintainer: yes
+- Effort: S
+
+### I166-04 DNSSEC-validating clients and the private domains
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The zones of the gateway are unsigned. A client that validates DNSSEC itself refuses the answers for
+  `.internal` and the other private domains unless it has a negative trust anchor for the domain; the user guide and the
+  troubleshooting say so.
+- Evidence: docs/user-guide.md "Device names and domains", docs/troubleshooting.md.
+- Task: decide whether anything beyond the documentation is needed.
+- Options: (a) documentation only (as implemented); (b) sign the zones (key management on the gateway, for a feature few devices use).
+- Recommendation: (a).
+- Needs maintainer: no
+- Effort: none for (a), L for (b)

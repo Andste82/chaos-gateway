@@ -97,6 +97,32 @@ the device or network (`GET /overlays`) is the other cause.
 that it is on a port of a network (the Networks screen), and `GET /devices?origin=discovered`. A device behind another router can only be
 told by its IP address, not by MAC.
 
+**A device name does not resolve** (`<name>.<domain>`, issue #166). The device page (*DNS name*), `GET /devices/{id}` (`dns`) and
+`chaosctl device show <device>` say what the gateway answers for it and why:
+
+- `no_domain`: the device's network has no DNS domain (*DNS domain* in the network's settings), or the device has no network: none is
+  configured and the gateway does not see it in one.
+- `no_label`: the device's name gives no DNS label (it has no letter or digit); set a *DNS name*.
+- `no_address`: the device has no fixed IP and the gateway sees no address for it (unplugged, not seen yet): the name is NXDOMAIN until
+  it shows up (it gets a lease, or sends anything through the gateway).
+- `outside_network`: the gateway sees the device only at addresses outside its network, its subnet and the networks behind its routes (a static address of another subnet, or the
+  device is in another network than the one configured): the name is NXDOMAIN; fix the device's address or its network.
+- `taken`: another device of the domain has the name (`taken_by`), or it is `gw`, the gateway's own name; set another *DNS name*. For a
+  device with a configured network this is refused before it can happen; a device without one is placed by where it is seen.
+- `shadowed`: a static DNS entry with the same name wins and gives its own address.
+- `resolves`, and the device still cannot resolve it: the device does not ask the gateway. Its DHCP hands out other DNS servers (the
+  preview warned with `dns_domain_bypassed`) and *redirect hardcoded DNS* is off, or it uses DNS over HTTPS or TLS. `GET /dns/queries`
+  shows whether its queries arrive. A DNS fault on the name (`GET /overlays`) is the other cause. The short name without the domain
+  needs the search domain: DHCP option 15 is the DNS domain unless the network sets another, and a WireGuard client gets it from its
+  exported configuration only when the hub has a domain and the client uses the gateway's DNS. A client that validates DNSSEC (a
+  validating stub resolver, `systemd-resolved` with `DNSSEC=yes`) refuses the unsigned answers for `.internal` and the other private
+  domains: give it a negative trust anchor for the domain.
+
+A name that worked before resolves to the old address for up to 60 s (the TTL) after the device moved; the gateway itself follows the
+new address within about a second. The reverse lookup of an address that is no device's goes upstream, as before: a public resolver
+answers the private ranges with NXDOMAIN (AS112), and a resolver that applies RFC 8020 may then treat everything under that reverse
+zone as missing, the gateway's own PTR records included, until its negative cache expires.
+
 **My fault has no effect.** Work through it in this order:
 
 1. `chaosctl explain --device <name> --dst <address> --protocol tcp --port <port>`: the fault must be listed as the winner of its

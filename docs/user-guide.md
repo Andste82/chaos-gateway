@@ -14,6 +14,7 @@ does not work see [troubleshooting](troubleshooting.md) and [recovery](recovery.
 - [Faults and profiles](#faults-and-profiles)
 - [Access rules](#access-rules)
 - [DNS faults](#dns-faults)
+- [Device names and domains](#device-names-and-domains)
 - [Time faults and the NTP server](#time-faults-and-the-ntp-server)
 - [TLS cases and interception](#tls-cases-and-interception)
 - [DHCP actions](#dhcp-actions)
@@ -107,6 +108,10 @@ The device page shows the identity, the faults in force with their parameters, t
 from the device through the gateway to one of its destinations (blue as configured, orange where a fault wins, red where a rule drops),
 the device's newest connections, its ten newest DNS queries (an answer that a DNS fault changed in orange), its DHCP lease and DHCP
 actions, the **Time** panel (below), its captures and the port forwards to it, with the buttons for a fault, a DNS fault, a TLS test and a capture.
+It also shows the device's **DNS name** (`kamera-flur-1.lab.internal → 10.10.0.11`, or why it has none) with an **Edit** button: a
+configured device is reachable by name in the domain of its network ([Device names and domains](#device-names-and-domains)). While a
+change not applied yet gives the device another name (a DNS name, a rename that derives another one, a move to another network), the
+row marks the name it will have. The device list's search finds a device by that name too.
 
 ## Faults and profiles
 
@@ -157,6 +162,102 @@ The gateway's DNS proxy answers the test networks, so the web app can make it fa
 SERVFAIL, no answer, delayed answer, wrong answer, truncated answer, short TTL), the host names (exact or `*.suffix`, empty is every name)
 and the target. The DNS log of a device (the device page) shows what it asked. The device has to use the gateway's DNS (DHCP gives it
 out); *redirect hardcoded DNS* on a network sends queries to other resolvers to the proxy too.
+
+## Device names and domains
+
+A network can have a **DNS domain** (*DNS domain* in the network's settings, `dns.domain`), for example `lab.internal`. The gateway's
+DNS proxy then answers for that domain itself, and every configured device of the network is reachable as `<name>.<domain>`: an adopted
+device `Kamera_Flur_1` in `lab.internal` is `kamera-flur-1.lab.internal`, from a client of any test network and of any WireGuard
+network. The gateway itself is `gw.<domain>`, at its address in that network. A network without a domain has no names, as before.
+
+**Which domain.** Use a name that cannot exist on the Internet: `.internal` (reserved for private use by ICANN in 2024), `home.arpa`
+(RFC 8375) or `.test` (RFC 6761), for example `iot.internal`, `lab.home.arpa`, `lab.test`. The network dialog proposes
+`<network name>.internal`. The gateway answers **every** name under its domain itself: a name without an entry gets NXDOMAIN and is
+never asked upstream (so internal names do not leak). Any other domain is accepted with a warning, because real names under it stop
+working for the test networks: with `lab.example.com` the devices can no longer resolve real hosts under it, and a single label such as
+`lan` or `home` makes the gateway answer the whole top-level domain (warning `domain_is_top_level`); an invented top-level domain like
+`.testbed` may become a real one later (`domain_not_private`). Refused are `.local` and names under it (mDNS: many devices never ask a DNS
+server for them), `localhost`, `invalid`, `onion`, `alt`, `arpa` (except `home.arpa`), a last label of digits only (`10.10`), the same
+domain on two networks, and a domain under another network's domain.
+
+**The name of a device** is its *DNS name* (`dns_name`, in the device dialog) when you set one: one label of `a-z`, `0-9` and `-`, at
+most 63 characters. Without it the name is derived from the device's name: lower case, every other character becomes `-`, repeated and
+leading or trailing `-` are dropped (`ESP32_Küche` → `esp32-k-che`, `Kamera_Flur_1` → `kamera-flur-1`). The dialog shows the derived
+name as the placeholder and says where the device will be reachable. Two devices of one domain with the same name are refused, and so is
+`gw`; set a DNS name for one of them. The network dialog checks this too when you give a network a domain: a domain that would give
+two of its devices the same name, or one of them `gw`, is refused under the domain field. A WireGuard client is named after its name in its hub's domain (`rc.vpn.internal`) and has no
+DNS name of its own: a client whose name gives a name another client or device has there (`rA_` and `rA` are both `ra`), or `gw`, is
+refused, and the *Add client* dialog says so under the name; rename the client, or set a DNS name on the device. Probes and
+discovered devices have no name. A device without a network is named in the domain of the network it is seen in; a name collision
+there is not refused, only warned about in the preview (`dns_name_taken`), so set the device's network to have its name checked.
+
+**The address** the name gives is:
+
+- the device's **fixed IP**, when it lies in the network. A new reservation reaches the device only at its next DHCP renewal, so until
+  then the name gives the reserved address while the device still answers on its old one;
+- otherwise the address the gateway sees for the device now, inside the network: its current DHCP lease first (a device that set an
+  address by hand while it still holds a lease resolves to the lease until it ends), then its neighbor entries. When the device gets
+  another address, the name follows at the next observation (about a second), without applying anything;
+- nothing while the device has no address in its network (it is unplugged, not seen yet, or seen only in another network): the name is
+  then NXDOMAIN, and the device page says why.
+
+The **network** whose domain applies is the device's configured network; a device without one is named in the network of its most
+current address (a device that moves to another network is named there as soon as the gateway sees it there). The network includes the
+networks behind its routers (*Routes*, a hub's client networks, a link's routes): a device behind a router in the network is named in its
+domain too. Adopting a device always sets its network. For a device without a network the gateway cannot check a name collision in
+advance (it depends on where the device shows up), so the preview only warns (`dns_name_taken`, also for a device the revision adds,
+placed where its MAC address is seen now) and the device that was configured with a network, then the one with the lower ID, keeps the
+name.
+
+**How the gateway answers** the names of its domains:
+
+- A record: the address, with a TTL of 60 s, so a client that cached the name picks up a new address within a minute;
+- any other type of a known name (AAAA, HTTPS, MX, …): an empty answer (NOERROR without records, "NODATA"), not NXDOMAIN, because the
+  test networks are IPv4 only and NXDOMAIN would make some clients give up the name entirely;
+- a name without an entry: NXDOMAIN, with the zone's SOA, so clients cache the negative answer for 30 s only;
+- the reverse lookup (PTR, `dig -x 10.10.0.11`) of a device's address and of the gateway's address gives the name, so logs and
+  `traceroute` show it; the reverse lookup of other addresses goes upstream as before.
+
+**Static entries** (*DNS* in the network's settings, also on WireGuard networks) win over a device with the same name: the preview warns
+(`static_entry_shadows_device`, for a device without a network too when it is seen in that domain) and the device page says "a static
+DNS entry with this name answers instead" (status `shadowed` in the API and in `chaosctl device show`). A static entry under a domain is answered for the clients of every
+network, like the device names; a static entry outside every domain stays the network's own.
+
+**The short name.** The domain is also the DHCP search domain of the network (option 15; a network without a domain sends none), unless you set *Search domain (option 15)* to
+something else (the preview warns when the two differ; the gateway answers only the DNS domain) or tick *Send no search domain*
+(`dhcp.options.domain: ""`). A client that uses the search domain
+resolves `kamera-flur-1` alone. The devices have to ask the gateway's DNS: when the network's DHCP hands out other DNS servers, the
+preview warns (`dns_domain_bypassed`) unless *redirect hardcoded DNS* is on.
+
+**WireGuard.** A hub with a domain puts it into the exported configuration of a client that uses the gateway's DNS (*DNS: gateway*,
+the default of the client dialog): `DNS = 10.99.0.1, vpn.internal`, which wg-quick and the WireGuard apps take as the search domain. A
+client with its own DNS servers gets only those, and *none* gets no DNS line. A client of a hub without a domain keeps the export it had.
+
+**Faults.** The DNS faults apply to these names like to any other: an NXDOMAIN fault on `kamera-flur-1.lab.internal` breaks the name
+for the devices of the fault's target, and a wrong answer points it elsewhere. The DNS log shows the queries.
+
+The answers are not signed: a client that validates DNSSEC itself needs a negative trust anchor for the domain (most devices do not
+validate). [Troubleshooting](troubleshooting.md#symptoms) (*A device name does not resolve*) helps when a name does not resolve.
+
+From a test, `chaosctl device show` prints a device's name and its address, and `chaosctl device set --dns-name` sets it (the scope
+*full*). Here the network IoT gets the domain `iot.internal`, and the device esp32-42 is reachable as `esp32-42.iot.internal`:
+
+```sh run
+adm="Authorization: Bearer $CHAOSGW_ADMIN_TOKEN"
+api="$CHAOSGW_URL/api/v1"
+iot=$(curl -sS -H "$adm" "$api/networks/IoT" | jq -r .id)
+active=$(curl -sS -H "$adm" "$api/revisions/active" | jq -r .id)
+candidate=$(jq -n --arg iot "$iot" '{networks: {($iot): {dns: {domain: "iot.internal"}}}}' |
+  curl -sS -H "$adm" -H "Content-Type: application/merge-patch+json" -H "If-Match: \"$active\"" -d @- "$api/revisions" | jq -r .id)
+curl -sS -H "$adm" -X POST "$api/revisions/$candidate/apply" | jq -r .status
+chaosctl device show esp32-42 | grep '^dns'
+```
+
+```text output
+active
+dns label:  esp32-42 (derived from the name)
+dns:        esp32-42.iot.internal -> 10.10.0.31
+```
 
 ## Time faults and the NTP server
 
@@ -327,13 +428,15 @@ because of the machine, not of the fault.
 ## Networks, WireGuard and port forwarding
 
 **Networks** has a card per test network, the management network and the uplink. A test network has its subnet and gateway address, the
-ports attached to it, DHCP (pools, lease time, reservations, options), DNS (static entries, redirect of hardcoded DNS), the time
+ports attached to it, DHCP (pools, lease time, reservations, options), DNS (the DNS domain, static entries, redirect of hardcoded DNS; [Device names and
+domains](#device-names-and-domains)), the time
 service (on or off, redirect of hardcoded NTP servers) and the DHCP leases. The test interfaces belong to the gateway alone: the operating system must not configure them (the setup and the preflight say
 what to remove). IPv6 is blocked in this version.
 
 - **WireGuard networks** are a *hub* with many clients (a remote lab host, a phone that tests from outside, with *client networks*: the
   subnets behind a client) or a point-to-point *link* to another site. A client's configuration is exported as a wg-quick file, a QR
-  code or a zip; the private key is shown once if you asked for that. A WireGuard network has a role: *test* (the clients are test
+  code or a zip; the private key is shown once if you asked for that. A WireGuard network can have a DNS domain and static entries
+  too: its clients get names in it, and the export names the domain ([Device names and domains](#device-names-and-domains)). A WireGuard network has a role: *test* (the clients are test
   clients, subject to rules and faults) or *management* (the administrator's tunnel, never impaired or recorded, and confirmed like any
   change that could lock you out). Tunnel faults (latency, loss, blackout, flapping of the encrypted traffic) and WireGuard actions
   (peer off, wrong key, endpoint blocked) test how a client copes with a bad link.
@@ -377,13 +480,20 @@ chaosctl reset
 ```
 
 ```text output
-esp32-42 (10.10.0.31, network IoT) -> 203.0.113.10 tcp/8883
+esp32-42 (10.10.0.31, network IoT, esp32-42.iot.internal) -> 203.0.113.10 tcp/8883
 removed 1 overlays, aborted 0 runs (generation …)
 ```
 
+`explain` names the devices by their DNS names: the source line ends with the device's name when it resolves (above: IoT has the
+domain `iot.internal` since the example of [Device names and domains](#device-names-and-domains)), and a destination that is a name of one of the gateway's domains is resolved from it, judged with its address
+and shown with the device it belongs to (`-> kamera-flur-1.lab.internal (10.10.0.11, device Kamera_Flur_1)`), or as
+`(NXDOMAIN in lab.internal)` when the domain has no such name. The **Explain** card on the Faults page shows the same above the verdict:
+*From ESP32-42 (10.10.0.42, network IoT, esp32-42.iot.internal) to broker.iot.internal (10.10.0.31, device broker)*, or
+*(no address in the gateway's DNS)* for a name the domain does not have.
+
 A profile is activated with `chaosctl with --profile` for the length of a command, or with `overlay create`. The most used commands: `fault set`, `dns set`, `tls set`, `dhcp set`, `time set`, `overlay list|create|delete|renew`,
-`run -f scenario.yaml --wait --junit report.xml`, `wait device`, `wait ntp`, `with … -- command`, `explain`, `reset`, and with the full scope
-`probe add|remove`, `wg export` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
+`run -f scenario.yaml --wait --junit report.xml`, `wait device`, `wait ntp`, `with … -- command`, `explain`, `device show`, `reset`, and with the full scope
+`probe add|remove`, `device set --dns-name`, `wg export` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
 [API guide](api-guide.md#clients).
 
 ## Security

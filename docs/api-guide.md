@@ -158,6 +158,11 @@ curl -sS -H "Authorization: Bearer $CHAOSGW_TOKEN" "$CHAOSGW_URL/api/v1/devices/
   "online": true,
 ```
 
+A configured device and a WireGuard client also have `dns`: their name in the gateway's DNS when their network has a DNS domain
+(`dns.domain`, #166), the address the DNS proxy answers for it and a `status` (`resolves`, or why it does not: `no_domain`, `no_label`,
+`no_address`, `outside_network`, `taken`, `shadowed`). A configured device gets a name of its own with `dns_name` in a revision, or with
+`chaosctl device set <device> --dns-name <label>`; the [user guide](user-guide.md#device-names-and-domains) has the rules.
+
 `GET /explain` says what the gateway does with one kind of traffic and why, without sending a packet: the verdict of the access rules,
 the fault that wins in each family (and the faults it overrides), and the route. Ask it before a test to see what a profile will do,
 and during a test to find out why a connection is refused:
@@ -616,7 +621,8 @@ from: {probe: probe-iot}
 ## Clients
 
 - **`chaosctl`** is a single Go binary for CI jobs: `chaosctl fault set`, `overlay create`, `run -f scenario.yaml --wait --junit
-  report.xml`, `wait device`, `wait ntp`, `time set`, `with … -- command` (runs a command under a fault and always cleans up), `explain`, `reset`. It reads
+  report.xml`, `wait device`, `wait ntp`, `time set`, `with … -- command` (runs a command under a fault and always cleans up), `explain`,
+  `device show` (a device with its addresses and its DNS name), `reset`, and with the scope `full` `device set --dns-name`. It reads
   `CHAOSGW_URL` and `CHAOSGW_TOKEN` (or `--token-file`) and trusts a self-signed gateway through `CHAOSGW_CA_CERT`,
   `CHAOSGW_FINGERPRINT` or `CHAOSGW_INSECURE`. Standard output is data and standard error is talk, so `id=$(chaosctl fault set …)`
   works. Exit codes: `0` it holds or the run passed, `1` a check failed, `2` the run ended as error or aborted or the command failed,

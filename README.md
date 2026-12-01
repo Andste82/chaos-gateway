@@ -22,7 +22,8 @@ It is built for firmware and IoT developers, QA and CI: plug the device into a t
 
 ## What it can do
 
-- **Be a gateway.** Routed test networks with NAT, DHCP (Kea) and a DNS proxy. Access rules between networks and per device (allow,
+- **Be a gateway.** Routed test networks with NAT, DHCP (Kea) and a DNS proxy that answers a DNS domain per network, with a name for
+  every configured device (`kamera-flur-1.lab.internal`) that follows its address. Access rules between networks and per device (allow,
   drop, reject, TCP reset). Port forwarding. WireGuard hubs and links, with BGP, OSPF and Babel (BIRD).
 - **Break the network.** Latency, jitter, loss, rate limits, reordering, duplication, corruption, blackouts, flapping, MTU and path MTU
   faults. Per device, group, network or for everything. Built-in profiles (LTE and others) and your own.

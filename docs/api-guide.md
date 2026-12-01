@@ -558,6 +558,15 @@ old revision, which is also the way out of [safe mode](recovery.md#safe-mode). A
 refers to is refused with `validation_failed` and the list of references; `?force=true` on the apply removes the overlays and aborts the
 runs.
 
+**Renaming a WireGuard client** is a merge patch of its `name` alone, keyed by its id:
+`{"networks": {"<hub id>": {"clients": {"<client id>": {"name": "rD"}}}}}`. The client keeps its id, its keys and its tunnel, so the
+device needs no new export. After the apply its export is named `rD.conf` and has the new name in its comment line (an export saved
+before differs from a new one only in that line while the gateway still holds the client's private key; for a client exported with
+`export_once` or whose key was deleted, the new export has the placeholder in its `PrivateKey` line), its DNS name in the hub's domain follows the name (#166), and new events and metrics
+carry it. A lookup by the old name (`{clientId}` given as a name, `chaosctl wg export <network> <old name>`) answers 404 from then on,
+so scripts should address a client by its id. The new name is checked like a new client's: a name another client or device has is
+`409 name_taken`, and a DNS name `gw` or one another member of the domain has is refused (`reserved_name`, `duplicate_dns_name`).
+
 A document that you keep in git, such as the scenario of a CI job, is checked against the schema of the spec the same way the
 gateway checks it:
 

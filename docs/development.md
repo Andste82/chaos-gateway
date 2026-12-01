@@ -4095,7 +4095,8 @@ settings and the protocols on the links; part 3) go through the draft too.
   are what the client or site sent (↑), its sent bytes what it received (↓). A link of the gateway exports, under
   **Export**, its **Remote configuration** (`GET /networks/{id}/export?format=conf`, with the warning that it holds the
   remote side's private key and the text on request) and, when a routing protocol of the active configuration runs on
-  it, the **BIRD snippet** (`format=bird`), each as a file (`LinkExportDialog.vue`; plan §2.2.1 "Keys and export"). The
+  it, the **BIRD snippet** (`format=bird`), each as a file and with **Copy to clipboard** of the same text (`LinkExportDialog.vue`,
+  `CopyButton.vue`; plan §2.2.1 "Keys and export"; a copy the browser refuses selects the text and says so, #167). The
   zip of a hub's client configurations stays an API and CLI export: the UI exports each client in its dialog (the
   fetcher reads text, and one dialog per client keeps the "export once" handling in one place). The Linux names (bridges, WireGuard interfaces) appear only in
   the Linux view (D14). The leases of a local network (`LeasesCard.vue`, `GET /networks/{id}/leases`): address, MAC, host
@@ -4107,7 +4108,9 @@ settings and the protocols on the links; part 3) go through the draft too.
   with its fields, "Edit client of <hub>") and **Undo** (it leaves the draft, the other changes stay); one the gateway
   refused is marked NEEDS FIXING, its row says why as text ("The gateway refused it: …"), and **Fix** opens it again in
   the add-client dialog. A refused action on a client of the gateway (a rotation, a disable) is marked the same way in
-  its row, which keeps its actions (rotate again, Undo).
+  its row, which keeps its actions (rotate again, Undo). A renamed client of the gateway (#167) shows its new name, marked
+  CHANGED, and below it "Renamed from <old name> once applied; its tunnel and configuration stay." Each row's Configuration
+  button carries `data-config-of` (the client id), where the focus returns when a configuration that opened by itself closes.
 - **Client actions** (`ClientsCard.vue`, `RotateKeysDialog.vue`, `withEnabled`, `withRotatedKeys`, `rotatedKeyError`,
   `keysText` in `src/lib/networks.ts`; plan §2.2.1, P3-M14-01). A client of the gateway has **Disable**/**Enable**,
   **Rotate keys** and **Delete** next to Configuration. Each is an edit of the configuration draft (`setClient`):
@@ -4120,7 +4123,21 @@ settings and the protocols on the links; part 3) go through the draft too.
   generation 2"), the merge patch carries only the changed members (`{"enabled": false, "key": {"generation": 2}}`,
   `null` for a deleted client), and Preview & apply goes through the drawer, the concurrent-change dialog (reapplying on
   their version of the client) and commit-confirm, which the gateway asks for when the client belongs to a management
-  hub.
+  hub. **Rename** (#167, `RenameClientDialog.vue`) is an edit like Rotate keys (`editFrom`: the client of the gateway with
+  the new name, every other field as it is), so the merge patch is `{"name": "rB"}`, the change reads "name: rA → rB", and
+  renaming back leaves no change. The name is checked as in the add-client dialog (`clientNameError`, the messages of
+  `clientFormErrors`) against `takenClientNames`: the draft's configured devices, its probes (`effectiveProbes`), its
+  clients of every hub and the discovered device views, without the client itself. The device views of configured devices,
+  clients and probes show the active revision, so they count only where they differ from the draft's base
+  (`baseConfigNames`): a member or a name a newer revision added while a dirty draft stays on an older base. A view that
+  matches the base is left out: a client's own `wireguard_client` view would make every name it already has taken, and a
+  name another client or probe gives up in the same draft, a swap included, is free; the add-client dialog uses the same set. When the hub has a DNS domain the dialog says how the
+  client's DNS name changes (`clientDnsChange`: from `ra.<domain>` to `rb.<domain>`, stays, or a first name) and that rules and
+  faults matching the old DNS name as a host name no longer match it; the gateway checks the name again (`409 name_taken`,
+  `reserved_name`, `duplicate_dns_name`), and the drawer lists and marks a `409 name_taken` with its `errors[]` like a 422.
+  A refused rename stands under the field while the name is still the refused one. Only the name can be changed: every other
+  field the UI sets needs a new export somewhere (open item I167-01). The backend needs nothing for it: the keys, the peer
+  and the secrets are keyed by the client's id, so a rename plans no WireGuard operation and no `wg syncconf`.
 - **Add client** (`AddClientDialog.vue`, logic in `src/lib/networks.ts`). The tunnel address is proposed in the browser
   (`nextFreeAddress`): the lowest host address of the hub's subnet that is not the gateway's own, not the network or broadcast
   address and not taken by a client of the gateway or of the draft. Name and address are the common case; Advanced has the
@@ -4137,6 +4154,19 @@ settings and the protocols on the links; part 3) go through the draft too.
   they were (`formFromClient`), each message under the field it is about (`clientFieldOf`; one about the client as a whole,
   or about a part the form does not show, below the form) until the form is changed; the unchanged form is not sent again,
   and the next candidate carries the same client id.
+- **The configuration after adding** (#167, `src/stores/addedClients.ts`). A successful apply in the drawer
+  (`PreviewDrawer.vue`, `draft.newClients()`) adds its new clients to `useAddedClientsStore` with the revision and its status.
+  `ClientsCard.vue` of the client's hub opens its configuration (the unchanged `ClientConfigDialog.vue`, so the export happens
+  once) when the hub's client list shows the client and no dialog or drawer is open in the page (`src/lib/overlays.ts`:
+  `ModalDialog.vue` and `SideDrawer.vue` count themselves while open, so also a dialog of the page such as Edit of the hub,
+  which stays at hand while a revision waits for confirmation); several open one after the other, and the card is keyed by hub so its dialogs never carry over to another hub. A management
+  hub's client is listed only once the revision is active, so it opens after Confirm, also when another tab confirmed. The
+  store drops a revision's clients on its `revision_rolled_back` event and, in `settle` (`AppShell.vue`, on every state and
+  store change), when the state showed the revision waiting and then an older revision active; a later apply drops entries
+  whose client is not in the configuration it applies, and a logout clears the store (`main.ts`). An apply that fails opens
+  nothing. A configuration that opened by itself returns the focus to its row's Configuration button when it closes (the
+  `returnFocus` selector of `ModalDialog.vue` and `ClientConfigDialog.vue`, read by `src/lib/focus.ts` when the dialog
+  opens; the page start when that button is gone).
 - **QR code and download** (`ClientConfigDialog.vue`, `src/lib/qr.ts`). The dialog exports the configuration once
   (`GET /networks/{id}/clients/{client}/export?format=conf`, audited by the gateway) and makes both the QR code (in the
   browser, with `qrcode-generator`: byte mode, error correction M, drawn as an SVG path with a quiet zone) and the `.conf`
@@ -4147,7 +4177,20 @@ settings and the protocols on the links; part 3) go through the draft too.
   answers after the dialog was closed or opened for another client is dropped, so the dialog never shows another client's
   code or file under this client's name. An "export once" text is the only copy of the key and is never dropped: an
   opening for the same client while its export is in flight waits for it instead of exporting again (which would only get
-  the placeholder), and an answer no opening showed is kept in memory and shown by the next opening.
+  the placeholder), and an answer no opening showed is kept in memory and shown by the next opening; a dialog unmounted
+  while its export runs (another hub or page while the configuration that opened by itself exports) ends its opening, so
+  its answer is kept the same way. **Copy to clipboard**
+  (#167, `CopyButton.vue`, `src/lib/clipboard.ts`) copies that same text, never a new export, and reads "Copied" for 2 s
+  with a status line for screen readers. `copyText` uses `navigator.clipboard.writeText` in a secure context and otherwise,
+  or when that is refused, a hidden textarea and `document.execCommand('copy')`: over plain HTTP (a gateway reached by its
+  address) there is no clipboard API. The fallback runs before anything is awaited, since Firefox and Safari copy only
+  during the click, and its textarea goes inside the dialog, because the dialog's focus trap takes the focus back from an
+  element outside it; the focus goes back to the button before the textarea is removed (removing the focused element first
+  would move the focus to the dialog itself). A failed
+  copy selects the configuration text (`selectContents`) and says so with a pointer to the download; the text's `copy`
+  handler (`copyRawSelection`) puts the selected text itself into the clipboard on Ctrl+C, because the browser copies a
+  selection as it renders it and drops the newline that ends the last line of a `<pre>`. The downloads of both
+  dialogs use `downloadText` (`src/lib/download.ts`).
 - **Access matrix** (`AccessMatrix.vue`, logic in `src/lib/networks.ts`). Rows are the test and WireGuard networks, columns
   the Internet (uplink), the networks and the management network; a cell is Allowed or Blocked with a text label, "default"
   when no entry exists (the spec's default: a local test network reaches the uplink, everything else is blocked; a column
@@ -4303,6 +4346,12 @@ settings and the protocols on the links; part 3) go through the draft too.
 | The nft renderer: the recorded `nft -j` listing, named counters, maps, cut sets, the expressions of the compiler, an unknown one as JSON | `internal/linux/nftrender_test.go` |
 | `GET /state/linux/{kind}/{id}`: a rule's rules, counter and source set, a fault's mark chain, counters, elements, classes and netem queues, a device's identity and classification elements, nothing of another object, by id and name (a name only one rule can carry), empty for an object the kernel lacks (P3-M14-03) | `TestTheLinuxViewOfOneRuleFaultOrDeviceShowsWhatTheCompilerMadeForIt`, `TestTheLinuxViewFindsARuleByANameThatOnlyOneRuleCanCarry` (`internal/api/linuxobject_test.go`), `TestRenderObjectShowsOnlyWhatTheSelectionNames` (`internal/apply/objectview_test.go`), `TestTheLinuxViewSelectsAnObjectByTheNamesTheCompilerGaveIt`, `TestAMapKeyCoversAnAddressAsAnAddressPrefixOrRange` (`internal/engine/linuxview_internal_test.go`) |
 | A client of the draft opens again as the form that made it; the gateway's messages by field | `src/lib/networks.test.ts` "opens a client of the draft again as the form that made it", "puts the gateway's messages under the field they are about" |
+| A client's name, new or renamed (#167): the messages, what counts as taken (not the client itself, not the device views the draft's base has, the probes as the draft has them, a member or name a newer revision added while the draft stays on an older base), names given up in the same draft, another case of its own name, the DNS hint | `src/lib/networks.test.ts` "a client's name, new or renamed" |
+| Draft: a rename is a change of the name alone and renaming back is none; `newClients` lists only added clients (#167) | `src/stores/draft.networks.test.ts` "a rename of a client of the gateway is a change of its name alone: …", "newClients lists the clients the draft adds, …" |
+| The clients whose configuration opens after the apply: awaited until the hub lists them, kept while a revision waits, dropped on a rollback (by event or by the state), on a later apply and at a logout (#167; the logout's wiring in `main.ts` is tested in `networks.spec.ts`) | `src/stores/addedClients.test.ts`; `src/composables/eventStream.test.ts` "a rollback event drops the clients its revision added" |
+| An export-once answer that comes after its dialog was unmounted is kept for the next opening, without a second export; an open modal dialog or drawer is counted until it closes or is unmounted (#167) | `src/components/networks/ClientConfigDialog.test.ts`; `src/components/ui/components.test.ts` "an open modal dialog or side drawer is counted as open until it closes or is unmounted" |
+| Copy to clipboard (#167): the clipboard API in a secure context, the fallback outside it, without an API or when refused, inside the dialog, before anything is awaited, the focus back, failures; the raw text of a selection on Ctrl+C (`copyRawSelection`); the button's Copied state and its status; the download helper; the focus returned to a row | `src/lib/clipboard.test.ts`, `src/components/ui/components.test.ts` "copy button", `src/lib/download.test.ts`, `src/lib/focus.test.ts` "a dialog with a return selector …" |
+| A rename changes no tunnel (#167): no WireGuard operation, no syncconf, the session and the key stay; the same keys in an export under the new name; the id stays and the old name is 404; the name checked like a new client's | `TestRenamingAClientLeavesItsTunnelAlone` (`internal/apply/wireguard_test.go`), `TestARenamedClientExportsTheSameKeysUnderItsNewName` (`internal/wireguard/export_test.go`), `TestARenamedClientKeepsItsIdAndKeysAndItsExportTakesTheNewName`, `TestARenameIsCheckedLikeANewClient` (`internal/api/views_test.go`) |
 | The PNG QR code of the gateway (`wireguard.QRPNG`): every module a square of whole pixels, 100 codes of random configurations decode | `TestEveryQRCodeDecodes` (`internal/wireguard/export_test.go`) |
 | The network form: a test network with several ports, DHCP and DNS and a hub and a link built as the spec accepts them (the generated Zod schema), the checks under the fields (also reserved ranges and option codes, host bits, the shortest lease), the hidden pools with DHCP off and a changed subnet, the form of a network and what it keeps, a port named by MAC only in the port picker, the fields under Advanced, the gateway's messages by field, the proposals (P3-M14-01); the DNS domain of a LAN and a WireGuard network, its checks and warnings and the WireGuard static entries (#166) | `src/lib/networkForm.test.ts`, `src/lib/dnsName.test.ts` |
 | The routing forms: durations and prefix filters, an OSPF protocol and the BIRD settings as the spec accepts them, the checks (the external mode's filter only while it is on; host bits in announced and allowed prefixes), the changes in words of each timer, what they keep, the gateway's messages by field (P3-M14-01) | `src/lib/routingForm.test.ts` |
@@ -4310,6 +4359,7 @@ settings and the protocols on the links; part 3) go through the draft too.
 | Deleting a network that is referenced: `unknown_reference` at every referring object with the network's id in the message; deleted with its references, it goes | `TestDeletingAReferencedNetworkNamesEveryReference` (`internal/domain/candidate_test.go`) |
 | Screens against the mocked API (Playwright) | `web/e2e/networks.spec.ts`, `web/e2e/network-forms.spec.ts` (the network and routing forms) |
 | The browser flow against the real stack | `TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel` (`internal/api/e2e_ui_test.go`, tags `testbed,browser`) with `web/e2e-testbed/wireguard.spec.ts` |
+| A renamed client keeps its tunnel on the real kernel and its DNS name follows the new name (#167, level 1) | `TestARenamedWireGuardClientKeepsItsTunnelAndItsDNSNameFollowsOnTheRealKernel` (`internal/api/e2e_dnsnames_test.go`, M20 list of `.github/level1-tests.env`) |
 
 **The mocked API** (`web/e2e/mock.ts`) grew the networks of the testbed's configuration (`withNetworks`: IoT and Test, the
 hub lab-hub with the client rA, the management hub admin, the link site-b with a BGP session), network views whose
@@ -4320,7 +4370,10 @@ management hub answers `pending_confirm` with a deadline `confirmWindowMs` away 
 /revisions/{id}/rollback`, and `rollBackPending`, which rolls the waiting revision back and returns the event the gateway
 would send. The preview names added clients and the matrix change and says whether the change needs a confirmation.
 `rejectRevision` may be a function of the merge patch (a refusal that names the new client's id), and `exportGate` holds
-the next client export back (a slow export). For the network and routing forms (P3-M14-01) it lists the host's interfaces
+the next client export back (a slow export). For #167 the export starts with the gateway's comment line `# Chaos Gateway:
+<name> on <hub>`, a `rejectRevision` refusal with a `duplicate_name` among its errors is `409 name_taken` with all of
+them, as the gateway answers, and
+`confirmPending()` confirms the waiting revision as another tab would (the `/confirm` handler uses it too). For the network and routing forms (P3-M14-01) it lists the host's interfaces
 (`GET /system/interfaces`, `hostInterfaces`), lists the networks of the active configuration once it has networks (an
 applied new network appears, a deleted one goes; a local network's ports follow its configuration), answers `GET
 /routing` from the active configuration, names added, changed and removed networks and routing protocols in the preview,
@@ -4331,13 +4384,17 @@ management network has an interface of its own (`eth5`).
 **The browser flow in the testbed.** `TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel` builds the testbed with the
 configuration of `testbed_wg.yaml`, polls the WireGuard state every second and gives commit-confirm a window of 90 s. In
 Chromium: log in; on the hub lab-hub add the client rC (the proposed address 10.99.0.3), preview it (the Linux changes
-have its peer), apply; open its configuration, decode the QR code from a screenshot of it (jsQR) and compare it with the
-downloaded file, save the file where the Go test waits for it. The Go test brings the tunnel up from that file in the
+have its peer), apply; its configuration opens by itself (#167): decode the QR code from a screenshot of it (jsQR) and
+compare it with the downloaded file, save the file where the Go test waits for it. The Go test brings the tunnel up from that file in the
 remote client's namespace (`wg-quick up`) and pings the hub through it; the browser waits until the client list shows rC
-online. Then on the management hub admin add a client (proposed 10.98.0.3): the preview says that the change can cut the
+online. Then rC is renamed to rD in its row (#167): the row says "Renamed from rC once applied", the preview names rD, after
+the apply the row (found by its `data-config-of` id) shows rD online and no configuration opened, and the browser writes the
+client's id to the marker file `CHAOSGW_RENAMED_OUT`. The Go test then checks that rD has rC's id, that rC is 404, that the
+gateway's peer has the same public key (taken from the private key of the saved file) and that the file saved before the
+rename still pings the hub. Then on the management hub admin add a client (proposed 10.98.0.3): the preview says that the change can cut the
 admin off, the apply waits for confirmation, the banner counts down with Roll back now and Confirm; nobody confirms, and
 the client is not listed while the revision waits (the views show the active revision), the toast "Revision N rolled back ·
-It was not confirmed in time. Rolled back to revision …" appears and the banner goes. Back in Go: the saved configuration has rC's address and a private key, the tunnel
+It was not confirmed in time. Rolled back to revision …" appears and the banner goes, and no configuration opened. Back in Go: the saved configuration has rC's address and a private key, the tunnel
 carries traffic, the API has rC online, the management hub's client does not exist, and nothing waits for confirmation.
 CI runs it with the other browser flows in the job `testbed-ui` (`-run InTheBrowser`). Locally: `make build-web && make
 test-vm ARGS='-tags testbed,browser -run TestAWireGuardClientCreatedInTheBrowser -mem 3G -cpus 4 -test-timeout 80m
@@ -4363,6 +4420,9 @@ not run on this branch with the M14 flow yet.
 | Scope: WireGuard networks with client list, client status | `networks.spec.ts` "a WireGuard hub lists its clients with their status; a link shows its peer and its routes", "a client that goes offline is shown offline after the next poll", "backing out of the drawer keeps the new client in the draft, marked NEW, …", "a new client not applied yet can be edited and undone on its own; the other changes of the draft stay", "a refused action on a client of the gateway is marked in its row, with what the gateway said and its actions" (the traffic arrows are the remote side's in the first test) |
 | Scope: add-client dialog (proposes the next free tunnel address of the hub, computed client-side) | `networks.spec.ts` "add a client: …" (the proposal, the checks under the fields, the request, the next proposal after the apply), "a new client the gateway refuses says why in its row; Fix opens it again with the message under its field"; `src/lib/networks.test.ts` "the next free tunnel address of a hub (plan M14, computed client-side)", "the add-client form"; other clients' networks as a choice: "add a client: …", `src/lib/networks.test.ts` "offers the other clients' networks as what a client may reach, …" |
 | Scope: QR dialog and config download | `networks.spec.ts` "the QR code of a client decodes to the configuration the download saves, from one export", "a client exported once: …", "a slow export of one client never shows up in the dialog of another", "an export-once key is never lost: …", "an export-once answer that arrives while no dialog is open …"; the testbed flow; a link's remote configuration and BIRD snippet (plan §2.2.1): "a link exports its remote side's configuration, with the secret warning, and the BIRD snippet of the protocol on it", "a link without a routing protocol offers no BIRD snippet" |
+| The configuration right after adding (#167): opens after a successful apply with QR code, download and copy from one export, the focus back on the row, not again after a refetch; export once; several clients in turn; nothing after a failed apply or a rollback; a client applied from another screen; on a management hub after Confirm, also from elsewhere; a client brought back by a reapply | `networks.spec.ts` "add a client: after the apply its configuration opens with the QR code, the download and the copy, from one export", "a new export-once client: …", "two clients applied together open their configurations one after the other", "a failed apply opens no configuration", "a client applied while another screen is shown opens its configuration when its hub is opened, …", "commit-confirm: a revision confirmed elsewhere opens the configuration of its client too" and the three commit-confirm tests above, "a client confirmed while another dialog of the page is open opens its configuration only after that dialog is closed", "a logout drops the configurations still to open: …"; `concurrent-edit.spec.ts` "a client disabled here and deleted by another revision comes back with the reapply, …"; `src/stores/addedClients.test.ts`; the testbed flow |
+| Copy to clipboard (#167): the text the download saves, from the same export; over plain HTTP by the fallback; a refused copy says so and selects the text, and Ctrl+C on it copies the download's text, its final newline included; a link's remote configuration and BIRD snippet | `networks.spec.ts` "Copy to clipboard puts the text the download saves into the clipboard, from the same one export", "over plain HTTP the copy falls back and still puts the download's text into the clipboard (…)" (a client and a link), "when the browser cannot copy, the dialog says so, …", "when the browser cannot copy a link export, …", "the remote configuration and the BIRD snippet of a link copy the text their download saves"; `src/lib/clipboard.test.ts`, `components.test.ts` "copy button" |
+| Rename an applied client (#167): the name alone through the draft, the drawer, the conflict dialog and commit-confirm; the export under the new name with the same keys; the checks of a new client and the DNS hint; Undo; a refusal under the field and a 409 `name_taken`; the tunnel stays on the real kernel | `networks.spec.ts` "rename an applied client: …", "a renamed export-once client that was exported already shows the placeholder under its new file name", "Undo takes a rename back, and renaming back to the old name leaves no change", "the rename dialog checks the name like the add dialog, without the client itself", "a rename the gateway refuses stands under the name when the dialog opens again", "a rename dialog open while Back goes straight to another hub's page closes and changes nothing", "a name the gateway says is taken (409 name_taken) is listed and marked like any refused change", "renaming a client of the management hub waits for confirmation, and the list takes the name once confirmed"; `concurrent-edit.spec.ts` "a client renamed while another revision changes it: their field stays"; `src/lib/networks.test.ts` "a client's name, new or renamed"; `TestRenamingAClientLeavesItsTunnelAlone`, `TestARenamedClientExportsTheSameKeysUnderItsNewName`, `TestARenamedClientKeepsItsIdAndKeysAndItsExportTakesTheNewName`, `TestARenameIsCheckedLikeANewClient`; level 1 `TestARenamedWireGuardClientKeepsItsTunnelAndItsDNSNameFollowsOnTheRealKernel` and the testbed flow |
 | Client actions: disable/enable, rotate keys, delete through the draft, the drawer, the conflict dialog and commit-confirm (P3-M14-01, part 1) | `networks.spec.ts` "client actions: disable and rotate the keys of a client through the draft, the drawer and the apply; Undo takes them back (P3-M14-01)", "client actions: a client the configuration has with enabled: true is no change after Disable and Enable, and Undo goes back to it (P3-M14-01)", "client actions: a client changed meanwhile through the API opens the conflict dialog, and reapplying keeps their change (P3-M14-01)", "client actions: a draft rebased onto another revision's key rotation shows no rotation of its own (P3-M14-01)", "client actions: delete a client, Undo brings it back, deleted through the drawer it is gone (P3-M14-01)", "client actions: a client with its own key rotates by its new public key, checked under the field (P3-M14-01)", "client actions: disabling a client of the management hub waits for confirmation (P3-M14-01)"; `src/lib/networks.test.ts` "the client actions (P3-M14-01)"; `src/stores/draft.test.ts` "the client actions are changes in words and a merge patch of their fields (P3-M14-01)" |
 | Network forms: create, edit and delete local test networks (several ports, DHCP, DNS) and WireGuard hubs and links through the draft, the drawer, the conflict dialog and commit-confirm; validation errors under the fields; what still refers to a deleted network (P3-M14-01, part 2) | `network-forms.spec.ts` "network forms: add a test network with several ports through the drawer; after the apply it is listed with both ports (P3-M12-04)", "network forms: edit a test network — a second port, a pool and DNS; the patch has only what changed, Undo takes it back (P3-M12-04)", "network forms: delete a test network through the drawer; Undo before brings it back", "network forms: deleting a network that a device, a fault, rules, the access matrix and the routing still refer to shows what the gateway reports", "network forms: a port the configuration names by MAC only is shown ticked on its host interface, once, and can be removed", "network forms: a check of a field under Advanced opens Advanced; hidden again, the form says where the problem is", "network forms: the checks stand under the fields, and Preview & apply waits until the form is valid", "network forms: a network the gateway refuses says why; Fix opens it again with the gateway's message under its field", "network forms: a WireGuard hub is added, and edited — its clients stay out of the patch", "network forms: a WireGuard link is added with its peer and routes, and edited", "network forms: a management WireGuard network is lockout-relevant — the apply waits for confirmation, Confirm makes it active" (and the management hub admin deleted, confirmed and gone), "network forms: deleting a WireGuard link its routing protocol runs on is refused with the protocol named; deleted with the protocol, the link is gone", "network forms: a network changed meanwhile through the API opens the conflict dialog, and reapplying keeps their change", "network forms: a new network of the draft that is undone or deleted again goes back to the list, not to "not found"", "network forms: DHCP switched off and the subnet changed — the hidden pools that no longer fit leave the network, so the gateway does not refuse them"; `src/lib/networkForm.test.ts`; `src/stores/draft.networks.test.ts`; backend `TestDeletingAReferencedNetworkNamesEveryReference` |
 | A LAN network with several ports (P3-M12-04) | `network-forms.spec.ts` "network forms: add a test network with several ports through the drawer; after the apply it is listed with both ports (P3-M12-04)", "network forms: edit a test network — a second port, a pool and DNS; the patch has only what changed, Undo takes it back (P3-M12-04)"; `src/lib/networkForm.test.ts` "a test network with several ports, DHCP and DNS: no problem, and the network the spec accepts" |
@@ -5375,7 +5435,8 @@ what they leave out.
 - **`wg export <network> <client>`** (plan §2.2.1) downloads a client's configuration (`conf`, `png`, `svg`) from the API;
   the file is written with mode 0600 because it holds the private key, also over an existing file (it is made anew next to the
   target and renamed over it, so the mode of what was there does not count and a symbolic link is replaced, not followed; as
-  `chaosgw wg export` does; P4-AUDIT-31).
+  `chaosgw wg export` does; P4-AUDIT-31). A client given by name is looked up by its current name: after a rename (#167) the
+  old name is 404, while the id, which a rename never changes, still finds it.
 
 ### Example suites
 
@@ -7072,10 +7133,10 @@ network, a missing flag or name) that leave no candidate behind, a removal refus
 away, removal by id, the probe that is gone, and a token with the scope `overlays` that lists and is refused the changes); the harness gives every gateway of the tests a probe's DHCP socket (nobody answers), so
 an API test can make a probe without `probeNet`. Web unit tests (`make test-web`): `src/lib/probeForm.test.ts` (the checks, the form and the stored probe, the words, the rows and their state) and
 `src/stores/draft.probes.test.ts` (the changes, the patch, the server's messages, discard, the removal together with a rule, a fault, a group and a forward and its Undo with and without the record, the
-removal of a device unchanged, and the overlaps and the reapply on another revision). Playwright against the mocked API (`e2e/probe-management.spec.ts`, 13 tests): a probe added through the dialog and the
+removal of a device unchanged, and the overlaps and the reapply on another revision). Playwright against the mocked API (`e2e/probe-management.spec.ts`, 15 tests): a probe added through the dialog and the
 drawer is NEW without an address until the apply and listed with its address after it, removed through the dialog and the drawer, edited (CHANGED, "change not applied yet", Undo), Remove then Undo, a probe only
 the draft has taken out with Undo, the checks under the fields, the gateway's refusal under the field with *Fix*, the removal together with a rule, an overlay named in the removal, the empty state that opens the
-dialog, a gateway without the feature, and a revision that waits for confirmation (the dialogs wait). No level 1 test: a probe built by an apply is M25's (`M25_LEVEL1`), and the path the commands take is the API's.
+dialog, a gateway without the feature, a revision that waits for confirmation (the dialogs wait), and the name a WireGuard client gets in the draft taken for a probe (#167). No level 1 test: a probe built by an apply is M25's (`M25_LEVEL1`), and the path the commands take is the API's.
 
 ### Acceptance map (plan M26a "Scope" and "Tests")
 

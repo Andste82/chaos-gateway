@@ -66,6 +66,9 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
 - **Issue #166** (DNS names for devices and a domain per network, branch `feat/166-dns-names`): what the implementation could not settle
   is under [Issue #166 open items](#issue-166-open-items) at the end of the file, I166-01 to I166-04; each records the option that was
   implemented so the work was not blocked.
+- **Issue #167** (WireGuard clients in the web UI: the configuration right after adding, copy to clipboard, rename an applied client,
+  branch `feat/167-wireguard-clients`): what the issue left for later is under [Issue #167 open items](#issue-167-open-items) at the end
+  of the file, I167-01 to I167-03.
 
 ## Phase 1 audit result
 
@@ -3723,3 +3726,59 @@ Found while implementing issue #166 (a DNS domain per network, DNS names for con
 - Recommendation: (a).
 - Needs maintainer: no
 - Effort: none for (a), L for (b)
+
+## Issue #167 open items
+
+Found while implementing issue #167 (the configuration of a new WireGuard client right after the apply, copy to clipboard, renaming an
+applied client) on the branch `feat/167-wireguard-clients`. Each item records what was implemented; the level 1 tests of the issue
+(`TestARenamedWireGuardClientKeepsItsTunnelAndItsDNSNameFollowsOnTheRealKernel` in `M20_LEVEL1` and the rename step of the testbed
+browser flow) were written and vetted in a container without namespaces and are proven only by CI.
+
+### I167-01 Editing the other fields of an applied client
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The UI renames an applied client and nothing else (plan D39). Its client networks, DNS, keepalive and what it
+  may reach each change what its exported configuration says or what the remote side must route, so an edit needs a new export of the
+  client (and the UI would have to say so, like a key rotation does). Description and labels need no export, but the UI has no editor
+  for them for any object. Until then such a change goes through the API (a merge patch of the client) or deleting and adding the
+  client again.
+- Evidence: `web/src/components/networks/ClientsCard.vue`, `web/src/components/networks/RenameClientDialog.vue`, plan §2.2.1, D39.
+- Task: decide whether the client dialog edits an applied client.
+- Options: (a) as implemented: the name only; (b) the add-client dialog opens an applied client too, and the row and the dialog say
+  which changes need a new export, which then opens after the apply like a new client's configuration.
+- Recommendation: (b) as its own issue, when users ask for it.
+- Needs maintainer: yes
+- Effort: M for (b)
+
+### I167-02 Renaming a client of a management hub waits for confirmation
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. `LockoutRelevant` compares a management WireGuard network as a whole, so a change of any of its clients, a
+  rename included, waits for Confirm, although a rename cannot cut the administrator off. The UI says so in the rename dialog.
+- Evidence: `internal/engine/lockout.go` (`LockoutRelevant`), `networks.spec.ts` "renaming a client of the management hub waits for
+  confirmation, and the list takes the name once confirmed".
+- Task: decide whether a change of a management hub's client that touches neither its keys, its address, its networks nor its
+  `enabled` state needs confirmation.
+- Options: (a) as implemented: every change of a management network is confirmed; (b) compare the fields that decide the tunnel
+  and the access, and apply a rename without confirmation.
+- Recommendation: (a): a rename of the administrator's own tunnel is rare, and a confirmation too many is safe.
+- Needs maintainer: no
+- Effort: none for (a), S for (b)
+
+### I167-03 Rules and faults that name a renamed client's old DNS name
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. A rename changes the client's DNS name in the hub's domain (#166). A rule, fault or DNS fault whose host
+  name selector names the old name (`ra.vpn.internal`) stops matching without a warning: host names are not references, so the
+  gateway does not check them. The rename dialog says so when the hub has a domain, and the user guide does.
+- Evidence: `web/src/components/networks/RenameClientDialog.vue` (`rename-note`), docs/user-guide.md "Networks, WireGuard and port
+  forwarding".
+- Task: decide whether the preview warns about host name selectors that name a DNS name the revision takes away.
+- Options: (a) as implemented: the note in the dialog and the documentation; (b) a preview warning for every selector that names a
+  name of a gateway zone that no device, client or static entry has any more (also for a renamed or deleted device).
+- Recommendation: (b) as its own issue, since it applies to devices as well.
+- Needs maintainer: yes
+- Effort: S for (b)

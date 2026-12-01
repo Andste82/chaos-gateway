@@ -33,7 +33,7 @@ CSRF token instead; a script never needs that. A token has one of three scopes:
 
 | Scope | Allows |
 |---|---|
-| `read` | every read, the event stream and `explain`; no change |
+| `read` | every read, the event stream and `explain`, including the download of captures not marked sensitive; no change |
 | `overlays` | `read`, and: overlays, runs, captures, diagnostics, the calibration of probes, and `reset` of the caller's own overlays and runs |
 | `full` | everything: configuration (revisions), `reset?owner=all`, tokens, the HTTPS certificate, the export of WireGuard keys |
 
@@ -42,9 +42,45 @@ device. It can impair any target (a device, a network or everything), aim diagno
 and download the unencrypted traffic of any device (captures marked sensitive need `full`). Treat the token as a lab-wide credential.
 The scope every operation needs is in the spec (`x-required-scope`), and a test pins it for all of them.
 
-The web app has no screen for tokens; the first token is made from the admin session. Log in with the admin password (the
+The first token is made in the web app. Log in with the admin password and open **API tokens** in the sidebar (above
+**Log out**); the page needs the session's scope `full`, which the admin session has. **New token** asks for a name (1 to 64
+characters), the scope (`overlays` is preselected) and when the token expires (30 days, 90 days, a year, never, or a custom time
+like `14d` or `12h`; 90 days is preselected). The value is shown once, in the dialog that answers **Create token**: copy it there, together with the two
+ready-made lines below it (an `export CHAOSGW_URL=… CHAOSGW_TOKEN=…` line for `chaosctl` and a `curl` call that checks the token). The gateway
+keeps only the value's hash; once the dialog is closed, the value cannot be shown again, and a lost token is revoked and made
+anew. The [user guide](user-guide.md#api-tokens) describes the page.
+
+A token with the scope `full` manages the tokens from the command line as well: `chaosctl token create <name> --scope read|overlays|full
+[--expires-in 90d] [--out FILE]` prints the value once (or writes it to the file, readable only by its owner; a file it cannot
+write is refused before the token is made, and a token whose file cannot be finished is revoked again), `chaosctl token list`
+lists the tokens and marks the one the command uses with `*`, and `chaosctl token revoke <id|name>` revokes one. A token given
+with `--token-file` or `--token` wins over the variable `CHAOSGW_TOKEN`, so a script can switch tokens per command. A token with
+the scope `read` reads, is refused where it needs more, and gets `401` once it is revoked:
+
+```sh run
+CHAOSGW_TOKEN=$CHAOSGW_ADMIN_TOKEN chaosctl token create ci-docs --scope read --expires-in 30d --out ci-docs.token
+cut -c1-4 ci-docs.token
+chaosctl --token-file ci-docs.token overlay list
+chaosctl --token-file ci-docs.token token list || echo "token list: exit $?"
+CHAOSGW_TOKEN=$CHAOSGW_ADMIN_TOKEN chaosctl token revoke ci-docs
+chaosctl --token-file ci-docs.token overlay list || echo "after the revoke: exit $?"
+```
+
+```text output
+created token ci-docs (scope read, expires …, id …); the value is shown only now
+wrote ci-docs.token
+cgw_
+ID  KIND  OWNER  EXPIRES
+chaosctl: 403 forbidden: this operation needs the scope "full"
+token list: exit 2
+revoked token ci-docs (…)
+chaosctl: 401 unauthorized: the token is invalid, expired or revoked
+after the revoke: exit 2
+```
+
+Without the web app or `chaosctl`, the token is made from the admin session with `curl`. Log in with the admin password (the
 session cookie and a CSRF token come back), then create the token with the CSRF token in `X-CSRF-Token`; a token creates further
-tokens without that. The value is shown once and the gateway keeps only its hash:
+tokens without that. The value is in this answer only:
 
 ```sh run
 api="$CHAOSGW_URL/api/v1"
@@ -60,8 +96,13 @@ full
   "token"
 ```
 
-`GET /api/v1/auth/tokens` lists the tokens without their secrets, `DELETE /api/v1/auth/tokens/{tokenId}` revokes one. A call without a
-token, or with a wrong one, is answered with `401` (`unauthorized`); a token whose scope is too small with `403` (`forbidden`).
+`GET /api/v1/auth/tokens` lists the tokens without their secrets, `DELETE /api/v1/auth/tokens/{tokenId}` revokes one
+(`chaosctl token list` and `chaosctl token revoke`; the **API tokens** page). A call without a token, or with a wrong one, is
+answered with `401` (`unauthorized`); a token whose scope is too small with `403` (`forbidden`). A revoked token's next request
+gets `401` at once; an event stream it opened before ends at its next keepalive, within 15 seconds. Revoking deletes the
+credential only: the overlays and runs the token owns stay (an overlay without a `ttl` stays until it is removed), and as the
+token's own `POST /reset` now gets `401`, a token with the scope `full` removes them (`POST /reset?owner=all`, which removes every
+owner's, or `DELETE /overlays/{overlayId}` and `POST /runs/{runId}/abort`).
 
 ## Conventions
 

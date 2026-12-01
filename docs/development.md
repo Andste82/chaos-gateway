@@ -9,7 +9,7 @@ How to build, test and generate code. Everything runs in the devcontainer
 |---|---|
 | `api/` | `openapi.yaml`, the source of truth for the domain model and the REST API; examples and their validator |
 | `cmd/chaosgw`, `cmd/chaosctl` | the core binary and the CLI (`chaosgw exec` is the executor, which removes everything it created when it stops, and `chaosgw teardown` does that on demand (M27); `chaosgw tls` is the TLS responder (M21), which hands the connections of the case `intercept` to the proxy (M22); `cmd/chaosctl` is a `main` over `internal/ctl`) |
-| `internal/ctl` | `chaosctl` (M18): the commands (Cobra), the API client with its token and certificate options, runs that are waited for with their lease, `wait device`, `with`; the commands of the application-layer kinds, `dns set`, `time set` (M34), `tls set` and `dhcp set` (M23b), `wait ntp` (M34), and the interception, `intercept set`, `intercept flows` and `tls ca` (M23c); the probes, `probe list`, `probe add` and `probe remove` (M26a); the devices, `device show` and `device set --dns-name` (#166) |
+| `internal/ctl` | `chaosctl` (M18): the commands (Cobra), the API client with its token and certificate options, runs that are waited for with their lease, `wait device`, `with`; the commands of the application-layer kinds, `dns set`, `time set` (M34), `tls set` and `dhcp set` (M23b), `wait ntp` (M34), and the interception, `intercept set`, `intercept flows` and `tls ca` (M23c); the probes, `probe list`, `probe add` and `probe remove` (M26a); the devices, `device show` and `device set --dns-name` (#166); the API tokens, `token list|create|revoke` (#169) |
 | `internal/clock` | injectable clock: real and fake, wall time apart from monotonic time |
 | `internal/preflight` | kernel version, the one shared kernel-module list, namespace capability |
 | `internal/testbed` | namespace topologies for integration tests; `vmrun` runs them in a VM; the starter of the interception proxy for the tests that run the real mitmproxy (M22) |
@@ -47,7 +47,7 @@ How to build, test and generate code. Everything runs in the devcontainer
 | `internal/apiserver` | generated Gin server interface (imports the model; the handlers follow in M5) |
 | `tools/testvm` | runs the testbed tests: directly or in a VM |
 | `web/` | the web app (M12; scenarios M19; captures M23a; the forms of the DNS, TLS and DHCP kinds M23b; the interception M23c; the diagnostics M24): Vue 3, Vite, Tailwind 4, TanStack Query, Pinia, Reka UI, Vue Router, uPlot; `web/embed.go` embeds its build into `chaosgw` (tag `webui`) |
-| `web/e2e`, `web/e2e-testbed` | Playwright: the screens against a mocked API, and the browser flows against the real stack in the testbed |
+| `web/e2e`, `web/e2e-testbed` | Playwright: the screens against a mocked API (the API tokens screen in `tokens.spec.ts`, #169), and the browser flows against the real stack in the testbed (`first-start`, `faults`, `wireguard`, and `tokens.spec.ts` for #169) |
 | `clients/` | generated TypeScript and Python clients (not committed), and `clients/examples`: the example suites for pytest and Jest and a scenario file (M18) |
 | `internal/docscheck` | the checks of the user documentation (M30): the fenced blocks of `docs/*.md` with the words of their info string, the lint, the links and anchors, and the matching of printed output |
 | `deploy/` | the container image (multi-arch) and the compose files of the deployment ([`install.md`](install.md)); `internal/executor/hardening_test.go` pins their hardening |
@@ -3753,7 +3753,7 @@ leave through the chosen uplink. The privileged-container job of CI has not run 
 | … safe mode | `states.spec.ts` "safe mode: a full-width red banner with the reason and the way to recovery" |
 | … the other states of §2.17 that M12 brings: commit-confirm, expiring overlays, live updates, validation, login, setup | `states.spec.ts` (commit-confirm, its timeout, live updates, expiring overlays), `setup.spec.ts` (the wizard with its validation and Next disabled until a step is valid, free proposals, errors tied to their fields, the request, the confirmation, a countdown on the gateway's clock, Confirm until the gateway rolled back, Start again after a rollback, the session store following it, a rollback while the browser is in the shell), `login.spec.ts` (a logout drops the draft and the data read, a locked-out login says how long to wait, its alert announced once while the countdown beside it ticks), `overview.spec.ts` (every item links to its detail), `devices.spec.ts` (rows with the compact fault chips, adopt, an adoption marked until it is applied and its Undo, a refused base, the search field's focus ring), `device-detail.spec.ts` (removing a network's fault asks first, a configured fault that wins, the router and DNS servers the network hands out, an adoption marked) |
 | Keyboard focus and the visual system (plan §2.17 Accessibility, Visual system; the Phase 3 audit) | `faults.spec.ts` "keyboard: Remove and Undo hand the focus to each other, and the drawer gives it back to the bar or the page", `rules.spec.ts` "keyboard: deleting a rule puts the focus on its Undo, and Undo on the rule again", "the selected rule is marked for assistive technology too, not only by its colour", `devices.spec.ts` "an adoption in the changes is marked in the list, Undo takes it back and keeps the focus there", `network-forms.spec.ts` "a tall form keeps its action row in view at 1440 × 900", `networks.spec.ts` "the access matrix keeps its columns readable and scrolls inside its card when there are many networks", `src/styles.test.ts` |
-| One vertical scrollbar per page (issue #165) | `layout.spec.ts` "one vertical scrollbar on every page at 1280×800" and "… at 390×844": every page with 85 devices, the safe mode banner and a change in the draft scrolls only in `<main>`, the document does not scroll, nothing is cut off, and the head of the device list stays in view at its end |
+| One vertical scrollbar per page (issue #165) | `layout.spec.ts` "one vertical scrollbar on every page at 1280×800" and "… at 390×844": every page (API tokens with 60 more tokens, #169) with 85 devices, the safe mode banner and a change in the draft scrolls only in `<main>`, the document does not scroll, nothing is cut off, and the head of the device list stays in view at its end |
 | The overview topology draws a management network apart from the test networks (plan §2.17 Overview; P3-AUDIT-38) | `overview.spec.ts` "a management network is drawn apart from the test networks, off the faulted path (P3-AUDIT-38)" |
 | An E2E flow in the testbed: first start with setup token → assign interfaces → see a discovered device | `TestFirstStartInTheBrowserUntilADiscoveredDevice` + `web/e2e-testbed/first-start.spec.ts` (CI job `testbed-ui`) |
 
@@ -5978,6 +5978,119 @@ checks the DNS plan (what the proxy's zone is made of), and the API test moves a
 | (proposal) duplicate names in a domain are refused, and `gw` (devices without a configured network: the preview warning `dns_name_taken`, see Decisions) | `TestTwoDevicesWithTheSameNameInADomainAreRefused`, `TestGwIsReservedInADomain`, `TestAnObservedDeviceThatCollidesLosesToAConfiguredOneThenByID`, `TestThePreviewWarnsAboutAnObservedDeviceWhoseNameIsTaken`, `TestThePreviewWarnsAboutAnObservedDeviceWhoseDNSNameIsTaken`, `TestThePreviewWarnsWhenANewDeviceWouldTakeTheNameOfAnObservedOne`; web: `deviceForm.test.ts` |
 | (proposal) WireGuard: the domain is answered and in the export, static entries are fixed | `TestAWireGuardDomainAnswersItsClientsOnTheRealKernel` (level 1), `TestAWireGuardNetworkHasItsStaticEntriesAndItsZone`, `TestTheGatewayModeCarriesTheHubsDomain`, `TestAClientAsTheUIWritesItExportsTheHubsDomain`, `TestWithoutAHubDomainTheExportIsUnchanged`, `TestTheStaticEntriesOfAWireGuardNetworkAreValidated`; web: `networks.spec.ts`, `network-forms.spec.ts` |
 | (tasks) explain, the device detail and chaosctl show the name and its address; chaosctl sets it | `TestExplainNamesTheSourceDevicesDNSName`, `TestExplainResolvesADeviceNameAsDestinationFromItsZone`, `TestTheDeviceViewShowsTheDNSNameAndItsAddress`, `TestDeviceShowPrintsTheDNSNameAndItsAddress`, `TestDeviceSetDNSNameSendsAMergePatchAndApplies`, `TestAnEmptyDNSNameRemovesIt`, `TestChaosctlSetsADNSNameAndTheProxyConfigurationHasIt`, `TestExplainShowsTheDNSNameOfTheSource`, `TestExplainShowsTheResolvedDeviceNameOfTheDestination`; the `sh run` example of the user guide ("Device names and domains"); web: `device-detail.spec.ts`, `device-edit.spec.ts`, the Explain card (`src/lib/explain.test.ts`, `faults.spec.ts` "Explain shows the address a DNS name of the gateway resolves to …") |
+
+## API tokens UI (#169)
+
+Plan §2.16 ("Sessions"), §2.17 (the navigation and "The API tokens screen (#169)") and D40. The web app lists, creates and revokes API
+tokens on a screen of its own, and shows a new token's value once; `chaosctl token list|create|revoke` does the same from a script. The
+API of the tokens did not change; the gateway now counts a name's length in characters, and a token flag of `chaosctl` replaces the
+token variables.
+
+### How it works
+
+- **The screen** (`src/views/TokensView.vue`, route `tokens` before the catch-all, the link **API tokens** with the icon `key` in the
+  footer of `SidebarNav.vue` above Log out). Every token operation needs the scope `full`: without it the page says so in a note, asks
+  nothing (`useTokens(enabled)` in `composables/gateway.ts` runs only for a full session) and disables **New token**. The list is read
+  every 10 s. A `beforeRouteLeave` guard keeps the page while a token is being created (the dialog's `busy` event), so the answer
+  with the value cannot arrive at a page that is gone; a session that ended is let through, so the single redirect to the login
+  of `main.ts` is not refused.
+- **The list** (`components/tokens/TokenRow.vue`, `src/lib/tokens.ts`): newest first, ties by id (`sortTokens`), the scope as a chip (`full`
+  in the fault colours), created, last used ("never" when the gateway has not seen it since it started: it is kept in memory,
+  I169-01), the expiry with the time left, and the first 8 characters of the id. `expiryState` marks a token Expired from exactly its
+  `expires_at` on, the server's `!now.Before(expires_at)`, by the gateway's clock (`useNow`), not the
+  browser's. Loading, failed (with Retry) and empty (what tokens are for, a link to the API guide, New token) states.
+- **Revoke** (`TokenActions.vue`) asks once, naming the token with the first 8 characters of its id (names may repeat, also within
+  the minute the creation time shows; the button's `aria-label` and the toasts carry the id too), its scope and creation, and says
+  that new requests get 401 at once, that an open event stream ends within 15 s (I169-04), and that what the token started keeps
+  going: `DeleteToken` deletes the credential only, its overlays and runs keep the token as their owner, and the token's own
+  `POST /reset` now gets 401, so the admin removes them (Faults, the run's Abort, Captures; `reset?owner=all`). An expired token
+  adds that it has expired already. A success is recorded
+  in the API panel and toasted, a 404 is an info toast ("revoked already"), anything else an error toast; the list is read again in
+  every case. When the row goes (a success or a 404), the focus goes to Revoke of the next row, else of the one before, else to
+  New token of the empty list (`focusAfterUpdate`): the confirmation hands it back to the row's Revoke, which the refresh then
+  unmounts, and it would fall to `<body>` (plan §2.17).
+- **New token** (`TokenDialog.vue`, `v-model:open`): name (trimmed, 1 to 64 characters, counted as code points like the spec's
+  `maxLength`), scope (`overlays` preselected; `SCOPE_TEXT` gives a line per scope and a warning for overlays and full) and expiry
+  (`EXPIRY_PRESETS`: 30 days, 90 days preselected, a year, Never, Custom `14d`/`12h` from 1 h to 3650 d, `parseExpiry`), with
+  `expiryPreview` from the gateway's now. `formToTokenRequest` sends hours (`expires_in: "2160h"`), and no `expires_in` key at all for
+  Never. A 422 is put under the field its pointer names (`tokenFieldOf`), any other error under the form; an edit takes a message away.
+  The form's own checks speak for a field once it was typed into and for all fields once Create was pressed (`touched`, `tried`), so a
+  new dialog, or a click on Custom, does not open full of errors (as the profile and network forms); Create is disabled only after a
+  press that found an error.
+  While the form is open the API panel shows the request as its draft (without a value, since there is none yet).
+  `customFetch` has no timeout, so the create gets an `AbortController` that a watch on `connection.offline` aborts: on a
+  connection that went dead without a reset the dialog and the page are not locked until the browser gives up, and the dialog
+  says, as for a lost answer, that the token may exist without its value. It aborts only once the create has waited
+  `OFFLINE_GRACE_MS` (5 s, `lib/tokens.ts`) and the app is still offline then: the app is offline from the first failed
+  request of any kind (a background poll's network error, a proxy's 502 or 504) until the next answer, and one such stray
+  failure must not throw away a value the gateway is about to send.
+- **The one-time display.** The answer turns the dialog into its result phase (`TokenResult.vue`): the value, the line
+  `export CHAOSGW_URL='…' CHAOSGW_TOKEN='…'` (plus `CHAOSGW_FINGERPRINT` when `GET /system/certificate` says the certificate is
+  self-signed, asked only over https) and a `curl` line that checks the token through the variables, so the value is not on a
+  command line (`tokenSnippets`, quoted by `shellQuote`), each with a `CopyButton` (the clipboard helper of #167 with its plain-HTTP
+  fallback; a failed copy selects the text and says so, and Ctrl+C copies the raw selection). `tokenHints` picks the hints by the
+  page's address: plain HTTP, TLS trust, and that the address is the one the browser used. The result replaces the form and with it
+  the focused Create token button, so `TokenResult` focuses Copy token on its mount (`CopyButton` exposes `focus`), with the
+  one-time warning as its `aria-describedby`; otherwise Reka's focus scope would put the focus on the bare dialog.
+- **Keeping the value out of everything.** The value is held in one `ref` of the dialog (`secret`) and handed to `TokenResult`, which is
+  mounted only in the result phase; the metadata (`created`) is copied field by field from the answer, so the value is not copied
+  with it. No vue-query mutation (its cache would keep the answer), no store, no computed of the dialog reads it, the API panel records
+  the POST without it, and it is never in the URL. A sync watch on `open`, `onBeforeUnmount`, `pagehide` (which also blanks the three
+  text blocks at once, before the page may go into the back-forward cache) and `pageshow` from that cache clear it; a logout unmounts
+  the page. Outside clicks do not close the dialog (`ModalDialog`'s new `stayOnOutsideClick`), Done, Escape and the X do. An answer
+  that comes after the dialog was closed or unmounted is dropped, and a toast names the token (never its value) so it can be revoked.
+- **No current-token mark in the browser** (D7 of the design): a session is no token, so the page marks none. `chaosctl token list`
+  marks the token it runs with by `*` (from `GET /auth/session`).
+- **The API panel** (`ApiPanel.vue`) no longer tells the reader to `POST /auth/tokens`; its hint links to the API tokens page.
+- **`chaosctl token`** (`internal/ctl/token.go`): `list` (a table, or `--json`), `create <name> --scope read|overlays|full
+  [--expires-in 90d] [--out FILE]` (days or a Go duration, 1 min to 3650 d, `parseTokenTTL`; the value alone on standard output, or
+  written with a newline to a file of mode 0600, with the talk on standard error; the file's `.part` is made before the POST
+  (`openAtomic` in `files.go`), so a path that cannot be written creates no token, and a token whose file cannot be finished after
+  the POST is revoked again, or named with the command that revokes it when that fails too; the value is never printed instead) and `revoke <id|name>` (an id first, then the exact
+  name; a name several tokens share is refused with their ids; it reads the session first and warns when it revokes its own token).
+  The list can never be empty (the full token running it is in it), so it has no empty-list hint.
+- **The name in characters** (`CreateToken` in `internal/api/authapi.go`): `utf8.RuneCountInString(name) > 64`, as the spec's
+  `maxLength` and the browser count, so 64 umlauts are accepted on both sides.
+- **A token flag beats the token variables** (`client()` in `internal/ctl/ctl.go`): when `--token` or `--token-file` is given, neither
+  `CHAOSGW_TOKEN` nor `CHAOSGW_TOKEN_FILE` is read, as every other flag replaces its variables. Before, `CHAOSGW_TOKEN` won over
+  `--token-file`, so `chaosctl --token-file other.token …` in a shell that exported a token ran silently with the exported one. This
+  changes behaviour for such a shell: the file's token is used now.
+- **The mock** (`web/e2e/mock.ts`): the tokens with `sampleTokens()` and `manyTokens(n)`, `GET`, `POST` (validating like the server:
+  `tokenRequestErrors`, `goDurationMs`) and `DELETE`, 403 for a session without `full`, one-shot rejections, `lastTokenValue`,
+  `GET /system/certificate`, and `holding` for non-GET requests (`` `${method} ${path}` ``). The clipboard helpers of the specs are in
+  `web/e2e/clipboard.ts`.
+
+### Tests
+
+| Behaviour | Tests |
+|---|---|
+| The list: order, never, time left, expired at exactly `expires_at`, time stamps, short ids | `src/lib/tokens.test.ts` "token list" |
+| The form: defaults, the name trimmed and counted in characters, presets and Never as `expires_in`, custom durations, 422 paths, the preview, the scope texts | `src/lib/tokens.test.ts` "token form" |
+| The snippets: the export line, the fingerprint only when given, curl through the variables, quoting, the hints | `src/lib/tokens.test.ts` "token snippets" |
+| The value is gone after Done, from the DOM, Pinia, both vue-query caches (with the page's token list in the cache, so a value written into it is seen), the component tree (computeds read by their cached value, not recomputed, with a case that shows the walk finds a stale computed) and the API panel; reopening is empty; an unmount drops it; busy keeps the dialog; outside click, X and Escape; a late answer, both after an unmount and while the dialog is closed but mounted (pagehide during the create); one failed request elsewhere does not give a create up, a create offline for the grace time is given up; a 422; pagehide and pageshow; a new dialog and Custom open without errors | `src/components/tokens/TokenDialog.test.ts` (13 cases) |
+| Over https the export line pins the fingerprint of the gateway's own self-signed certificate, not of an installed one; over http the certificate is not asked for | `src/components/tokens/TokenResult.test.ts`; `TestTheChaosctlLineOfTheTokenDialogPinsTheSelfSignedCertificateOverHTTPS` (`internal/api/tokens_ctl_test.go`: the pinned line with the real chaosctl against the API over TLS, and refused without the pin) |
+| The route, with and without a session | `src/router.test.ts` "/tokens resolves to the API tokens page …" |
+| The page from the sidebar, the list without values, an expired token by the gateway clock, the empty, loading and failed states, a session without `full`, offline | `tokens.spec.ts` "the API tokens page is reached from the sidebar …", "an expired token is marked against the gateway clock …", "without tokens the page says what they are for …", "while the list loads the page says so …", "a session without the scope full …", "New token and Revoke are disabled while the gateway does not answer" |
+| Revoke: the question (with the short id and that what the token started keeps going), Cancel, success, two tokens of the same name, scope and minute, an expired token, a token gone already, the focus after the row is gone, a failure | `tokens.spec.ts` "Revoke asks first …", "two tokens with the same name, scope and creation minute are told apart by their id …", "revoking an expired token …", "revoking a token that is gone already …", "after a revoke by keyboard the focus is on Revoke of the row that took its place …", "a revoke the gateway fails …"; `TestTokenRevokeHelpSaysWhatTheTokenStartedKeepsGoingAndHowToRemoveIt` (`internal/ctl/token_test.go`) |
+| New token: scopes and warnings, presets, Never and custom, the 422 under its field, a failure, a lost answer | `tokens.spec.ts` "New token explains each scope …", "the expiry presets, Never and a custom duration …", "the gateway's refusal appears under the field it names", "a create the gateway fails …", "a create whose answer is lost …" |
+| The one-time display and copying: the focus on Copy token with the warning as its description, the lines for this gateway, the plain-HTTP hint, exact clipboard texts, the fallback over plain HTTP, a failed copy | `tokens.spec.ts` "after Create token the focus is on Copy token …", "the token is shown once with ready-to-copy chaosctl and curl lines …", "Copy token, Copy for chaosctl and Copy curl …", "over plain HTTP the copy falls back inside the dialog", "a copy that fails selects the text …" |
+| The value is gone after Done, an outside click keeps it, a logout takes it away, the page cannot be left while creating, except by a session that ends, and a create on a gateway that stops answering is given up | `tokens.spec.ts` "after Done the value is gone …", "a click outside the dialog does not throw the shown value away", "a session that ends while the value is shown …", "the dialog cannot be closed while the gateway creates the token, and the page cannot be left", "a session that ends while the gateway creates the token leaves the page for the login …", "a create on a gateway that stops answering is given up …" |
+| The API panel: the screen's calls, the link to the page, the draft only while the form is open | `tokens.spec.ts` "the API panel of the screen lists the token operations …", "the API panel links to the API tokens page …" |
+| The long list and the sidebar link | `layout.spec.ts` (API tokens in the links it clicks, 60 more tokens) |
+| A name of 64 characters, not bytes | `TestATokenNameIsLimitedTo64CharactersNotBytes` (`internal/api/auth_test.go`) |
+| `chaosctl token`: create, use at once, list without the value, revoke and 401; the flags and the 0600 file; an ambiguous name, id or name; the `*` mark and the self-revoke warning; `--expires-in`; an `--out` that cannot be written creates no token, one that fails after the POST revokes it; the chaosctl section of this guide names the token commands and that they need `full`, as the root help does | `internal/api/tokens_ctl_test.go` (`TestChaosctlCreatesATokenThatWorksAtOnce…`, `TestChaosctlTokenCreateChecksItsFlags…`, `TestChaosctlTokenRevokeRefusesAnAmbiguousName…`, `TestChaosctlTokenListMarksTheTokenItRunsWith…`), `TestTokenTTLAcceptsDaysAndGoDurationsWithinTheirBoundsAndRefusesTheRest`, `TestTokenCreateOutChecksTheFileBeforeTheTokenIsMadeAndRevokesATokenWhoseFileCannotBeFinished` and `TestTheDevelopmentGuideNamesEveryCommandTheRootHelpSaysNeedsTheScopeFull` (`internal/ctl/token_test.go`), `TestHelpListsTheCommands` (`cmd/chaosctl`) |
+| A token flag beats the token variables | `TestChaosctlOverlays/ATokenFlagWinsOverTheTokenVariables` (`internal/api/ctl_test.go`); the `sh run` block of the API guide's "Tokens and scopes" (`make test-docs`) |
+| The dialog's export and curl lines run as written | `TestTheChaosctlLineOfTheTokenDialogRunsAsWritten` (`internal/api/tokens_ctl_test.go`: `sh` with the real chaosctl, and real curl) |
+| The browser flow against the real stack | `TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked` (`internal/api/e2e_ui_test.go`, tags `testbed,browser`) with `web/e2e-testbed/tokens.spec.ts` (CI job `testbed-ui`; it needs no namespaces and runs here too) |
+
+### Acceptance map (issue #169 "Acceptance")
+
+| Acceptance | Test |
+|---|---|
+| An admin can create a token with a name, a scope and an optional expiry in the web app, copy its value once, and use it right away with `chaosctl` | `TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked` + `web/e2e-testbed/tokens.spec.ts` (the dialog's own export line run with real chaosctl); `tokens.spec.ts` "New token explains each scope …", "the token is shown once …", "Copy token, Copy for chaosctl and Copy curl …"; `TestTheChaosctlLineOfTheTokenDialogRunsAsWritten`; over https `TokenResult.test.ts` and `TestTheChaosctlLineOfTheTokenDialogPinsTheSelfSignedCertificateOverHTTPS`; `TestChaosctlCreatesATokenThatWorksAtOnce…`; the API guide's `sh run` block |
+| The list shows all tokens with scope, last use and expiry, never a value | `tokens.spec.ts` "the API tokens page is reached from the sidebar … never a value", "after Done the value is gone …"; `TestChaosctlCreatesATokenThatWorksAtOnce…` (the `--json` list without a value); `TestTokenScopesAndTheirLifecycle` |
+| Revoking a token in the web app makes the next request with it fail with `401` | `TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked` (revoked in the UI, then chaosctl and the API get 401); `tokens.spec.ts` "Revoke asks first …"; `TestChaosctlCreatesATokenThatWorksAtOnce…`; the API guide's `sh run` block |
+| After the creation dialog is closed, the value cannot be shown again anywhere in the web app | `src/components/tokens/TokenDialog.test.ts`; `tokens.spec.ts` "after Done the value is gone …", "a click outside the dialog does not throw the shown value away", "a session that ends while the value is shown …" |
 
 ## TLS responder: certificate cases (M21)
 

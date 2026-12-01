@@ -23,6 +23,7 @@ does not work see [troubleshooting](troubleshooting.md) and [recovery](recovery.
 - [Diagnostics and probes](#diagnostics-and-probes)
 - [Networks, WireGuard and port forwarding](#networks-wireguard-and-port-forwarding)
 - [Changing the configuration](#changing-the-configuration)
+- [API tokens](#api-tokens)
 - [From a test: chaosctl](#from-a-test-chaosctl)
 - [Security](#security)
 - [What it does not do](#what-it-does-not-do)
@@ -75,7 +76,7 @@ its own 2 Mbit/s.
 
 Open `https://<management address>:8443`. After the [first setup](install.md#4-finish-the-setup) you log in with the admin password.
 The navigation on the left: **Overview**, **Devices**, **Flows**, **Networks**, **Access rules**, **Faults**, **Profiles**, **Scenarios**,
-**Captures**, **Interception**, **Diagnostics**. Every page has a header with the revision and whether there are changes not applied yet,
+**Captures**, **Interception**, **Diagnostics**, and at the bottom **API tokens** and **Log out**. Every page has a header with the revision and whether there are changes not applied yet,
 the health of the gateway, the number of active faults and a **`</> API`** button: it shows the request that does what the open dialog
 or the last action does, as HTTP or as `curl`. Everything you can do in the web app you can do from a test the same way.
 
@@ -484,10 +485,46 @@ which step failed.
 - **Revisions** are immutable and can be compared, exported (secrets only when you ask) and cloned: the way back to any earlier state is
   a new revision of it.
 
+## API tokens
+
+A test script signs in with an API token, not with the admin password. **API tokens** at the bottom of the navigation lists the
+tokens of the gateway, newest first: name, scope, when it was made, when it was last used and when it expires (an expired token is
+marked **Expired**; it no longer works but stays in the list until you revoke it). The value of a token is never listed. When it was
+last used is kept in memory only, so after a restart of the gateway it reads "never" until the token is used again.
+
+- **Revoke** asks once and then removes the token: every new request with it is refused (`401`) at once, and an event stream it
+  opened before ends within 15 seconds. A test that still uses it fails, so revoke a token only when nothing needs it any more. The
+  button and the question name the token with the first characters of its id, as names may repeat. Revoking removes the token
+  only, not what it started: its faults stay until they expire, its runs and captures until they end, and the token can no longer
+  `reset` them itself. To stop a job's faults, remove them under **Faults** (or `chaosctl reset --all`), abort its run on the run's
+  page and stop its captures under **Captures**.
+- **New token** asks for a name, the scope and when the token expires:
+  - *read*: reads everything, including the download of captures not marked sensitive, changes nothing;
+  - *overlays*: what a CI test needs (faults, overlays, runs, captures, diagnostics, `reset` of its own overlays), but not the
+    configuration; it is preselected;
+  - *full*: everything the admin can, including the configuration, more tokens and the export of WireGuard keys.
+
+  The expiry is 30 days, 90 days (preselected), a year, never, or a time of your choice like `14d` or `12h` (1 hour to 3650 days);
+  the dialog shows the date it ends.
+- **The value is shown once**, in the dialog that answers **Create token**. Copy it there: the gateway keeps only its hash, and when
+  the dialog closes (**Done**, Escape or the X; a click outside does not close it) the value is gone from the page. A token you did not
+  copy is revoked and made anew. After **Create token** the focus is on **Copy token**. While the token is being made the page cannot
+  be left; a tab closed in that moment loses the value, and the token then shows up in the list unused, to be revoked. When the
+  gateway stops answering while the token is being made, the dialog gives up after a few seconds and says that the token may exist
+  without its value.
+- Under the value the dialog has two lines to copy: an `export CHAOSGW_URL=… CHAOSGW_TOKEN=…` line for `chaosctl` and a `curl` call
+  that checks the token. Their address is the one your browser used; a CI runner on another network may need another one. Over plain
+  HTTP the dialog warns that the token travels unencrypted. Over HTTPS with the gateway's self-signed certificate the export line
+  also sets `CHAOSGW_FINGERPRINT`; behind a proxy that ends TLS with its own certificate that fingerprint does not fit, and
+  `chaosctl` needs `--ca-cert` instead.
+
+The page needs a session with the scope *full*, which the admin session has. The same is possible from a script with
+`chaosctl token list|create|revoke` or the API ([the API guide](api-guide.md#tokens-and-scopes)).
+
 ## From a test: chaosctl
 
-`chaosctl` puts the gateway into a test script. It takes `CHAOSGW_URL` and `CHAOSGW_TOKEN` (a token with the scope `overlays`;
-[the API guide](api-guide.md#tokens-and-scopes) says how to make one) from the environment:
+`chaosctl` puts the gateway into a test script. It takes `CHAOSGW_URL` and `CHAOSGW_TOKEN` (a token with the scope `overlays`; make
+one on the [API tokens](#api-tokens) page of the web app or with `chaosctl token create`) from the environment:
 
 ```sh run
 chaosctl fault set --device esp32-42 --latency 200ms --loss 5% --ttl 1m
@@ -509,7 +546,7 @@ and shown with the device it belongs to (`-> kamera-flur-1.lab.internal (10.10.0
 
 A profile is activated with `chaosctl with --profile` for the length of a command, or with `overlay create`. The most used commands: `fault set`, `dns set`, `tls set`, `dhcp set`, `time set`, `overlay list|create|delete|renew`,
 `run -f scenario.yaml --wait --junit report.xml`, `wait device`, `wait ntp`, `with … -- command`, `explain`, `device show`, `reset`, and with the full scope
-`probe add|remove`, `device set --dns-name`, `wg export` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
+`probe add|remove`, `device set --dns-name`, `wg export`, `token list|create|revoke` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
 [API guide](api-guide.md#clients).
 
 ## Security
@@ -518,7 +555,8 @@ A profile is activated with `chaosctl with --profile` for the length of a comman
   [install your own](install.md#https-certificate)), plus the loopback of the host. A device under test, a probe and a WireGuard test
   client cannot reach them.
 - The admin signs in with a password (argon2id; failures are limited, with waits that double up to 15 minutes). Scripts use API tokens
-  with one of three scopes (*read*, *overlays*, *full*); a token's value is shown once and only its hash is kept. The scope *overlays*
+  with one of three scopes (*read*, *overlays*, *full*); a token's value is shown once and only its hash is kept. The web app shows it in the dialog that
+  creates it and forgets it when the dialog closes; tokens are listed and revoked on the [API tokens](#api-tokens) page. The scope *overlays*
   is not tied to one device: it can impair any target, aim diagnostics at any address the gateway reaches and download unencrypted
   captures of any device, so treat such a token as a lab-wide credential. Secrets (WireGuard keys,
   the HTTPS key, credentials) never appear in a response, an event, the audit log or a log, except where you ask for a key by name.

@@ -183,8 +183,8 @@ docker compose --profile teardown run --rm teardown --purge
 
   It asks for the new password twice on the terminal (`--password-stdin` and `--password-file` read it instead) and writes
   `auth.password_reset` into the audit log.
-- **API token.** A token is shown once and cannot be read again. Make a new one from the admin session (`POST /api/v1/auth/tokens`, [API guide](api-guide.md#tokens-and-scopes))
-  and revoke the old one (`DELETE /api/v1/auth/tokens/{id}`).
+- **API token.** A token is shown once and cannot be read again. Make a new one on the **API tokens** page of the web app (or with
+  `chaosctl token create`, [API guide](api-guide.md#tokens-and-scopes)) and revoke the old one there (or with `chaosctl token revoke`).
 - **Setup token.** Only the first setup uses it. It is in the log of the `api` container until the setup is done:
   `docker compose logs api | grep 'Setup token'`. A setup that was rolled back opens again with a new one.
 - **Failed logins** are limited: after repeated failures the wait doubles up to 15 minutes (`429 rate_limited`). Waiting is the cure;

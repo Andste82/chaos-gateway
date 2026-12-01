@@ -22,7 +22,7 @@
 #      executor protocol version (plan §3.1) rejects a set of containers of two versions, which is why they all go at once,
 #   5. waits for the health checks and asks the API for its health (exit 5 when the gateway does not come up, with the way back).
 #
-# The busy question needs a token with the scope `read` (made from the admin session with POST /api/v1/auth/tokens, docs/api-guide.md), from --token-file or the variable
+# The busy question needs a token with the scope `read` (made on the API tokens page of the web app, docs/api-guide.md), from --token-file or the variable
 # CHAOSGW_TOKEN, and it goes only to an API whose certificate is the one in /var/lib/chaosgw/service/api.pem (CHAOSGW_API_CERT), which
 # the API publishes for the other containers. A gateway where nothing listens and whose API container does not run has no run (the API container may listen on the
 # management.ui_port of the configuration and not on CHAOSGW_UI_PORT: then the update stops, CHAOSGW_UI_PORT=PORT names the right port); one that is not set up yet has none either;

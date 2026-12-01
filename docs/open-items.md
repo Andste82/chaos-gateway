@@ -69,6 +69,9 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
 - **Issue #167** (WireGuard clients in the web UI: the configuration right after adding, copy to clipboard, rename an applied client,
   branch `feat/167-wireguard-clients`): what the issue left for later is under [Issue #167 open items](#issue-167-open-items) at the end
   of the file, I167-01 to I167-03.
+- **Issue #169** (API tokens in the web UI: list, create with a one-time display, revoke, and `chaosctl token`, branch
+  `feat/169-api-tokens`): what the issue left open is under [Issue #169 open items](#issue-169-open-items) at the end of the file,
+  I169-01 to I169-04; each records the option that was implemented so the work was not blocked.
 
 ## Phase 1 audit result
 
@@ -3780,5 +3783,68 @@ browser flow) were written and vetted in a container without namespaces and are 
 - Options: (a) as implemented: the note in the dialog and the documentation; (b) a preview warning for every selector that names a
   name of a gateway zone that no device, client or static entry has any more (also for a renamed or deleted device).
 - Recommendation: (b) as its own issue, since it applies to devices as well.
+- Needs maintainer: yes
+- Effort: S for (b)
+
+## Issue #169 open items
+
+Found while implementing issue #169 (the API tokens screen of the web app with its one-time display, and `chaosctl token
+list|create|revoke`) on the branch `feat/169-api-tokens`. The API of the tokens did not change; each item is about what the gateway
+already does and the screen now shows.
+
+### I169-01 The last use of a token is kept in memory only
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The gateway notes when a token was last used in memory, so after a restart every token reads "never" until it
+  is used again. A token that looks unused may be one a nightly job still needs.
+- Evidence: `internal/auth/auth.go` (`lastUsed`), the user guide's "API tokens", `web/src/components/tokens/TokenRow.vue`.
+- Task: decide whether the last use survives a restart.
+- Options: (a) as implemented: in memory, said in the user guide; (b) persist it, at most once a minute per token, so a busy token
+  does not write on every request.
+- Recommendation: (b) when someone cleans up tokens by their last use.
+- Needs maintainer: yes
+- Effort: S for (b)
+
+### I169-02 Expired tokens are never removed
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. An expired token no longer works but stays in the list; the screen marks it Expired and it is revoked by
+  hand.
+- Evidence: `internal/auth/auth.go`, `web/src/lib/tokens.ts` (`expiryState`), tokens.spec "revoking an expired token says it has expired
+  already and removes it from the list".
+- Task: decide whether the gateway drops expired tokens.
+- Options: (a) as implemented: marked and revoked by hand; (b) the gateway drops a token N days after it expired (and writes it into
+  the audit log).
+- Recommendation: (a) until the lists grow long; the mark tells what can go.
+- Needs maintainer: yes
+- Effort: S for (b)
+
+### I169-03 A token cannot be renamed or extended
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The API has no `PATCH` for a token, so its name and expiry are fixed; the screen offers neither. A token that
+  is about to expire is replaced: make a new one, put it into the CI secrets, revoke the old one.
+- Evidence: `api/openapi.yaml` (`/auth/tokens/{tokenId}` has `DELETE` only).
+- Task: decide whether a token's name or expiry can change.
+- Options: (a) as implemented: make a new token; (b) a `PATCH` for the name and a later expiry, with the screen and `chaosctl token`
+  following.
+- Recommendation: (a); a new value is also the safer way to extend a credential.
+- Needs maintainer: yes
+- Effort: M for (b)
+
+### I169-04 An event stream of a revoked token ends only at its next keepalive
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. Every new request with a revoked token gets 401 at once, but an event stream it opened before is checked
+  again only at its next keepalive, so it may go on for up to 15 seconds. The revoke confirmation and the docs say so.
+- Evidence: `internal/api/events.go` (`keepalive`), `web/src/components/tokens/TokenActions.vue`, the API guide's "Tokens and scopes".
+- Task: decide whether a revoke ends the streams of the token at once.
+- Options: (a) as implemented: within 15 seconds, said where it matters; (b) the token store tells the event handler, which closes the
+  streams of the token when it is deleted.
+- Recommendation: (a); 15 seconds of events with no change allowed is little.
 - Needs maintainer: yes
 - Effort: S for (b)

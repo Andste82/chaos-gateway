@@ -310,7 +310,12 @@ goes through preview and apply like every other change. Things to know:
 `chaosctl` is in the image next to `chaosgw` (`/usr/local/bin/chaosctl`). It talks to the API with a token, so it runs
 anywhere that reaches the management network: copy the binary out of the image
 (`docker create --name tmp chaos-gateway && docker cp tmp:/usr/local/bin/chaosctl . && docker rm tmp`), or build it with
-`go build ./cmd/chaosctl`. Create a token once, with the scope `overlays` (faults, profiles, runs, captures; enough for a CI job; `chaosctl probe add`, `probe remove`, `device set` and `wg export` change the configuration or hand out a key and need the scope `full`):
+`go build ./cmd/chaosctl`. Create a token once, with the scope `overlays` (faults, profiles, runs, captures; enough for a CI job; `chaosctl probe add`, `probe remove`, `device set`, `wg export` and `token` change the configuration, hand out a key or manage tokens and need the scope `full`).
+The easiest way is the web app: **API tokens** at the bottom of the navigation, **New token**, then copy the value and the
+`export` line the dialog shows once ([user guide](user-guide.md#api-tokens)). On a host that already has a token with the scope
+`full`, `chaosctl token create ci --scope overlays --out token` writes a new one to a file readable only by you (to use that file in
+the same shell, unset `CHAOSGW_TOKEN` first: it wins over `CHAOSGW_TOKEN_FILE`). Without a browser,
+the admin session makes one with `curl`:
 
 ```sh host
 GW=https://gateway.example:8443
@@ -324,7 +329,9 @@ The token is shown once; keep it in the CI system's secrets. The gateway's certi
 prints it), the certificate (`--ca-cert`), or `--insecure`. With a certificate that a CA you trust has signed, none of the three is needed.
 These three are one setting: a flag on the command line replaces the `CHAOSGW_*` variables of the same setting as a group
 (a `CHAOSGW_INSECURE=1` in the shell does not weaken a `--fingerprint`), `--insecure` together with a fingerprint or a CA file
-is refused (exit 2), and `--insecure` prints a warning.
+is refused (exit 2), and `--insecure` prints a warning. The token follows the same rule: `--token` or `--token-file` on the
+command line replaces both `CHAOSGW_TOKEN` and `CHAOSGW_TOKEN_FILE`, so one command can run with another token than the one
+the shell exports.
 
 ```sh host
 export CHAOSGW_URL=$GW CHAOSGW_TOKEN_FILE=token
@@ -434,7 +441,7 @@ If one of them collides with a network you reach through the gateway or with ano
 ## Updating
 
 `/opt/chaosgw/update.sh` pulls the image and restarts the containers when no run is active (plan §3.9). The shortest way, once you have a
-token with the scope `read` in a file (made from the admin session with `POST /api/v1/auth/tokens`, see the
+token with the scope `read` in a file (made on the **API tokens** page of the web app, see the
 [API guide](api-guide.md#tokens-and-scopes); the script sends it only to the API of this host):
 
 ```sh host
@@ -454,8 +461,8 @@ cd /opt/chaosgw
 It checks, before it stops anything, that the new image can read the configuration (`chaosgw schema-check`): a configuration that a
 newer version wrote is refused with the version that is needed (exit 4), and the gateway keeps running. Then it waits, up to
 `--timeout` seconds (600), until `GET /api/v1/system/busy` reports no queued or running run, because an update ends active runs as
-`aborted`; when the time is up it stops (exit 3), and `--force` updates anyway. The question needs a token with the scope `read` (the web
-UI has no screen for tokens: make one with `POST /api/v1/auth/tokens`, see the [API guide](api-guide.md#tokens-and-scopes)): `--token-file FILE` or the variable `CHAOSGW_TOKEN`; the token is sent only to an API that shows the certificate
+`aborted`; when the time is up it stops (exit 3), and `--force` updates anyway. The question needs a token with the scope `read` (make one
+on the **API tokens** page of the web app, see the [API guide](api-guide.md#tokens-and-scopes)): `--token-file FILE` or the variable `CHAOSGW_TOKEN`; the token is sent only to an API that shows the certificate
 it published in `/var/lib/chaosgw/service/api.pem`, never to whatever else listens on the port. Where nothing listens and the API container does not run, the gateway is down and has no run; an API that
 listens and does not answer in time, or a running API container that nothing answers for on `CHAOSGW_UI_PORT` (its port is
 `management.ui_port` of the configuration when that is set: name it with `CHAOSGW_UI_PORT=PORT ./update.sh`), may have one, so the update stops (`--force` goes on). Then all containers are replaced together (the executor protocol

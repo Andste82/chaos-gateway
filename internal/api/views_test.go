@@ -306,3 +306,98 @@ func TestQRCodesAndNetworkExports(t *testing.T) {
 		t.Errorf("%s", r.Body)
 	}
 }
+
+// #167: a client is referred to by its UUID. A rename is a merge patch of its name alone: after the apply
+// the client has the same id and the same keys, the old name finds nothing (404), and its export is the same
+// text under the new file name, except for the comment line that names it. The device keeps its file.
+func TestARenamedClientKeepsItsIdAndKeysAndItsExportTakesTheNewName(t *testing.T) {
+	g := ready(t)
+	g.addGeneratedClient(false)
+	const rCID = "6e7f8091-aabb-4c2d-8e3f-4a5b6c7d8e9f"
+	before := g.do("GET", "/networks/lab-hub/clients/"+rCID+"/export", nil, nil, nil)
+	if before.Status != 200 || !strings.Contains(before.Header.Get("Content-Disposition"), `"rC.conf"`) {
+		t.Fatalf("%d %v", before.Status, before.Header)
+	}
+	id := g.mustPatch(map[string]any{"networks": map[string]any{hubID: map[string]any{"clients": map[string]any{rCID: map[string]any{"name": "rD"}}}}})
+	if r := g.apply(id); r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	c := g.do("GET", "/networks/lab-hub/clients/rD", nil, nil, nil)
+	if c.Status != 200 || c.json(t)["id"] != rCID || c.json(t)["private_key_stored"] != true {
+		t.Fatalf("%d %s", c.Status, c.Body)
+	}
+	if r := g.do("GET", "/networks/lab-hub/clients/rC", nil, nil, nil); r.Status != 404 {
+		t.Errorf("the old name still finds the client: %d", r.Status)
+	}
+	if r := g.do("GET", "/networks/lab-hub/clients/rC/export", nil, nil, nil); r.Status != 404 {
+		t.Errorf("the old name still exports: %d", r.Status)
+	}
+	after := g.do("GET", "/networks/lab-hub/clients/"+rCID+"/export", nil, nil, nil)
+	if after.Status != 200 || !strings.Contains(after.Header.Get("Content-Disposition"), `"rD.conf"`) {
+		t.Fatalf("%d %v", after.Status, after.Header)
+	}
+	oldText, newText := string(before.Body), string(after.Body)
+	if !strings.HasPrefix(oldText, "# Chaos Gateway: rC on lab-hub\n") || !strings.HasPrefix(newText, "# Chaos Gateway: rD on lab-hub\n") {
+		t.Fatalf("the comment lines:\n%s\n%s", oldText, newText)
+	}
+	if strings.SplitN(oldText, "\n", 2)[1] != strings.SplitN(newText, "\n", 2)[1] || !strings.Contains(newText, "PrivateKey = ") || strings.Contains(newText, "PrivateKey = <") {
+		t.Errorf("the export changed beyond its comment line:\n%s\n---\n%s", oldText, newText)
+	}
+	if r := g.do("GET", "/networks/lab-hub/clients/rD/export", nil, nil, nil); r.Status != 200 || string(r.Body) != newText {
+		t.Errorf("the export by the new name: %d %s", r.Status, r.Body)
+	}
+}
+
+// #167: a rename is checked like a new client: a name another device or client has (ignoring case), and in a hub
+// with a DNS domain the gateway's own gw and a DNS label another client already has there (#166). The gateway may
+// put a duplicate on either of the two clients (the one it meets second), so the UI checks the name before; a name
+// the same revision gives up is free, so two clients can swap their names.
+func TestARenameIsCheckedLikeANewClient(t *testing.T) {
+	g := ready(t)
+	g.addGeneratedClient(false)
+	const rCID = "6e7f8091-aabb-4c2d-8e3f-4a5b6c7d8e9f"
+	clientPaths := []string{"/networks/" + hubID + "/clients/" + rCID + "/name", "/networks/" + hubID + "/clients/" + rAID + "/name"}
+	// a duplicate name is 409 name_taken, with every problem of the candidate in errors[] as for a 422
+	wantRefused := func(patch map[string]any, code string, paths ...string) {
+		t.Helper()
+		g.badRequest = true // deliberately invalid
+		defer func() { g.badRequest = false }()
+		r := g.patch(patch)
+		status, problem := 422, "validation_failed"
+		if code == "duplicate_name" {
+			status, problem = 409, "name_taken"
+		}
+		if r.Status != status || r.code(t) != problem {
+			t.Fatalf("%d %s", r.Status, r.Body)
+		}
+		for _, e := range r.json(t)["errors"].([]any) {
+			if m := e.(map[string]any); m["code"] == code && contains(paths, m["path"].(string)) {
+				return
+			}
+		}
+		t.Errorf("no %s at %v: %s", code, paths, r.Body)
+	}
+	rename := func(name string, hub map[string]any) map[string]any {
+		n := map[string]any{"clients": map[string]any{rCID: map[string]any{"name": name}}}
+		for k, v := range hub {
+			n[k] = v
+		}
+		return map[string]any{"networks": map[string]any{hubID: n}}
+	}
+	wantRefused(rename("RA", nil), "duplicate_name", clientPaths...)
+	domain := map[string]any{"dns": map[string]any{"domain": "vpn.internal"}}
+	wantRefused(rename("GW", domain), "reserved_name", clientPaths[0])
+	// rA_ is another name than rA, but both are ra.vpn.internal
+	wantRefused(rename("rA_", domain), "duplicate_dns_name", clientPaths...)
+	// the name a client gives up in the same revision is free
+	id := g.mustPatch(map[string]any{"networks": map[string]any{hubID: map[string]any{"clients": map[string]any{
+		rAID: map[string]any{"name": "rC"},
+		rCID: map[string]any{"name": "rA"},
+	}}}})
+	if r := g.apply(id); r.Status != 200 {
+		t.Fatalf("a swap of two names: %d %s", r.Status, r.Body)
+	}
+	if c := g.do("GET", "/networks/lab-hub/clients/rA", nil, nil, nil).json(t); c["id"] != rCID {
+		t.Errorf("after the swap rA is %v", c["id"])
+	}
+}

@@ -107,6 +107,54 @@ func TestFullTunnelAndCustomDNS(t *testing.T) {
 	}
 }
 
+// #167: the keys of a client are stored under its UUID, not its name. A renamed client, provisioned again as
+// every apply does, exports the same private, public and preshared keys; only its name changes, in the export's
+// name (the file name) and in the comment line, so the file a device already has keeps working.
+func TestARenamedClientExportsTheSameKeysUnderItsNewName(t *testing.T) {
+	in, hubID, cid, _, sec := exportSetup(t)
+	before, err := ClientConfig(in, hubID, cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysBefore, _ := sec.WireGuard(cid)
+
+	n := (*in.Config.Networks)[hubID]
+	wg, _ := n.AsWireGuardNetwork()
+	c := (*wg.Clients)[cid]
+	oldName := c.Name
+	c.Name = "lab-rD"
+	(*wg.Clients)[cid] = c
+	_ = n.FromWireGuardNetwork(wg)
+	(*in.Config.Networks)[hubID] = n
+	cfg, err := Provision(in.Config, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in.Config = cfg
+	after, err := ClientConfig(in, hubID, cid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keysAfter, _ := sec.WireGuard(cid)
+	if keysAfter != keysBefore {
+		t.Errorf("the rename changed the stored keys")
+	}
+	if after.Name != "lab-rD" || !after.HasPrivateKey {
+		t.Errorf("the export after the rename: %+v", after)
+	}
+	wantBefore := "# Chaos Gateway: " + oldName + " on " + wg.Name + "\n"
+	wantAfter := "# Chaos Gateway: lab-rD on " + wg.Name + "\n"
+	if !strings.HasPrefix(before.Conf, wantBefore) || !strings.HasPrefix(after.Conf, wantAfter) {
+		t.Fatalf("the comment lines:\n%s\n%s", before.Conf, after.Conf)
+	}
+	if strings.TrimPrefix(after.Conf, wantAfter) != strings.TrimPrefix(before.Conf, wantBefore) {
+		t.Errorf("the export differs in more than its comment line:\n%s\n---\n%s", before.Conf, after.Conf)
+	}
+	if !strings.Contains(after.Conf, "PrivateKey = "+keysBefore.PrivateKey+"\n") || !strings.Contains(after.Conf, "PresharedKey = "+keysBefore.PresharedKey+"\n") {
+		t.Errorf("the keys of the export changed:\n%s", after.Conf)
+	}
+}
+
 func TestAProvidedKeyHasAPlaceholderAndADeletedKeyToo(t *testing.T) {
 	in, hubID, cid, _, sec := exportSetup(t)
 	k, _ := sec.WireGuard(cid)

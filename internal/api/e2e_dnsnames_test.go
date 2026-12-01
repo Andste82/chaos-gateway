@@ -312,3 +312,52 @@ func TestAWireGuardDomainAnswersItsClientsOnTheRealKernel(t *testing.T) {
 		t.Errorf("the PTR of the client's tunnel address: %q", got)
 	}
 }
+
+// #167: a WireGuard client renamed through a revision keeps its tunnel, and its DNS name follows the name: the client is
+// up from its export, rC is renamed to rD, and after the apply rd.vpn.internal resolves to its tunnel address (from A and
+// through the tunnel), rc.vpn.internal is NXDOMAIN, the PTR of the tunnel address is the new name, the gateway has the same
+// peer, and the file exported before the rename still carries traffic: the device needs no new export.
+func TestARenamedWireGuardClientKeepsItsTunnelAndItsDNSNameFollowsOnTheRealKernel(t *testing.T) {
+	b := newNamesBed(t, map[string]any{"networks": map[string]any{
+		hubID: map[string]any{"dns": map[string]any{"domain": "vpn.internal"}, "clients": map[string]any{
+			namesRCID: map[string]any{"name": "rC", "address": "10.99.0.4", "keepalive": "1s", "key": map[string]any{"mode": "generated"}},
+		}}}})
+	r := b.g.do("GET", "/networks/lab-hub/clients/rC/export", nil, nil, nil)
+	if r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	conf := filepath.Join(t.TempDir(), "wgrc.conf")
+	if err := os.WriteFile(conf, []byte(withoutLines(string(r.Body), "DNS =")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.top.RC.Must("wg-quick", "up", conf)
+	waitFor(t, 30*time.Second, "rC reaches the hub through its tunnel", func() bool { return pingOK(b.top.RC, "", "10.99.0.1") })
+	waitFor(t, 30*time.Second, "A resolves the client's name", func() bool { return b.addrOf("rc.vpn.internal") == "10.99.0.4" })
+	peers := b.top.GW.Must("wg", "show", "wg-lab-hub", "peers")
+
+	if r := b.g.apply(b.g.mustPatch(map[string]any{"networks": map[string]any{hubID: map[string]any{"clients": map[string]any{
+		namesRCID: map[string]any{"name": "rD"},
+	}}}})); r.Status != 200 {
+		t.Fatalf("the rename: %d %s", r.Status, r.Body)
+	}
+	waitFor(t, 30*time.Second, "A resolves the client's new name", func() bool { return b.addrOf("rd.vpn.internal") == "10.99.0.4" })
+	if got := shortFrom(b.top.RC, "10.99.0.1", "rd.vpn.internal"); got != "10.99.0.4" {
+		t.Errorf("the client resolves its new name through its tunnel to %q", got)
+	}
+	if out, err := b.dig("rc.vpn.internal"); err != nil || digStatus(out) != "NXDOMAIN" {
+		t.Errorf("the old name after the rename (%v):\n%s", err, out)
+	}
+	if got := ptrFrom(b.top.RC, "10.99.0.1", "10.99.0.4"); got != "rd.vpn.internal." {
+		t.Errorf("the PTR of the client's tunnel address: %q", got)
+	}
+	// the same peer, and the file exported before the rename carries traffic
+	if after := b.top.GW.Must("wg", "show", "wg-lab-hub", "peers"); after != peers {
+		t.Errorf("the peers of the hub changed with the rename:\n%s\n---\n%s", peers, after)
+	}
+	if !pingOK(b.top.RC, "", "10.99.0.1") {
+		t.Errorf("no traffic through the file exported before the rename\n%s", b.top.GW.Must("wg", "show"))
+	}
+	if c := b.g.do("GET", "/networks/lab-hub/clients/rD", nil, nil, nil); c.Status != 200 || c.json(t)["id"] != namesRCID {
+		t.Errorf("the renamed client: %d %s", c.Status, c.Body)
+	}
+}

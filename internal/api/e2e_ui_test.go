@@ -15,6 +15,7 @@ import (
 	"github.com/Andste82/chaos-gateway/internal/auth"
 	"github.com/Andste82/chaos-gateway/internal/executor"
 	"github.com/Andste82/chaos-gateway/internal/testbed"
+	"github.com/Andste82/chaos-gateway/internal/wireguard"
 )
 
 // webDir is the web app's directory, with what the browser test needs: the build that the gateway
@@ -223,9 +224,12 @@ func TestAFaultCreatedInTheBrowserTakesEffectOnTheWire(t *testing.T) {
 // rC to lab-hub (the next free address 10.99.0.3 proposed), applies it, decodes the QR code of its
 // configuration, checks it against the download and saves the file; this test brings the tunnel up from
 // that file in the remote client's namespace and pings through it, and the browser waits until the client
-// list shows rC online. Then it adds a client to admin, applies (the revision waits for confirmation) and
-// waits until the gateway rolls back at the deadline and the UI says so. Back in Go: rC is in the active
-// revision and its tunnel carries traffic, the management hub's client is gone, nothing waits.
+// list shows rC online. Then it renames rC to rD in its row and applies (#167), waits until rD is online
+// again and writes the client's id to a marker file. Then it adds a client to admin, applies (the revision
+// waits for confirmation) and waits until the gateway rolls back at the deadline and the UI says so. Back in
+// Go: rD is the client rC was (the same id, its old name finds nothing), the gateway still has the peer of the
+// key in the file saved before the rename and that file's tunnel carries traffic (no new export), the
+// management hub's client is gone, nothing waits.
 func TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel(t *testing.T) {
 	web, browsers := webDir(t)
 	g, top := newBedGW(t, func(o *options) {
@@ -244,6 +248,8 @@ func TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel(t *testing.T) {
 	// once the browser saved the configuration, bring the tunnel up from it in the remote client's
 	// namespace and keep traffic in it, so the gateway sees the handshake
 	conf := filepath.Join(t.TempDir(), "wgrc.conf")
+	// the browser writes the client's id here once its rename to rD is applied (#167)
+	renamed := filepath.Join(t.TempDir(), "renamed")
 	up := make(chan error, 1)
 	wg.Add(1)
 	go func() {
@@ -280,6 +286,7 @@ func TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel(t *testing.T) {
 		"CHAOSGW_URL":            g.ts.URL,
 		"CHAOSGW_ADMIN_PASSWORD": adminPassword,
 		"CHAOSGW_CONF_OUT":       conf,
+		"CHAOSGW_RENAMED_OUT":    renamed,
 	}, func() string {
 		return "wireguard of the gateway:\n" + top.GW.Must("wg", "show") + "\nclients of lab-hub:\n" + string(g.do("GET", "/networks/lab-hub/clients", nil, nil, nil).Body)
 	})
@@ -300,16 +307,39 @@ func TestAWireGuardClientCreatedInTheBrowserBringsUpItsTunnel(t *testing.T) {
 	if s := string(b); !strings.Contains(s, "Address = 10.99.0.3/32") || !strings.Contains(s, "PrivateKey = ") || strings.Contains(s, "<PRIVATE_KEY>") {
 		t.Errorf("the saved configuration:\n%s", b)
 	}
+	// #167: the browser renamed rC to rD after the file was saved; the rename is applied (the marker holds the
+	// client's id). The same client with the same key carries traffic through the file saved before the rename:
+	// the device needs no new export.
+	id, err := os.ReadFile(renamed)
+	if err != nil {
+		t.Fatalf("the browser did not mark the rename as applied: %v", err)
+	}
 	if !pingOK(top.RC, "", "10.99.0.1") {
-		t.Errorf("no traffic through the tunnel of the saved configuration\n%s\n%s", top.GW.Must("wg", "show"), top.RC.Must("wg", "show"))
+		t.Errorf("no traffic through the tunnel of the configuration saved before the rename\n%s\n%s", top.GW.Must("wg", "show"), top.RC.Must("wg", "show"))
+	}
+	var priv string
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "PrivateKey = "); ok {
+			priv = strings.TrimSpace(v)
+		}
+	}
+	pub, err := wireguard.PublicKey(priv)
+	if err != nil {
+		t.Fatalf("the private key of the saved configuration: %v", err)
+	}
+	if peers := top.GW.Must("wg", "show", "wg-lab-hub", "peers"); !strings.Contains(peers, pub) {
+		t.Errorf("after the rename the gateway has no peer with the key of the saved configuration %s:\n%s", pub, peers)
 	}
 	g.mintToken("read")
-	c := g.do("GET", "/networks/lab-hub/clients/rC", nil, nil, nil)
+	c := g.do("GET", "/networks/lab-hub/clients/rD", nil, nil, nil)
 	if c.Status != 200 {
-		t.Fatalf("client rC in the API: %d %s", c.Status, c.Body)
+		t.Fatalf("client rD in the API: %d %s", c.Status, c.Body)
 	}
-	if v := c.json(t); v["config"].(map[string]any)["address"] != "10.99.0.3" || v["status"].(map[string]any)["online"] != true {
-		t.Errorf("client rC in the API: %s", c.Body)
+	if v := c.json(t); v["id"] != string(id) || v["config"].(map[string]any)["address"] != "10.99.0.3" || v["status"].(map[string]any)["online"] != true {
+		t.Errorf("client rD in the API (the id of rC was %s): %s", id, c.Body)
+	}
+	if r := g.do("GET", "/networks/lab-hub/clients/rC", nil, nil, nil); r.Status != 404 {
+		t.Errorf("the old name rC still finds a client: %d %s", r.Status, r.Body)
 	}
 	// the change nobody confirmed is gone, and nothing waits any more
 	if r := g.do("GET", "/networks/admin/clients/adm2", nil, nil, nil); r.Status != 404 {

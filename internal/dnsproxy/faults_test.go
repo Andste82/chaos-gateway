@@ -534,6 +534,14 @@ func TestARepeatedReportIsNotMadeAgainUntilTheConfigurationChanges(t *testing.T)
 	if n := len(rec.all()); n != 2 {
 		t.Errorf("%d reports after a new configuration", n)
 	}
+	// the next generation moves only a device name of a zone (issue #166): the sets are the same, the report holds
+	next := config(t, `"generation":7,`+sets(hostSet("dns_aaaaaaaaaa", "", "example.test")))
+	next.Zones = &[]model.DnsServiceZone{{Domain: "lab.internal", Records: []model.DnsStaticEntry{{Name: "cam.lab.internal", Addresses: []string{"10.10.0.21"}}}}}
+	s.SetConfig(next)
+	ask(t, addr, "udp", "example.test", dns.TypeA)
+	if n := len(rec.all()); n != 2 {
+		t.Errorf("%d reports after a configuration that only moved a device name", n)
+	}
 }
 
 // Reports of concurrent queries are one call (plan §3.11, the batch window); the answers wait for it.
@@ -606,5 +614,104 @@ func TestNothingIsReportedForWhatNoSelectorMatches(t *testing.T) {
 	_, addr2 := running(t, up, config(t, sets(hostSet("dns_aaaaaaaaaa", "", "example.test"))), nil)
 	if r := ask(t, addr2, "udp", "example.test", dns.TypeA); len(r.Answer) != 1 {
 		t.Errorf("%v", r)
+	}
+}
+
+// ---- the gateway's own names ----------------------------------------------------------------------------------
+
+// zoneFaults is zoneConfig with the faults of a JSON fragment (`"faults": [...]`): a zone name is answered inside the
+// same path as any other name, so every DNS fault reaches it (issue #166).
+func zoneFaults(t *testing.T, fragment string) *model.DnsServiceConfig {
+	t.Helper()
+	cfg := config(t, fragment)
+	z := zoneConfig()
+	cfg.Networks, cfg.Zones, cfg.Reverse, cfg.Generation = z.Networks, z.Zones, z.Reverse, z.Generation
+	return cfg
+}
+
+func TestADNSFaultBreaksADeviceName(t *testing.T) {
+	const cam = "cam.other.internal"
+	t.Run("nxdomain", func(t *testing.T) {
+		up := &fakeUpstream{}
+		_, addr, sink := runWithLog(t, up, zoneFaults(t, faults(fault(ovA, `"action":"nxdomain","names":["`+cam+`"]`))), nil)
+		if r := ask(t, addr, "udp", cam, dns.TypeA); r.Rcode != dns.RcodeNameError || len(r.Answer) != 0 {
+			t.Errorf("%v", r)
+		}
+		if e := lastEntry(t, sink, cam); e.Rcode != "NXDOMAIN" || e.Fault == nil || e.Fault.String() != ovA {
+			t.Errorf("%+v", e)
+		}
+		// the other names of the zone are not touched
+		if r := ask(t, addr, "udp", "gw.other.internal", dns.TypeA); strings.Join(addrsOf(r), ",") != "10.20.0.1" {
+			t.Errorf("%v", r)
+		}
+		if up.count() != 0 {
+			t.Errorf("the upstream was asked: %v", up.calls)
+		}
+	})
+	t.Run("wrong_answer", func(t *testing.T) {
+		_, addr, sink := runWithLog(t, &fakeUpstream{}, zoneFaults(t, faults(fault(ovA, `"action":"wrong_answer","answers":["10.99.0.9"],"names":["*.other.internal"]`))), nil)
+		if r := ask(t, addr, "udp", cam, dns.TypeA); strings.Join(addrsOf(r), ",") != "10.99.0.9" {
+			t.Errorf("%v", r)
+		}
+		if e := lastEntry(t, sink, cam); e.Fault == nil {
+			t.Errorf("%+v", e)
+		}
+	})
+	t.Run("delay", func(t *testing.T) {
+		_, addr, _ := runWithLog(t, &fakeUpstream{}, zoneFaults(t, faults(fault(ovA, `"action":"delay","delay":"300ms","names":["`+cam+`"]`))), nil)
+		start := time.Now()
+		r := ask(t, addr, "udp", cam, dns.TypeA)
+		if took := time.Since(start); took < 300*time.Millisecond || strings.Join(addrsOf(r), ",") != "10.20.0.30" {
+			t.Errorf("answered after %v: %v", took, r)
+		}
+	})
+	t.Run("short_ttl", func(t *testing.T) {
+		_, addr, _ := runWithLog(t, &fakeUpstream{}, zoneFaults(t, faults(fault(ovA, `"action":"short_ttl","ttl":"2s","names":["*.other.internal"]`))), nil)
+		if r := ask(t, addr, "udp", cam, dns.TypeA); len(r.Answer) != 1 || r.Answer[0].Header().Ttl != 2 {
+			t.Errorf("%v", r)
+		}
+		// the SOA of a negative answer of the zone too: it is what a client caches the NXDOMAIN by
+		if r := ask(t, addr, "udp", "gone.other.internal", dns.TypeA); r.Rcode != dns.RcodeNameError || soaOf(r) == nil || soaOf(r).Hdr.Ttl != 2 {
+			t.Errorf("%v", r)
+		}
+	})
+	t.Run("servfail and timeout", func(t *testing.T) {
+		_, addr, _ := runWithLog(t, &fakeUpstream{}, zoneFaults(t, faults(
+			fault(ovA, `"action":"servfail","names":["`+cam+`"]`),
+			fault(ovB, `"action":"timeout","names":["gw.other.internal"]`))), nil)
+		if r := ask(t, addr, "udp", cam, dns.TypeA); r.Rcode != dns.RcodeServerFailure {
+			t.Errorf("%v", r)
+		}
+		m := new(dns.Msg)
+		m.SetQuestion("gw.other.internal.", dns.TypeA)
+		if _, _, err := (&dns.Client{Net: "udp", Timeout: 300 * time.Millisecond}).Exchange(m, addr); err == nil {
+			t.Error("a timeout fault answered")
+		}
+	})
+}
+
+// A device name that a hostname selector matches is reported like any other answer, before it is sent: the DNS-derived
+// set of a rule or a fault that names it holds the device's address.
+func TestTheAddressesOfADeviceNameAreReportedForAHostnameSet(t *testing.T) {
+	rec := &memResolutions{}
+	cfg := zoneFaults(t, sets(hostSet("dns_aaaaaaaaaa", "", "*.lab.internal")))
+	up := &fakeUpstream{}
+	_, addr := running(t, up, cfg, func(o *Options) { o.Resolutions = rec })
+	if r := ask(t, addr, "udp", "Kamera-Flur-1.lab.internal", dns.TypeA); strings.Join(addrsOf(r), ",") != "10.10.0.11" {
+		t.Fatalf("%v", r)
+	}
+	calls := rec.all()
+	if len(calls) != 1 || len(calls[0]) != 1 {
+		t.Fatalf("%+v", calls)
+	}
+	got := calls[0][0]
+	if got.Set != "dns_aaaaaaaaaa" || got.Client != "127.0.0.1" || got.Name != "kamera-flur-1.lab.internal" ||
+		strings.Join(got.Addresses, ",") != "10.10.0.11" || got.Ttl != staticTTL {
+		t.Errorf("%+v", got)
+	}
+	// a negative answer of the zone has no address to report
+	ask(t, addr, "udp", "unknown.lab.internal", dns.TypeA)
+	if n := len(rec.all()); n != 1 {
+		t.Errorf("%d reports", n)
 	}
 }

@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -65,9 +66,12 @@ type DeviceState struct {
 
 // observation is one reading of everything the gateway sees.
 type observation struct {
-	At        time.Time
-	Leases    []model.DhcpLease
-	Neighbors []domain.Neighbor
+	At     time.Time
+	Leases []model.DhcpLease
+	// LeasesUnknown is set when the DHCP leases could not be read and no earlier read worked: Leases is empty although
+	// devices may hold one, so the observation does not count as one that knows the devices (Snapshot.Observations).
+	LeasesUnknown bool
+	Neighbors     []domain.Neighbor
 	// Probes are the MAC and the addresses of the probes' interfaces, by probe id (plan §2.12): the executor reads them in the
 	// probes' namespaces. A probe that is not made yet (or whose read failed) is not in it.
 	Probes map[string]domain.ProbeObservation
@@ -135,6 +139,8 @@ const rateWindow = 10 * time.Second
 type tracker struct {
 	registry map[string]*domain.DiscoveredDevice // by device id
 	prev     *domain.Identity
+	// observed is what prev was resolved from (Snapshot.Observed)
+	observed domain.Observed
 	devices  map[string]*DeviceState
 	started  bool
 	// offlineAfter is how long a device stays online after its last evidence.
@@ -189,6 +195,21 @@ func newTracker() *tracker {
 
 // discovered returns every device the registry holds, whatever configuration covers it, by id: the
 // input of domain.ResolveIdentity, which leaves out the ones a configuration covers.
+// snapshotObserved is the observation as the snapshot keeps it (Snapshot.Observed): the discovered devices get slices of
+// their own, because discovered() sorts the registry's slices in place with the next observation while the snapshot is
+// read.
+func snapshotObserved(o domain.Observed) domain.Observed {
+	disc := make([]domain.DiscoveredDevice, len(o.Discovered))
+	for i, d := range o.Discovered {
+		d.MACs = slices.Clone(d.MACs)
+		d.IPs = slices.Clone(d.IPs)
+		d.Sources = slices.Clone(d.Sources)
+		disc[i] = d
+	}
+	o.Discovered = disc
+	return o
+}
+
 func (t *tracker) discovered() []domain.DiscoveredDevice {
 	disc := make([]domain.DiscoveredDevice, 0, len(t.registry))
 	for _, d := range t.registry {
@@ -686,7 +707,7 @@ func (t *tracker) step(cfg *model.Configuration, obs observation) (domain.Identi
 		}
 	}
 	t.started = true
-	t.prev = &id
+	t.prev, t.observed = &id, snapshotObserved(o)
 	t.devices = next
 
 	states := make([]DeviceState, 0, len(next))

@@ -2697,6 +2697,17 @@ components:
       maxLength: 253
       pattern: '^(\*\.)?([A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?$'
       description: Exact name or `*.suffix` (matches the suffix's subdomains, not the suffix itself).
+    DnsDomain:
+      type: string
+      maxLength: 189
+      pattern: '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+      description: A DNS domain in lower case without a trailing dot (RFC 1123 labels), for example `iot.internal`. At most 189 characters, so a 63-character device label under it stays within 253.
+      example: iot.internal
+    DnsLabel:
+      type: string
+      pattern: '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'
+      description: One DNS label in lower case (RFC 1123) - `a-z`, `0-9` and `-` (not first or last), at most 63 characters.
+      example: kamera-flur-1
     Endpoint:
       type: string
       maxLength: 260
@@ -2992,7 +3003,10 @@ components:
         domain:
           type: string
           maxLength: 253
-          description: Option 15.
+          description: |
+            Option 15. Default - the network's `dns.domain`. A value here overrides it for the DHCP clients only (the
+            preview warns with `dhcp_domain_differs` when the two differ); an empty string sends no option 15. The DNS
+            proxy is authoritative for `dns.domain` only.
         ntp_servers:
           type: array
           description: |
@@ -3021,6 +3035,19 @@ components:
     NetworkDns:
       type: object
       properties:
+        domain:
+          allOf: [{$ref: '#/components/schemas/DnsDomain'}]
+          description: |
+            The network's DNS domain (#166, plan §2.6). The DNS proxy is authoritative for it: it answers
+            `gw.<domain>` with the network's gateway address, `<device>.<domain>` for every configured device of
+            the network (its `dns_name`, else the name derived from `name`) and the static entries under it, for
+            clients of every network; any other name under it is NXDOMAIN and never goes upstream. It is the default
+            of DHCP option 15 (`dhcp.options.domain`). Refused (`reserved_domain`): `local`, `localhost`, `invalid`,
+            `onion`, `alt` and `arpa` and names under them (`home.arpa` is allowed), and a domain whose last label is
+            all digits; also the domain of another network (`duplicate_domain`) and a subdomain of one
+            (`nested_domain`). A single label other than `internal` or `test` warns with `domain_is_top_level`, any
+            other domain outside `internal`, `test` and `home.arpa` with `domain_not_private`. Without it the
+            network has no zone.
         static_entries:
           type: array
           items: {$ref: '#/components/schemas/DnsStaticEntry'}
@@ -3138,6 +3165,17 @@ components:
           type: array
           description: Link only - static routes via the link (alternative or addition to dynamic routing).
           items: {$ref: '#/components/schemas/Ipv4Cidr'}
+        dns: {$ref: '#/components/schemas/WireGuardNetworkDns'}
+    WireGuardNetworkDns:
+      type: object
+      description: The DNS of a WireGuard network (#166); a WireGuard network has no DHCP, so the domain reaches its clients through the exported configuration.
+      properties:
+        domain:
+          allOf: [{$ref: '#/components/schemas/DnsDomain'}]
+          description: As `NetworkDns.domain`. A client whose `dns.mode` is `gateway` or absent gets it as its search domain in the exported configuration (`DNS = <hub address>, <domain>`).
+        static_entries:
+          type: array
+          items: {$ref: '#/components/schemas/DnsStaticEntry'}
     WireGuardKeySettings:
       type: object
       properties:
@@ -3206,7 +3244,11 @@ components:
           type: string
           enum: [gateway, none, custom]
           default: gateway
-          description: '`gateway` - the hub address (DNS proxy, so DNS faults and hostname selectors apply).'
+          description: |
+            `gateway` - the hub address (DNS proxy, so DNS faults and hostname selectors apply). With `gateway` (or
+            without a mode) and a hub with `dns.domain`, the exported configuration names the domain too
+            (`DNS = <hub address>, <domain>`). A client without the `dns` block counts as `gateway` there; with a hub
+            without a domain it gets no DNS line.
         servers:
           type: array
           description: Only with `custom`.
@@ -3430,7 +3472,12 @@ components:
         identifiers: {$ref: '#/components/schemas/DeviceIdentifiers'}
         network:
           allOf: [{$ref: '#/components/schemas/Ref'}]
-          description: Expected network; informational except for `fixed_ip`.
+          description: |-
+            Expected network. Besides `fixed_ip`, it decides the device's DNS name (#166): the name is in this
+            network's DNS domain, and the validation checks it (`duplicate_dns_name`, `reserved_name`). Without it the
+            device is named in the domain of the network it is observed in, and a name another device has already is
+            not refused but only warned about in the preview (`dns_name_taken`): the device whose network is configured
+            keeps the name, else the first by UUID.
         fixed_ip:
           allOf: [{$ref: '#/components/schemas/Ipv4'}]
           description: |-
@@ -3439,6 +3486,16 @@ components:
             A new or changed reservation reaches the DHCP server at once, but takes effect when the device
             renews its lease (up to half the lease time); if another client still holds the address,
             the device gets a pool address until that lease is released.
+        dns_name:
+          allOf: [{$ref: '#/components/schemas/DnsLabel'}]
+          description: |
+            The device's name in the DNS domain of its network (#166, plan §2.3): `<dns_name>.<domain>`, answered by the
+            DNS proxy with `fixed_ip` (which takes effect at the device's next renewal), else the address the gateway
+            observes for the device now inside that network (a lease outranks the neighbor table). Default - derived
+            from `name` (lower case, every other character `-`, repeated and leading or trailing `-` removed). The
+            network is `network`, else the one the device is observed in. Two devices with the same name in one domain
+            are refused (`duplicate_dns_name`; for a device without `network` the preview warns with `dns_name_taken`),
+            and so is `gw` (`reserved_name`), the gateway's own name.
         trusts_test_ca:
           type: boolean
           default: false
@@ -4871,7 +4928,11 @@ components:
             fixed address inside a DHCP pool of its network (while another client holds the address the device gets a
             pool address until that lease is released), `fixed_ip_dhcp_off` at `/devices/{id}/fixed_ip` for a fixed
             address in a network with DHCP off (no reservation is made), `faults_not_on_forwards` at a port forward, a
-            compiler warning at its network.
+            compiler warning at its network. The DNS names (#166): `domain_not_private` and `domain_is_top_level` at
+            `/networks/{id}/dns/domain`, `static_entry_shadows_device` at `/networks/{id}/dns/static_entries/{i}/name`,
+            `dhcp_domain_differs` at `/networks/{id}/dhcp/options/domain`, `dns_domain_bypassed` at
+            `/networks/{id}/dhcp/options/dns_servers`, and `dns_name_taken` and `dns_name_underivable` at
+            `/devices/{id}/dns_name` (an explicit `dns_name`) or `/devices/{id}/name` (a derived one).
           items:
             type: object
             required: [code, message]
@@ -5564,6 +5625,32 @@ components:
         overlays:
           type: array
           items: {$ref: '#/components/schemas/Uuid'}
+        dns: {$ref: '#/components/schemas/DeviceDns'}
+    DeviceDns:
+      type: object
+      description: The device's name in the gateway's DNS (#166) as the DNS proxy answers it now. Configured devices and WireGuard clients only.
+      required: [derived, status]
+      properties:
+        name:
+          allOf: [{$ref: '#/components/schemas/DnsLabel'}]
+          description: The label - `dns_name`, or derived from the device's name. Absent with status `no_label`.
+        derived: {type: boolean, description: The label is derived from the name (no `dns_name`).}
+        network:
+          allOf: [{$ref: '#/components/schemas/Uuid'}]
+          description: The network whose domain applies - the configured one, else the one the device is observed in.
+        fqdn: {type: string, maxLength: 253, description: '`<name>.<domain>`; absent while the network has no domain.'}
+        address:
+          allOf: [{$ref: '#/components/schemas/Ipv4'}]
+          description: The device's address for its name - `fixed_ip` (a new reservation reaches the device only at its next renewal), else the most current observed address inside the network. The name resolves to it with status `resolves`.
+        status:
+          type: string
+          enum: [resolves, no_domain, no_label, no_address, outside_network, taken, shadowed]
+          description: |
+            `resolves` - the proxy answers `fqdn` with `address`; `no_domain` - the device's network has no `dns.domain` (or the device has no network);
+            `no_label` - the name gives no label and there is no `dns_name`; `no_address` - no fixed IP and no observed address, the name is NXDOMAIN;
+            `outside_network` - the device is seen only at addresses outside its network, the name is NXDOMAIN; `taken` - another device in the domain
+            has the name (`taken_by`, absent for the gateway's own `gw`); `shadowed` - a static entry with the same name wins.
+        taken_by: {$ref: '#/components/schemas/Uuid'}
     DeviceObserved:
       type: object
       required: [online]
@@ -5812,6 +5899,7 @@ components:
               properties:
                 id: {$ref: '#/components/schemas/Uuid'}
                 name: {type: string}
+                dns: {$ref: '#/components/schemas/DeviceDns'}
             network:
               type: object
               properties:
@@ -5827,8 +5915,16 @@ components:
             hostname: {type: string}
             resolved:
               type: array
-              description: For a hostname - addresses in the device's DNS-derived set.
+              description: For a hostname - addresses in the device's DNS-derived set, or, for a name in a zone of the gateway's DNS (#166), the zone's answer - empty when the name has no A record there.
               items: {$ref: '#/components/schemas/Ipv4'}
+            device:
+              type: object
+              description: The configured device or WireGuard client that owns the destination address (given or resolved from a zone, #166).
+              required: [id]
+              properties:
+                id: {$ref: '#/components/schemas/Uuid'}
+                name: {type: string}
+                dns: {$ref: '#/components/schemas/DeviceDns'}
         access:
           type: object
           required: [verdict, layer]
@@ -7087,20 +7183,15 @@ components:
           default: true
         networks:
           type: array
-          items:
-            type: object
-            required: [network, gateway]
-            properties:
-              network: {$ref: '#/components/schemas/Uuid'}
-              gateway:
-                allOf: [{$ref: '#/components/schemas/Ipv4'}]
-                description: The network's gateway address the clients query.
-              clients:
-                allOf: [{$ref: '#/components/schemas/Ipv4Cidr'}]
-                description: Source range of the network's clients.
-              static_entries:
-                type: array
-                items: {$ref: '#/components/schemas/DnsStaticEntry'}
+          items: {$ref: '#/components/schemas/DnsServiceNetwork'}
+        zones:
+          type: array
+          description: The configured domains (#166). The proxy is authoritative for them and answers them for every client; a name under a domain without a record is NXDOMAIN, never forwarded. A static entry of a network whose name lies in a zone is answered from the zone only.
+          items: {$ref: '#/components/schemas/DnsServiceZone'}
+        reverse:
+          type: array
+          description: PTR records, one name per address, sorted by address.
+          items: {$ref: '#/components/schemas/DnsReverseEntry'}
         faults:
           type: array
           description: Resolved DNS faults (precedence already applied); the first entry whose `sources` and `names` match wins.
@@ -7131,6 +7222,35 @@ components:
                 type: array
                 description: Only queries from these clients (empty - all).
                 items: {$ref: '#/components/schemas/Ipv4OrCidr'}
+    DnsServiceNetwork:
+      type: object
+      required: [network, gateway]
+      properties:
+        network: {$ref: '#/components/schemas/Uuid'}
+        gateway:
+          allOf: [{$ref: '#/components/schemas/Ipv4'}]
+          description: The network's gateway address the clients query.
+        clients:
+          allOf: [{$ref: '#/components/schemas/Ipv4Cidr'}]
+          description: Source range of the network's clients.
+        static_entries:
+          type: array
+          items: {$ref: '#/components/schemas/DnsStaticEntry'}
+    DnsServiceZone:
+      type: object
+      required: [domain, records]
+      properties:
+        domain: {$ref: '#/components/schemas/DnsDomain'}
+        records:
+          type: array
+          description: Names of the zone, lower case, sorted - the static entries under the domain (the apex included), `gw.<domain>`, the devices.
+          items: {$ref: '#/components/schemas/DnsStaticEntry'}
+    DnsReverseEntry:
+      type: object
+      required: [address, name]
+      properties:
+        address: {$ref: '#/components/schemas/Ipv4'}
+        name: {type: string, maxLength: 253}
     DnsResolution:
       type: object
       required: [set, client, name, addresses, ttl]

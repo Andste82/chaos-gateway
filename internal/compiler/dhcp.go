@@ -176,6 +176,9 @@ func (t *Target) keaSubnet(sid int, id string, n *domain.NetInfo, br *Bridge) (k
 	}
 	sub.Pools = pools
 	sub.Router, sub.DNS = gw, []netip.Addr{gw}
+	// option 15 is the network's DNS domain unless the options set it (issue #166): an explicit empty one sends none.
+	// These are the base options a DHCP action's set_options starts from, so an action that leaves the domain alone keeps it.
+	sub.Domain = domain.NetworkDomain(n)
 	if o := scope.Options; o != nil {
 		if o.Router != nil {
 			if a, err := netip.ParseAddr(*o.Router); err == nil {

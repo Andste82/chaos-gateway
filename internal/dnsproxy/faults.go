@@ -33,10 +33,15 @@ import (
 const wrongTTL = staticTTL
 
 // parsedConfig is a configuration with what every query needs worked out once: the prefixes of the sources, the
-// durations and the sets of hostname selectors.
+// durations, the sets of hostname selectors and the zones (zones.go). It keeps the configuration it was made from, so a
+// query is answered from one generation throughout (a static entry and the zone it lies in never come from two).
 type parsedConfig struct {
+	cfg    *model.DnsServiceConfig
 	faults []parsedFault
 	sets   []parsedSet
+	zones  zoneIndex
+	// dropped are the names of zone records and reverse entries that cannot be DNS names: left out
+	dropped []string
 }
 
 type parsedFault struct {
@@ -78,7 +83,8 @@ func contains(ps []netip.Prefix, a netip.Addr) bool {
 }
 
 func parseConfig(c *model.DnsServiceConfig) *parsedConfig {
-	p := &parsedConfig{}
+	p := &parsedConfig{cfg: c}
+	p.zones, p.dropped = parseZones(c)
 	for _, f := range c.Faults {
 		pf := parsedFault{action: model.DnsFaultAction(f.Action), overlay: f.Overlay.String(), sources: parseSources(f.Sources)}
 		if f.Names != nil {

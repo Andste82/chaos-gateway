@@ -21,6 +21,27 @@ const (
 	// scope, or a scope switched off): the address stays in the configuration, but no reservation is made
 	// and nothing hands it out until DHCP is turned on in the network (#94, plan §2.7).
 	CodeFixedIPDHCPOff = "fixed_ip_dhcp_off"
+	// CodeDomainNotPrivate is a network's dns.domain of several labels outside .internal, .test and
+	// home.arpa: the gateway answers every name under it itself, so real names under it no longer go
+	// upstream (#166).
+	CodeDomainNotPrivate = "domain_not_private"
+	// CodeDomainIsTopLevel is a network's dns.domain of one label other than internal and test (lab, lan,
+	// home, com): every name under that top-level domain is answered by the gateway (#166).
+	CodeDomainIsTopLevel = "domain_is_top_level"
+	// CodeStaticEntryShadowsDevice is a static DNS entry with the name of a device in a zone: the static
+	// entry wins and the device's name is not answered (#166).
+	CodeStaticEntryShadowsDevice = "static_entry_shadows_device"
+	// CodeDHCPDomainDiffers is a DHCP option 15 that differs from the network's dns.domain: the devices
+	// look their short names up under a domain the gateway has no names in (#166).
+	CodeDHCPDomainDiffers = "dhcp_domain_differs"
+	// CodeDNSDomainBypassed is a network with dns.domain whose DHCP hands out DNS servers without the
+	// gateway, and that does not redirect hardcoded DNS: its devices never ask the gateway (#166).
+	CodeDNSDomainBypassed = "dns_domain_bypassed"
+	// CodeDNSNameUnderivable is a device whose name gives no DNS label and that has no dns_name (#166).
+	CodeDNSNameUnderivable = "dns_name_underivable"
+	// CodeDNSNameTaken is a device without a network whose DNS name another device has in the domain it is
+	// observed in now. Only DNSNameWarnings reports it: it needs the observation (#166).
+	CodeDNSNameTaken = "dns_name_taken"
 )
 
 // Warning is something about a valid configuration that may surprise: it does not stop the apply.
@@ -44,13 +65,19 @@ func Warnings(cfg *model.Configuration) []Warning {
 			out = append(out, w)
 		}
 	}
+	out = append(out, dnsWarnings(idx)...)
+	sortWarnings(out)
+	return out
+}
+
+// sortWarnings sorts warnings by path, then by code.
+func sortWarnings(out []Warning) {
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Path != out[j].Path {
 			return out[i].Path < out[j].Path
 		}
 		return out[i].Code < out[j].Code
 	})
-	return out
 }
 
 // fixedIPDHCPOff reports a device's fixed address in a local test network with DHCP off: the compiler

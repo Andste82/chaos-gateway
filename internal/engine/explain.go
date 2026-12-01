@@ -48,10 +48,18 @@ type Explanation struct {
 
 // ExplainSource is who opens the connection.
 type ExplainSource struct {
-	IP      string        `json:"ip,omitempty"`
-	Device  *ExplainNamed `json:"device,omitempty"`
-	Network *ExplainNamed `json:"network,omitempty"`
-	Groups  []string      `json:"groups,omitempty"`
+	IP      string         `json:"ip,omitempty"`
+	Device  *ExplainDevice `json:"device,omitempty"`
+	Network *ExplainNamed  `json:"network,omitempty"`
+	Groups  []string       `json:"groups,omitempty"`
+}
+
+// ExplainDevice is a device by id and name, with its name in the gateway's DNS (issue #166) for a configured device
+// and a WireGuard client.
+type ExplainDevice struct {
+	ID   string           `json:"id"`
+	Name string           `json:"name,omitempty"`
+	DNS  *model.DeviceDns `json:"dns,omitempty"`
 }
 
 // ExplainNamed is an object by id and name.
@@ -60,10 +68,14 @@ type ExplainNamed struct {
 	Name string `json:"name,omitempty"`
 }
 
-// ExplainDestination is where the connection goes.
+// ExplainDestination is where the connection goes. Resolved is set for a name in a zone of the gateway's DNS (issue
+// #166): the zone's answer, empty (and still written) when the name has no A record there. Device is the configured
+// device or WireGuard client that owns the destination address, given or resolved.
 type ExplainDestination struct {
-	IP       string `json:"ip,omitempty"`
-	Hostname string `json:"hostname,omitempty"`
+	IP       string         `json:"ip,omitempty"`
+	Hostname string         `json:"hostname,omitempty"`
+	Resolved *[]string      `json:"resolved,omitempty"`
+	Device   *ExplainDevice `json:"device,omitempty"`
 }
 
 // ExplainAccess is whether the gateway forwards the traffic.
@@ -205,7 +217,10 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 		} else if state != nil {
 			name = state.Name
 		}
-		out.Source.Device = &ExplainNamed{ID: sub.Device, Name: name}
+		out.Source.Device = &ExplainDevice{ID: sub.Device, Name: name}
+		if dns, ok := snap.DeviceDNS(sub.Device); ok {
+			out.Source.Device.DNS = dns
+		}
 		for gid, g := range deref(snap.Config.Groups) {
 			for _, m := range deref(g.Members) {
 				if strings.EqualFold(m, sub.Device) {
@@ -222,6 +237,8 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 	// where it goes
 	query := domain.Query{Source: sub, Protocol: strings.ToLower(q.Protocol), Port: q.Port}
 	var dstIP netip.Addr
+	// noAnswer says why a name of a zone of the gateway's DNS has no address (NXDOMAIN or NODATA)
+	var noAnswer string
 	if a, err := netip.ParseAddr(q.Dst); err == nil && a.Is4() {
 		dstIP = a
 		query.DestIP = a
@@ -240,6 +257,14 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 		// resolving the name is asked of the DNS proxy, so the DNS faults for it apply
 		query.DNSName = name
 		out.Destination = &ExplainDestination{Hostname: q.Dst}
+		// a name of a zone of the gateway's DNS: the gateway is authoritative and knows the answer, so the traffic is
+		// judged with the address the device gets (the first one the proxy answers); the name stays, so hostname selectors and DNS faults
+		// still match it. A name outside every zone is not judged.
+		dstIP, noAnswer = explainZoneName(snap, name, out.Destination)
+		query.DestIP = dstIP
+	}
+	if dstIP.IsValid() && out.Destination != nil {
+		out.Destination.Device = explainDestDevice(snap, world, dstIP)
 	}
 
 	// a forwarded connection: judged with the forward's target as responder, and no fault applies to it
@@ -278,6 +303,9 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 		// without a source address or an address to go to there is nothing to judge: say what holds
 		// for traffic that is not addressed to the gateway
 		out.Access = ExplainAccess{Verdict: "allow", Layer: domain.AccessMatrix, Reason: "the traffic cannot be placed without a source and a destination address"}
+		if noAnswer != "" {
+			out.Access.Reason = noAnswer
+		}
 	}
 
 	// faults: one entry per family that has candidates
@@ -389,6 +417,50 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 	}
 
 	return out, nil
+}
+
+// explainZoneName answers a destination name from the zones of the gateway's DNS (issue #166) into dst.Resolved, in the
+// order the DNS proxy writes the A records (a static entry's addresses as configured): the first one is what the device
+// connects to, so it is what the traffic is judged with. Sorting them would judge another address than the one the
+// device gets, for a static entry whose addresses an access rule treats differently. A name outside every zone gives no
+// address and leaves dst as it is; a name of a zone without an A record gives no address and the reason why, in words.
+func explainZoneName(snap *Snapshot, name string, dst *ExplainDestination) (netip.Addr, string) {
+	zone, addrs, found := snap.DNS.Lookup(name)
+	if zone == nil {
+		return netip.Addr{}, ""
+	}
+	resolved := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		resolved = append(resolved, a.String())
+	}
+	dst.Resolved = &resolved
+	switch {
+	case len(addrs) > 0:
+		return addrs[0], ""
+	case found:
+		return netip.Addr{}, fmt.Sprintf("%s has no A record in the zone %s (NODATA): the traffic cannot be placed without an address", name, zone.Domain)
+	default:
+		return netip.Addr{}, fmt.Sprintf("%s is not in the zone %s (NXDOMAIN): the traffic cannot be placed without an address", name, zone.Domain)
+	}
+}
+
+// explainDestDevice is the configured device or WireGuard client that owns a destination address, nil for an address
+// of nobody's, of a discovered device or of a probe.
+func explainDestDevice(snap *Snapshot, world *domain.World, ip netip.Addr) *ExplainDevice {
+	owner, ok := snap.Identity.OwnerOf(ip)
+	if !ok {
+		return nil
+	}
+	owner = strings.ToLower(owner)
+	d, ok := world.Index.Devices[owner]
+	if !ok || (d.Origin != domain.OriginConfigured && d.Origin != domain.OriginClient) {
+		return nil
+	}
+	out := &ExplainDevice{ID: owner, Name: d.Name}
+	if dns, ok := snap.DeviceDNS(owner); ok {
+		out.DNS = dns
+	}
+	return out
 }
 
 // stoppedBeforeTheRedirect reports whether the verdict is a drop, reject or reset that stands in front of the redirect to the

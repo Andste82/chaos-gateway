@@ -9,7 +9,7 @@ How to build, test and generate code. Everything runs in the devcontainer
 |---|---|
 | `api/` | `openapi.yaml`, the source of truth for the domain model and the REST API; examples and their validator |
 | `cmd/chaosgw`, `cmd/chaosctl` | the core binary and the CLI (`chaosgw exec` is the executor, which removes everything it created when it stops, and `chaosgw teardown` does that on demand (M27); `chaosgw tls` is the TLS responder (M21), which hands the connections of the case `intercept` to the proxy (M22); `cmd/chaosctl` is a `main` over `internal/ctl`) |
-| `internal/ctl` | `chaosctl` (M18): the commands (Cobra), the API client with its token and certificate options, runs that are waited for with their lease, `wait device`, `with`; the commands of the application-layer kinds, `dns set`, `time set` (M34), `tls set` and `dhcp set` (M23b), `wait ntp` (M34), and the interception, `intercept set`, `intercept flows` and `tls ca` (M23c); the probes, `probe list`, `probe add` and `probe remove` (M26a) |
+| `internal/ctl` | `chaosctl` (M18): the commands (Cobra), the API client with its token and certificate options, runs that are waited for with their lease, `wait device`, `with`; the commands of the application-layer kinds, `dns set`, `time set` (M34), `tls set` and `dhcp set` (M23b), `wait ntp` (M34), and the interception, `intercept set`, `intercept flows` and `tls ca` (M23c); the probes, `probe list`, `probe add` and `probe remove` (M26a); the devices, `device show` and `device set --dns-name` (#166) |
 | `internal/clock` | injectable clock: real and fake, wall time apart from monotonic time |
 | `internal/preflight` | kernel version, the one shared kernel-module list, namespace capability |
 | `internal/testbed` | namespace topologies for integration tests; `vmrun` runs them in a VM; the starter of the interception proxy for the tests that run the real mitmproxy (M22) |
@@ -464,9 +464,9 @@ problem). The codes are stable; new ones are added, never renamed.
 |---|---|
 | `invalid_id` | A map key that should be a UUID is not one in lower-case canonical form. |
 | `duplicate_id` | The same UUID is used by two objects that share a namespace (devices, WireGuard clients and probes). |
-| `duplicate_name` | Two objects of the same kind have the same name (case-insensitive). |
+| `duplicate_name` | Two objects of the same kind have the same name (case-insensitive); a network has two static DNS entries of the same name; a name in a zone (under a network's `dns.domain`, #166) is a static entry of two networks (it is answered from the zone for every client, so it has one entry). |
 | `name_is_uuid` | A name has the syntactic form of a UUID. |
-| `reserved_name` | A profile is named like a built-in profile, or its key is the UUID of one. |
+| `reserved_name` | A profile is named like a built-in profile, or its key is the UUID of one; a device or WireGuard client whose DNS name in a domain is `gw`, or a static DNS entry `gw.<domain>` (any case): `gw.<domain>` is the gateway's own name (#166). |
 | `unknown_reference` | A reference (name or UUID) does not resolve to an object of the expected kind. |
 | `wrong_reference` | Reserved; not produced yet. |
 | `invalid_network` | A network's `union` does not decode as the type its `type` field names. |
@@ -542,6 +542,10 @@ problem). The codes are stable; new ones are added, never renamed.
 | `overlapping_forward` | Two port forwards of the same protocol share an external port (ranges included). |
 | `port_range_length` | A port forward's target range is not as long as its external range. |
 | `management_is_uplink` | A port forward enters on `management` in the two-port topology, where it is the uplink's interface. |
+| `reserved_domain` | A network's `dns.domain` is, or lies under, `local` (mDNS), `localhost`, `invalid`, `onion`, `alt` or `arpa` (`home.arpa` and its subdomains are allowed), or its last label is all digits (it looks like an IP address); the message says which (#166). |
+| `duplicate_domain` | A network's `dns.domain` is the domain of another network too; reported at the network with the higher UUID (#166). |
+| `nested_domain` | A network's `dns.domain` lies under the domain of another network (`a.lab.internal` under `lab.internal`): two zones would answer the same names (#166). |
+| `duplicate_dns_name` | Two devices or WireGuard clients whose domain the configuration decides (a device with `network`, a client of its hub) have the same DNS name in one domain (`dns_name`, or the label derived from the name: `a.b` and `a_b` collide); reported at every one after the first by UUID, at `/devices/<id>/dns_name` for an explicit label, else at the name (#166). A device without `network` is named where it is observed and only warned about (`dns_name_taken`). |
 
 `TestEveryValidationCodeIsDocumented` in `internal/domain` checks that every `Code*` constant's
 value appears somewhere on this page.
@@ -556,6 +560,13 @@ JSON pointer of the field concerned, next to the compiler's warnings.
 |---|---|
 | `fixed_ip_in_pool` | A device's `fixed_ip` (path `/devices/<id>/fixed_ip`) lies inside a DHCP pool of its network: a configured pool, or the default pool (the second half of the subnet, split around the gateway's address when it lies inside, #110) when the network names none. Kea allows in-pool reservations, but while another client holds the address from the pool the device gets a different pool address until that lease is released; the other client is refused only when it renews. Not reported when DHCP is off in the network (no reservation is made). Decided in #76 (a warning, not an error): a pool or a reservation that is changed never turns a valid configuration invalid. In the web UI `reservationPool` and `reservationPoolHint` (`web/src/lib/networks.ts`) are the same rule, for the hint that does not block in the device and adopt dialogs (#73, #74); the e2e mock warns with it too. |
 | `fixed_ip_dhcp_off` | A device's `fixed_ip` (path `/devices/<id>/fixed_ip`) is in a local test network with DHCP off (no `dhcp` scope, or `enabled: false`): the address stays in the configuration, but the compiler makes no reservation and nothing hands it out until DHCP is turned on there. Reported whether or not another network serves DHCP: it was a compiler warning that only appeared while a Kea target existed, and moved here in #94 so that it does not depend on one and sits at the field. In the web UI the device and adopt dialogs show the same as the hint `dhcp_off` (`fixedIpHints`, `web/src/lib/deviceForm.ts`); the e2e mock warns with it too. |
+| `domain_is_top_level` | A network's `dns.domain` (path `/networks/<id>/dns/domain`) is a single label other than `internal` or `test` (`lab`, `lan`, `home`, `com`): the gateway answers every name under that top-level domain itself, so real names under it become NXDOMAIN for every client. A warning, not an error: the issue wants `.lan` and `.home` to work (#166). |
+| `domain_not_private` | A network's `dns.domain` of several labels lies outside `.internal`, `.test` and `home.arpa` (`lab.testbed`, `example.com`): names under it no longer go upstream. Exactly one of `domain_is_top_level` and `domain_not_private` is reported per domain (#166). |
+| `static_entry_shadows_device` | A static DNS entry (path `/networks/<id>/dns/static_entries/<i>/name`) has the DNS name of a device or WireGuard client whose domain the configuration decides: the static entry wins and the device's name is not answered (its status is `shadowed`, #166). For a configured device without `network` the preview adds it from `domain.DNSNameWarnings` when the device is seen in that domain now. |
+| `dhcp_domain_differs` | A local network has `dns.domain` and a non-empty DHCP option 15 (path `/networks/<id>/dhcp/options/domain`) that differs from it (case and a trailing dot ignored): the devices look their short names up under a domain the gateway has no names in. An empty option 15 (no option 15) does not warn (#166). |
+| `dns_domain_bypassed` | A local network has `dns.domain`, its DHCP hands out `dns_servers` (path `/networks/<id>/dhcp/options/dns_servers`) without the gateway's address, and `dns.redirect_hardcoded` is off: its devices never ask the gateway's DNS proxy, so the names of the domain do not resolve for them (#166). |
+| `dns_name_underivable` | A configured device without `dns_name` whose name gives no DNS label (path `/devices/<id>/name`; no letter or digit), where a domain could name it: it has no DNS name (status `no_label`). The `Name` schema keeps it from happening today; the check guards a later change of the schema (#166). |
+| `dns_name_taken` | A configured device without `network` (path `/devices/<id>/dns_name` for an explicit label, else `/devices/<id>/name`) has, in the domain of the network it is observed in now, the DNS name of another device (or `gw`): it loses the name (status `taken`). Not from `domain.Warnings` but from `domain.DNSNameWarnings`, which the preview runs with the identity resolved for the candidate from the engine's last observation (a device the candidate adds is placed where its MAC address is seen now): the collision depends on where the device is seen, so it is a warning and not `duplicate_dns_name` (#166). |
 
 A new or changed reservation takes effect when the device renews its lease, which it does after half
 the lease time at the latest.
@@ -3676,7 +3687,7 @@ destination with the fault badge), which is drawn from those flows (P3-AUDIT-37)
 |---|---|
 | Fetch wrapper: base path, CSRF on unsafe methods, JSON default, problem+json, `Retry-After`, reachability, ended session, 503 `unavailable` | `src/api/fetcher.test.ts` |
 | The gateway's clock from the `Date` headers: offset, narrowing, a clock that was set, learned by every request | `src/lib/clock.test.ts` |
-| Formatting, fault chips and selectors in words, the device list's filters, search, status and order, its fault chips in the compact form of the other screens and a profile by its display name, the router and DNS servers a device is given (the Phase 3 audit) | `src/lib/format.test.ts`, `src/lib/faults.test.ts`, `src/lib/devices.test.ts` |
+| Formatting, fault chips and selectors in words, the device list's filters, search (also by the DNS name, #166), status and order, its fault chips in the compact form of the other screens and a profile by its display name, the router and DNS servers a device is given (the Phase 3 audit), the words for each status of a device's DNS name (#166) | `src/lib/format.test.ts`, `src/lib/faults.test.ts`, `src/lib/devices.test.ts` |
 | A device carries the winning fault of each family and the overlays among its candidates (`DeviceView.effective`, `overlays`; the Phase 3 audit) | `TestADeviceCarriesTheFaultsThatWinForIt` (`internal/api/devices_test.go`); in the testbed, device A's row, "With faults" and its page show the network's configured fault: `web/e2e-testbed/faults.spec.ts` |
 | The text colours reach 4.5:1 on the surfaces they are used on; native controls dark and in the accent (the Phase 3 audit) | `src/styles.test.ts` |
 | Setup wizard rules, free proposals and the request it builds (checked against the generated schema), an interface in a select by name and address | `src/lib/setup.test.ts` |
@@ -4293,7 +4304,7 @@ settings and the protocols on the links; part 3) go through the draft too.
 | `GET /state/linux/{kind}/{id}`: a rule's rules, counter and source set, a fault's mark chain, counters, elements, classes and netem queues, a device's identity and classification elements, nothing of another object, by id and name (a name only one rule can carry), empty for an object the kernel lacks (P3-M14-03) | `TestTheLinuxViewOfOneRuleFaultOrDeviceShowsWhatTheCompilerMadeForIt`, `TestTheLinuxViewFindsARuleByANameThatOnlyOneRuleCanCarry` (`internal/api/linuxobject_test.go`), `TestRenderObjectShowsOnlyWhatTheSelectionNames` (`internal/apply/objectview_test.go`), `TestTheLinuxViewSelectsAnObjectByTheNamesTheCompilerGaveIt`, `TestAMapKeyCoversAnAddressAsAnAddressPrefixOrRange` (`internal/engine/linuxview_internal_test.go`) |
 | A client of the draft opens again as the form that made it; the gateway's messages by field | `src/lib/networks.test.ts` "opens a client of the draft again as the form that made it", "puts the gateway's messages under the field they are about" |
 | The PNG QR code of the gateway (`wireguard.QRPNG`): every module a square of whole pixels, 100 codes of random configurations decode | `TestEveryQRCodeDecodes` (`internal/wireguard/export_test.go`) |
-| The network form: a test network with several ports, DHCP and DNS and a hub and a link built as the spec accepts them (the generated Zod schema), the checks under the fields (also reserved ranges and option codes, host bits, the shortest lease), the hidden pools with DHCP off and a changed subnet, the form of a network and what it keeps, a port named by MAC only in the port picker, the fields under Advanced, the gateway's messages by field, the proposals (P3-M14-01) | `src/lib/networkForm.test.ts` |
+| The network form: a test network with several ports, DHCP and DNS and a hub and a link built as the spec accepts them (the generated Zod schema), the checks under the fields (also reserved ranges and option codes, host bits, the shortest lease), the hidden pools with DHCP off and a changed subnet, the form of a network and what it keeps, a port named by MAC only in the port picker, the fields under Advanced, the gateway's messages by field, the proposals (P3-M14-01); the DNS domain of a LAN and a WireGuard network, its checks and warnings and the WireGuard static entries (#166) | `src/lib/networkForm.test.ts`, `src/lib/dnsName.test.ts` |
 | The routing forms: durations and prefix filters, an OSPF protocol and the BIRD settings as the spec accepts them, the checks (the external mode's filter only while it is on; host bits in announced and allowed prefixes), the changes in words of each timer, what they keep, the gateway's messages by field (P3-M14-01) | `src/lib/routingForm.test.ts` |
 | Draft: a network added (several ports), changed (a hub without its clients, with a client in the same entry), deleted (with its client edits), the gateway's messages for networks, protocols and the routing settings, the routing's changes and merge patch, reapplying networks and the routing on their revision (P3-M14-01) | `src/stores/draft.networks.test.ts` |
 | Deleting a network that is referenced: `unknown_reference` at every referring object with the network's id in the message; deleted with its references, it goes | `TestDeletingAReferencedNetworkNamesEveryReference` (`internal/domain/candidate_test.go`) |
@@ -5298,14 +5309,15 @@ what they leave out.
   the command line (`--insecure=false` included) means the trust variables are not read, so a variable of the shell cannot
   override a pin; `--insecure` next to a pin or a CA file from the same source is a usage error (2), and `--insecure` prints a
   warning on standard error (P4-AUDIT-11). A token with the
-  scope `overlays` does everything except `wg export`, `probe add` and `probe remove` (scope `full`) and `reset --all`.
+  scope `overlays` does everything except `wg export`, `probe add`, `probe remove`, `device set`, `certificate install` and
+  `certificate reset` (scope `full`) and `reset --all`.
 - **Output.** Standard output is the result and nothing else: the id of the overlay or run a command created (so
   `id=$(chaosctl fault set …)` works), the result of a waited run, a table. Progress and explanations go to standard error
   (`[  12.3s] step cut applied at +10.0s`). `--json` prints the API's JSON where a command has a result.
 - **Commands.** `profile apply <profile>` and `fault set` (impairment flags, or `--body` for a whole fault) create an
   overlay for `--device`, `--group`, `--network` or `--global` with `--ttl` and `--lease`; `overlay create -f`, `overlay
   list`, `overlay delete`, `overlay renew`, `reset [--all]`; `run [scenario] [-f file] [--set k=v] [--wait] …`, `abort`, `wait run`, `wait
-  device`; `with`; `explain`; `wg export`; `probe list|add|remove` (M26a); `version`. Every command's `--help` has the details and examples.
+  device`; `with`; `explain`; `wg export`; `probe list|add|remove` (M26a); `device show|set` (#166); `version`. Every command's `--help` has the details and examples.
 - **`run`.** The scenario is a stored one (by name or UUID) or a YAML/JSON file (`-f`, `-` for standard input), sent as
   `inline` with the `parameters` of `--set`; the server validates it (the CLI interprets nothing of it). Without `--wait` the
   command prints the run id and returns 0. With `--wait` it polls the run (every second), reports the steps, checks and
@@ -5764,6 +5776,147 @@ Level 1 (written, vetted with `-tags testbed`, run by CI with `$M20_LEVEL1`, not
 | Acceptance: a profile with a `dns` part, "DNS broken" included, activates and competes in the DNS family (E5); the family is lifted (P2-M11-01) | `TestADeviceLatencyAndADNSBrokenProfileOnTheNetworkCombine`, `TestTheDNSBrokenProfileActivatesAndCombinesWithALatencyFaultOnTheRealKernel` |
 | Scope: DoT blocking | `TestDNSOverTLSIsDroppedForTheNetworksThatBlockItAfterTheAccessRules`, `TestHardcodedDNSIsRedirectedAndDoTIsBlockedOnTheRealKernel` |
 | Scope: DNS scenario step type | `dns` in `run.SupportedStepTypes`, `TestARunIsRefusedForWhatTheBuildDoesNotHaveAndForWhatDoesNotFit` (capabilities) |
+
+## DNS names and domains (#166)
+
+Plan §2.3 ("DNS names"), §2.6 ("Domains and device names"), §2.2.1 (the DNS of a WireGuard network), §2.7 (option 15) and D38. A network
+can have a DNS domain (`dns.domain`, LAN and WireGuard); the DNS proxy is authoritative for it and answers the names of the configured
+devices and WireGuard clients, `gw.<domain>` and the static entries under it, for the clients of every network. The optional second
+stage of the issue (the DHCP host names of discovered devices) is not part of it.
+
+### How it works
+
+- **The plan** (`domain/dnsnames.go`). `DNSNames(cfg, identity, observed)` works out every zone, the reverse names and the name of every
+  configured device and WireGuard client (`DeviceDNS`: label, derived or not, network, FQDN, address, status, `taken_by`) from the
+  configuration, the identity of the engine and the network each device is observed in. It is deterministic and sorted, so the same
+  input gives the same plan and the proxy's generation does not move without a change. The label is `dns_name` or `DNSLabel(name)`
+  (byte by byte, so `Ä` is one `-` per byte and then gone at the edges); the network is the configured one, else the observed one; the
+  address is `fixed_ip` when it lies in the network's range (`NetworkRange`, the prefixes the network has everywhere else: `prefixesOf`,
+  its subnet, a LAN network's downstream routes, a hub's clients' `client_networks`, a link's routes) and no other device owns it, else
+  the first address of `Identity.Current` inside the range. The `observed` argument places a configured device without a network:
+  `DNSPlacement(cfg, identity)` gives the network of its first address in `Identity.Current` that lies in one (longest prefix, as
+  `World.NetworkOf`), so a device that moves is named in its new network even while the STALE entry of its old address lingers (not
+  `DeviceState.Network`, which takes the lowest address). `Current` orders a
+  lease before a neighbor entry and neighbor entries by the time they were *first* seen, so two live addresses do not swap from one
+  observation to the next. The order of the statuses: `no_label`, `no_domain`, then the address (`resolves`, `outside_network`,
+  `no_address`), and a collision (`shadowed` by a static entry, `taken` by `gw` or another device) overrides the address status but
+  keeps `address` as information. A device without an address still holds its name (NXDOMAIN). The precedence in a zone: static
+  entries under the domain (of any network), `gw`, names whose domain comes from the configuration, then devices placed by observation
+  by UUID. `Lookup(name)` is the proxy's answer in one call: no zone (forward), not found (NXDOMAIN), found without addresses (NODATA:
+  the apex or an empty non-terminal).
+- **Validation and warnings** (`validate_network.go`, `validate.go`, `warnings.go`, the same helpers as the plan). Per network
+  `reserved_domain` and the static entries (LAN and, new, WireGuard); across the networks `duplicate_domain`, `nested_domain`, a zone name
+  as a static entry of two networks (`duplicate_name`) and a static `gw.<domain>` (`reserved_name`); after the devices
+  `duplicate_dns_name` and `reserved_name` for the label `gw`, only where the domain is known from the configuration. The warnings
+  `domain_not_private`, `domain_is_top_level`, `static_entry_shadows_device`, `dhcp_domain_differs`, `dns_domain_bypassed` and
+  `dns_name_underivable` come from `Warnings(cfg)`; `dns_name_taken` (and `static_entry_shadows_device` for a device without a network)
+  needs the observation, so the preview adds them from `DNSNameWarnings` with the identity resolved for the candidate
+  (`ResolveIdentity(candidate, Snapshot.Observed, &Snapshot.Identity)`, `api/revisions.go`): a device the candidate adds is placed where
+  its MAC address is seen now.
+- **The engine** (`engine/owner.go`, `engine/dnsnames.go`). `Snapshot.DNS` is computed in `owner.publish()`, the one place every snapshot
+  goes out, and only when the active configuration pointer or the observation counter (`o.observations`, incremented in `observed()`)
+  changed; otherwise the previous plan is reused. The device views, explain, the preview and the proxy's configuration all read it, so
+  they agree.
+- **The proxy's configuration** (`api/dns.go`). `dnsConfig` adds the static entries of WireGuard networks (they were missing before),
+  `zones` (domain, records) and `reverse` (address, name), always written and sorted. The proxy long-polls it every 100 ms and the
+  document is compared as JSON, so a device's new address is a new generation within about one observation; the proxy swaps the
+  configuration. While the engine has taken in no observation since its start (`Snapshot.Observations == 0`) and the plan has zones,
+  `dnsConfig` holds the document back (the long poll answers 204, a proxy that outlived the API's restart keeps its configuration), at
+  most `dnsHoldBack` (10 s) after the server's start: the empty identity would make every lease-only device NXDOMAIN, cached for 30 s.
+- **The proxy** (`dnsproxy/zones.go`, `proxy.go`, `faults.go`). `parseConfig` builds a zone index per generation (lower-case name to
+  addresses, empty non-terminals, the reverse map) and drops, with one log line per generation, a record whose name cannot be a DNS
+  name. `answer()` reads the configuration and the index of the same parsed generation, so one query never mixes two. The order:
+  FORMERR/SERVFAIL/NOTIMP, `.invalid`, `static()` (which now skips every name in a zone), the zones, the reverse names, the cache,
+  upstream. A name with a record: A with TTL 60 and AA; other types NODATA with the SOA (AAAA sets `StrippedAaaa`); the apex SOA, NS
+  and the A of a static entry equal to the domain; an empty non-terminal NODATA; anything else in the zone NXDOMAIN with the SOA
+  (serial: the generation, minimum 30 s), never forwarded or cached. Answers carry the question name as asked. Because all of this sits
+  inside `answer()`, every DNS fault, the query log (PTR targets without the trailing dot) and the hostname-set reports apply to it.
+- **DHCP** (`compiler/dhcp.go`): option 15 is the network's `dns.domain` in the scope's base options, unless `dhcp.options.domain` is
+  set; `""` sends none. A `set_options` action starts from the base, so it keeps the domain unless it names one.
+- **WireGuard export** (`wireguard/export.go` `clientDNS`): a hub with a domain exports `DNS = <hub address>, <domain>` for the modes
+  `gateway`, absent and `{}`; `custom` its servers, `none` nothing. A hub without a domain keeps every existing export byte for byte
+  (the CI image has no `resolvconf`, and a `DNS =` line makes `wg-quick up` fail there).
+- **explain** (`engine/explain.go`): `source.device.dns`; a destination name inside a zone is resolved from the plan
+  (`destination.resolved`, judged with the first address in the order the proxy answers, the name kept for hostname selectors and DNS faults), `resolved: []` with the
+  reason "<name> is not in the zone <domain> (NXDOMAIN)" or "… has no A record in the zone <domain> (NODATA)"; `destination.device`
+  when the address belongs to a configured device or a WireGuard client.
+- **chaosctl** (`ctl/device.go`): `device show` (scope `read`) and `device set --dns-name` (scope `full`, merge patch and apply like
+  `probe add`; `""` sends `null`; discovered devices, clients and probes are refused with exit 2); `explain` prints the FQDN of the
+  source and the resolved destination.
+- **Web** (`web/src/lib/dnsName.ts`, the network and device forms): the Go rules ported (the same label vectors), the domain in the
+  network dialog for LAN and WireGuard with the proposal `<network name>.internal` as a placeholder and a *Use* button (never
+  prefilled, so no patch carries it unasked), the two domain warnings under the field, the WireGuard static entries, the DNS name in the
+  device dialog with the derived label as placeholder, the *DNS name* row of the device detail, the adopt preview and the search by FQDN.
+  *Send no search domain* keeps `dhcp.options.domain: ""` (no option 15) apart from an empty field (option 15 = the DNS domain), so an
+  edit of another field never turns option 15 on. The lookups of labels and reserved top-level domains read own keys only
+  (`Object.hasOwn`): a device called `Constructor` or a domain `lab.constructor` is not taken for a key of `Object.prototype`.
+
+### Decisions
+
+- **A new `dns.domain`, option 15 follows it** (D38): making option 15 the zone would turn existing configurations with a real domain
+  there into NXDOMAIN. An explicit empty option 15 sends none, as Kea did before.
+- **`Kamera Flur 1`** (the device of the issue's first acceptance) is not a valid `Name` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`, shared
+  by every object and by the references of chaosctl and the overlays). Widening it is out of scope; the level 1 test uses
+  `Kamera_Flur_1`, which derives to the same label, and the derivation of `Kamera Flur 1` is in the Go and TS vectors (open item I166-02 in
+  `docs/open-items.md`).
+- **Duplicates of devices without a configured network** are a preview warning (`dns_name_taken`), not an error: their domain depends on
+  where they are seen. The adopt dialog always sets the network, so adopted devices are checked statically.
+- **Zones are global**: every client gets every zone; the access rules decide what it may reach. Static entries in a zone are answered
+  only from the zone, the same for every client, with the SOA in negative answers; static entries outside every zone keep their
+  per-network scope.
+- **Reverse names** only for device names that resolve and for `gw`; static entries get none (one address often carries several names),
+  and an unknown reverse name still goes upstream (answering RFC 6303 zones locally is open item I166-03).
+- **The SOA serial** is the generation and informational only (no secondaries, no transfers; it may go back after a restart).
+- **A change of the names only keeps the proxy's cache** (`onlyNamesChanged` in `dnsproxy/proxy.go`): the next generation of the same run
+  of the API (generation + 1) that differs only in `zones` and `reverse` keeps the cached upstream answers and the hostname-set reports,
+  and the API client logs it at debug level; anything else, and the first document of a restarted API (its generation starts from the
+  boot time), flushes both as before.
+- **A WireGuard client of a hub without a domain** keeps its export (no DNS line without a mode), open item I166-01.
+
+### Tests
+
+Level 0, all run here: `domain/dnsnames_test.go` (the label vectors, `no_label` and `dns_name_underivable` with a configuration built in
+Go, `dns_name`, the network, `fixed_ip` and the current address inside the network, `outside_network`, the stable answer for two
+confirmed addresses, the lease before the neighbor table, WireGuard clients, probes and discovered devices, `gw`, the static entries,
+the collision order and `DNSNameWarnings`, the reverse names, a sorted and repeatable plan), `domain/validate_dns_test.go` (reserved,
+duplicate and nested domains, duplicate names, `gw`, the advice for a WireGuard client, which has no `dns_name`, a zone name as a static
+entry of two networks, WireGuard static entries),
+`domain/warnings_test.go` (the six warnings of `Warnings`), `dnsproxy/zones_test.go` (the answers: A, NXDOMAIN without upstream, NODATA,
+apex, empty non-terminal, PTR, unknown reverse names upstream, the same answer for clients of every network, a new generation, case),
+`dnsproxy/faults_test.go` (`TestADNSFaultBreaksADeviceName`, the hostname-set report of a device name, the report kept over a change of
+the names only), `engine/dnsnames_test.go` (the plan in the snapshot, its change with an address, the name following a device without a
+network to its new network, its reuse without new inputs, explain at both ends, the names kept over a failed read of the leases),
+`api/dnsnames_test.go` (the configuration document, held back until the first observation after a start that has read the leases, a new lease is a new generation without an apply, the fixed IP, WireGuard static entries
+and zones, the device view, explain, the preview warnings, a new device that would take a name, a static entry that shadows a device
+without a network, the 422, a static entry wins through a real proxy), `compiler/dnsdomain_test.go` (option 15),
+`wireguard/export_dns_test.go` (the export table), `ctl/device_test.go`, `ctl/explain_test.go` and `api/ctl_devices_test.go` (chaosctl).
+Web: `src/lib/dnsName.test.ts`, `src/lib/networkForm.test.ts` (also the hint of option 15), `src/lib/deviceForm.test.ts`,
+`src/lib/devices.test.ts`, `src/lib/networks.test.ts` (a client's DNS name in the add-client dialog), `src/lib/explain.test.ts` (the ends of
+an explanation in the Explain card), `src/stores/draft.test.ts`; Playwright `network-forms.spec.ts`, `device-edit.spec.ts`,
+`device-detail.spec.ts`, `networks.spec.ts`, `faults.spec.ts` (the Explain card).
+
+Level 1 (written, vetted with `-tags testbed`, run by CI with `$M20_LEVEL1` and `$M23_LEVEL1`, not run here: no KVM, no namespaces):
+`api/e2e_dnsnames_test.go` (the fault bed: the real proxy in the service namespace, a dnsmasq upstream that logs its queries, the
+observation every second as in the product) and `engine/integration_dnsnames_test.go` (the DHCP bed of M23: the real Kea and udhcpc).
+No bed has Kea and the proxy together, so the lease criterion is split: the engine test takes a second lease at another address and
+checks the DNS plan (what the proxy's zone is made of), and the API test moves a device by hand and checks what `dig` gets.
+
+### Acceptance map (issue #166 "Acceptance")
+
+| Acceptance | Test |
+|---|---|
+| A network with domain `lab.internal` and an adopted device `Kamera Flur 1` without `dns_name`: a client in any test network resolves `kamera-flur-1.lab.internal` to the device's address (proven with `Kamera_Flur_1`, see Decisions) | `TestADeviceBehindARouterOfTheNetworkIsNamedInItsDomain` (a device behind a downstream route or a link's route), `TestAClientResolvesADeviceNameOfAnyNetworkOnTheRealKernel` (a client of another LAN asking its own gateway address, a WireGuard client through its tunnel; level 1), `TestADeviceNameDerivesToOneLowerCaseLabel` (`Kamera Flur 1` included), `TestZonesAreAnsweredForClientsOfEveryNetwork`, `TestTheDNSConfigurationHasAZonePerDomainWithTheGatewayAndTheDevices`; web: `dnsName.test.ts`, `device-detail.spec.ts` |
+| … and the short name `kamera-flur-1` from a client in that network that uses the DHCP search domain | `TestTheNetworkDomainIsTheSearchDomainAndTheNameFollowsTheLeaseOnTheRealKernel` (udhcpc gets option 15 = the domain from the real Kea; level 1), `TestAClientResolvesADeviceNameOfAnyNetworkOnTheRealKernel` (a resolver with that search list, `dig +search`; level 1), `TestOption15IsTheNetworkDomainUnlessSetExplicitly`, `TestASetOptionsActionWithoutADomainKeepsTheNetworksDomain` |
+| The device gets a new lease address: the name resolves to the new address within one TTL | `TestTheNetworkDomainIsTheSearchDomainAndTheNameFollowsTheLeaseOnTheRealKernel` (the second lease and its PTR in the plan within one observation; level 1), `TestTheNameFollowsADeviceWithoutANetworkToItsNewNetwork`, `TestADeviceWithoutANetworkIsPlacedByItsMostCurrentAddress`, `TestANewGenerationThatOnlyMovesADeviceNameKeepsTheCache`, `TestTheDNSConfigurationWaitsForTheFirstObservationAfterAStart`, `TestADeviceNameFollowsTheDevicesNewAddressOnTheRealKernel` (`dig` within 10 s, then steady; level 1), `TestTheZoneFollowsANewLeaseWithANewGeneration`, `TestANewGenerationChangesTheAnswerOfAName`, `TestTheDNSPlanChangesWhenTheDevicesAddressChanges`, `TestALeaseOutranksANeighborAddressForTheName` |
+| `unknown.lab.internal` is NXDOMAIN and no query for it reaches the upstream resolvers | `TestAnUnknownNameOfTheDomainIsNXDOMAINAndNeverReachesTheUpstreamOnTheRealKernel` (the upstream's query log; level 1), `TestAnUnknownNameInAZoneIsNXDOMAINAndNeverForwarded` |
+| AAAA for `kamera-flur-1.lab.internal` is NOERROR without answers; the PTR of the device's address returns the name | `TestAAAAOfADeviceNameIsEmptyAndItsAddressHasAPTROnTheRealKernel` (level 1), `TestAAAAAndOtherTypesOfAKnownNameAreNODATA`, `TestThePTROfADeviceAddressIsItsName`, `TestTheReverseEntriesNameEachAddressOnce` |
+| `.local` as a domain is refused, `.testbed` is accepted with a warning, the same domain on two networks is refused | `TestLocalAndNamesUnderItAreRefusedAsDomain`, `TestADomainOutsideThePrivateTopLevelDomainsWarns`, `TestTheSameDomainOnTwoNetworksIsRefused`, `TestADomainUnderAnotherNetworksDomainIsRefused`, `TestThePreviewWarnsAboutADomainOutsideThePrivateOnes`, `TestTheSameDomainOnTwoNetworksIsRefusedWith422`; web: `dnsName.test.ts`, `network-forms.spec.ts` |
+| (proposal) a name that derives to nothing gets no DNS name and the preview says so | `TestANameThatDerivesToNothingHasNoDNSNameAndWarns` (not reachable through the `Name` schema today) |
+| (proposal) a static entry with a device's name wins, the preview warns | `TestAStaticEntryUnderADomainIsAZoneRecordAndWinsOverTheDevice`, `TestAStaticEntryThatShadowsADeviceNameWarns`, `TestThePreviewWarnsWhenAStaticEntryShadowsAnObservedDevice` (domain and API), `TestAStaticEntryWinsOverADeviceName`, `TestAStaticEntryInAZoneIsAnsweredTheSameForClientsOfEveryNetwork` |
+| (proposal) DNS faults apply to device names | `TestADNSFaultBreaksADeviceNameOnTheRealKernel` (level 1), `TestADNSFaultBreaksADeviceName`, `TestTheAddressesOfADeviceNameAreReportedForAHostnameSet` |
+| (proposal) duplicate names in a domain are refused, and `gw` (devices without a configured network: the preview warning `dns_name_taken`, see Decisions) | `TestTwoDevicesWithTheSameNameInADomainAreRefused`, `TestGwIsReservedInADomain`, `TestAnObservedDeviceThatCollidesLosesToAConfiguredOneThenByID`, `TestThePreviewWarnsAboutAnObservedDeviceWhoseNameIsTaken`, `TestThePreviewWarnsAboutAnObservedDeviceWhoseDNSNameIsTaken`, `TestThePreviewWarnsWhenANewDeviceWouldTakeTheNameOfAnObservedOne`; web: `deviceForm.test.ts` |
+| (proposal) WireGuard: the domain is answered and in the export, static entries are fixed | `TestAWireGuardDomainAnswersItsClientsOnTheRealKernel` (level 1), `TestAWireGuardNetworkHasItsStaticEntriesAndItsZone`, `TestTheGatewayModeCarriesTheHubsDomain`, `TestAClientAsTheUIWritesItExportsTheHubsDomain`, `TestWithoutAHubDomainTheExportIsUnchanged`, `TestTheStaticEntriesOfAWireGuardNetworkAreValidated`; web: `networks.spec.ts`, `network-forms.spec.ts` |
+| (tasks) explain, the device detail and chaosctl show the name and its address; chaosctl sets it | `TestExplainNamesTheSourceDevicesDNSName`, `TestExplainResolvesADeviceNameAsDestinationFromItsZone`, `TestTheDeviceViewShowsTheDNSNameAndItsAddress`, `TestDeviceShowPrintsTheDNSNameAndItsAddress`, `TestDeviceSetDNSNameSendsAMergePatchAndApplies`, `TestAnEmptyDNSNameRemovesIt`, `TestChaosctlSetsADNSNameAndTheProxyConfigurationHasIt`, `TestExplainShowsTheDNSNameOfTheSource`, `TestExplainShowsTheResolvedDeviceNameOfTheDestination`; the `sh run` example of the user guide ("Device names and domains"); web: `device-detail.spec.ts`, `device-edit.spec.ts`, the Explain card (`src/lib/explain.test.ts`, `faults.spec.ts` "Explain shows the address a DNS name of the gateway resolves to …") |
 
 ## TLS responder: certificate cases (M21)
 

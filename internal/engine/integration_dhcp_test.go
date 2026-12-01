@@ -277,6 +277,13 @@ func (b *dhcpBed) udhcpc(ns *testbed.Namespace, tries int) (logFile string) {
 // sends only to a client that asks for it.
 func (b *dhcpBed) udhcpcWith(ns *testbed.Namespace, tries int, extra ...string) (logFile string) {
 	b.t.Helper()
+	logFile, _ = b.udhcpcProcess(ns, tries, extra...)
+	return logFile
+}
+
+// udhcpcProcess is udhcpcWith that also returns the client's process, for a test that signals it (SIGUSR2 releases the lease).
+func (b *dhcpBed) udhcpcProcess(ns *testbed.Namespace, tries int, extra ...string) (logFile string, p *testbed.Process) {
+	b.t.Helper()
 	dir := b.t.TempDir()
 	logFile = filepath.Join(dir, "client.log")
 	script := filepath.Join(dir, "udhcpc.sh")
@@ -287,8 +294,8 @@ func (b *dhcpBed) udhcpcWith(ns *testbed.Namespace, tries int, extra ...string) 
 		b.t.Fatal(err)
 	}
 	ns.Must("ip", "addr", "flush", "dev", "eth0")
-	ns.Start("busybox", append([]string{"udhcpc", "-f", "-i", "eth0", "-s", script, "-t", fmt.Sprint(tries), "-T", "2", "-A", "2"}, extra...)...)
-	return logFile
+	p = ns.Start("busybox", append([]string{"udhcpc", "-f", "-i", "eth0", "-s", script, "-t", fmt.Sprint(tries), "-T", "2", "-A", "2"}, extra...)...)
+	return logFile, p
 }
 
 func waitBound(t *testing.T, logFile string, d time.Duration) (string, bool) {

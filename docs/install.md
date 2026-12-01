@@ -310,7 +310,7 @@ goes through preview and apply like every other change. Things to know:
 `chaosctl` is in the image next to `chaosgw` (`/usr/local/bin/chaosctl`). It talks to the API with a token, so it runs
 anywhere that reaches the management network: copy the binary out of the image
 (`docker create --name tmp chaos-gateway && docker cp tmp:/usr/local/bin/chaosctl . && docker rm tmp`), or build it with
-`go build ./cmd/chaosctl`. Create a token once, with the scope `overlays` (faults, profiles, runs, captures; enough for a CI job; `chaosctl probe add` and `probe remove` change the configuration and need the scope `full`):
+`go build ./cmd/chaosctl`. Create a token once, with the scope `overlays` (faults, profiles, runs, captures; enough for a CI job; `chaosctl probe add`, `probe remove`, `device set` and `wg export` change the configuration or hand out a key and need the scope `full`):
 
 ```sh host
 GW=https://gateway.example:8443
@@ -339,6 +339,8 @@ chaosctl probe add ci-probe --network IoT              # a virtual client in a t
 chaosctl wait device ci-probe --online --timeout 60s   # until its DHCP client got a lease
 chaosctl probe list                                    # name, network, address, MAC, state
 chaosctl probe remove ci-probe                         # --force also removes its overlays and aborts its runs (scope full)
+chaosctl device show esp32-42                          # network, addresses and its name in the gateway's DNS
+chaosctl device set esp32-42 --dns-name sensor-1      # reachable as sensor-1.<the network's domain> (scope full)
 ```
 
 `chaosctl intercept set` needs the interception proxy of `compose.tlsproxy.yaml` (section 3) and a device that trusts the test CA;

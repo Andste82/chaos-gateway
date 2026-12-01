@@ -232,6 +232,31 @@ func TestTokenValidation(t *testing.T) {
 	}
 }
 
+// #169: the spec's maxLength: 64 for a token name counts characters (code points), as JSON Schema
+// and the web UI do, so 64 umlauts (128 bytes) are a valid name and 65 are not. Before the fix the
+// gateway counted bytes and refused a name that the spec and the UI accept.
+func TestATokenNameIsLimitedTo64CharactersNotBytes(t *testing.T) {
+	g := ready(t)
+	name := strings.Repeat("ä", 64)
+	r := g.do("POST", "/auth/tokens", map[string]any{"name": name, "scope": "read"}, nil, nil)
+	if r.Status != 201 || r.json(t)["name"] != name {
+		t.Fatalf("64 characters (128 bytes): %d %s", r.Status, r.Body)
+	}
+	g.badRequest = true // 65 characters break the spec's maxLength on purpose
+	r = g.do("POST", "/auth/tokens", map[string]any{"name": name + "ä", "scope": "read"}, nil, nil)
+	g.badRequest = false
+	if r.Status != 422 || r.code(t) != "validation_failed" {
+		t.Fatalf("65 characters: %d %s", r.Status, r.Body)
+	}
+	errs, _ := r.json(t)["errors"].([]any)
+	if len(errs) != 1 {
+		t.Fatalf("want one problem, got %s", r.Body)
+	}
+	if e, _ := errs[0].(map[string]any); e["path"] != "/name" || e["code"] != "max_length" {
+		t.Errorf("want /name max_length, got %s", r.Body)
+	}
+}
+
 // M5-10 test: a body past the per-operation size limit is 413, not 400.
 func TestAnOversizedBodyIs413(t *testing.T) {
 	g := ready(t)

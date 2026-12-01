@@ -139,8 +139,8 @@ always taken away again.
 The gateway and its token come from the flags or the environment:
 
   CHAOSGW_URL          address of the gateway, https://host:8443 (default https://127.0.0.1:8443)
-  CHAOSGW_TOKEN        an API token (scope overlays is enough for everything but 'wg export', 'probe add', 'probe remove', 'device set', 'certificate install' and 'certificate reset', which need full)
-  CHAOSGW_TOKEN_FILE   a file that holds the token
+  CHAOSGW_TOKEN        an API token (scope overlays is enough for everything but 'wg export', 'probe add', 'probe remove', 'device set', 'certificate install', 'certificate reset' and 'token list|create|revoke', which need full)
+  CHAOSGW_TOKEN_FILE   a file that holds the token (CHAOSGW_TOKEN wins over CHAOSGW_TOKEN_FILE; set one of them)
   CHAOSGW_CA_CERT      a PEM file with the CA or the certificate of the gateway
   CHAOSGW_FINGERPRINT  the SHA-256 fingerprint of the gateway's certificate (trusts a self-signed one)
   CHAOSGW_INSECURE     1: do not verify the certificate
@@ -148,7 +148,9 @@ The gateway and its token come from the flags or the environment:
 A flag wins over the environment. The three ways to trust a gateway (--insecure, --fingerprint, --ca-cert) are
 one setting: when the command line names any of them, CHAOSGW_INSECURE, CHAOSGW_FINGERPRINT and CHAOSGW_CA_CERT
 are not read, so a variable of the shell cannot switch off what a flag pins. --insecure cannot be combined with
-a fingerprint or a CA file (exit 2), and it prints a warning.
+a fingerprint or a CA file (exit 2), and it prints a warning. The token is one setting too: when the command
+line names --token or --token-file, neither CHAOSGW_TOKEN nor CHAOSGW_TOKEN_FILE is read (--token wins over
+--token-file). Make a token on the API tokens page of the web app or with 'chaosctl token create'.
 
 Exit codes: 0 it holds / the run passed, 1 it does not hold in time / a check failed, 2 the run ended as error
 or aborted, or the command itself failed. 'chaosctl with' returns the code of its command, and 125 when
@@ -170,7 +172,7 @@ chaosctl failed, 126 when the command cannot be run, 127 when it is not found.`,
 	f.DurationVar(&a.conn.timeout, "request-timeout", 2*time.Minute, "how long one request to the gateway may take")
 	f.BoolVar(&a.asJSON, "json", false, "print the gateway's JSON where a command prints a result")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return &exitError{code: ExitError, err: err} })
-	root.AddCommand(a.versionCmd(), a.profileCmd(), a.faultCmd(), a.dnsCmd(), a.timeCmd(), a.tlsCmd(), a.dhcpCmd(), a.interceptCmd(), a.probeCmd(), a.deviceCmd(), a.overlayCmd(), a.resetCmd(), a.runCmd(), a.abortCmd(), a.waitCmd(), a.withCmd(), a.explainCmd(), a.wgCmd(), a.certificateCmd())
+	root.AddCommand(a.versionCmd(), a.profileCmd(), a.faultCmd(), a.dnsCmd(), a.timeCmd(), a.tlsCmd(), a.dhcpCmd(), a.interceptCmd(), a.probeCmd(), a.deviceCmd(), a.overlayCmd(), a.resetCmd(), a.runCmd(), a.abortCmd(), a.waitCmd(), a.withCmd(), a.explainCmd(), a.wgCmd(), a.certificateCmd(), a.tokenCmd())
 	return root
 }
 
@@ -196,8 +198,14 @@ func (a *app) client() (*client, error) {
 		}
 	}
 	pick(&c.url, "CHAOSGW_URL")
-	pick(&c.token, "CHAOSGW_TOKEN")
-	pick(&c.tokenFile, "CHAOSGW_TOKEN_FILE")
+	// The token is one setting with two spellings, like the trust below: a token flag on the command line replaces
+	// both token variables, so `--token-file ci.token` in a shell that exports CHAOSGW_TOKEN runs with the file's
+	// token, as "a flag wins over the environment" promises, and not silently with the variable's (#169).
+	tokenFlag := a.flags != nil && (a.flags.Changed("token") || a.flags.Changed("token-file"))
+	if !tokenFlag {
+		pick(&c.token, "CHAOSGW_TOKEN")
+		pick(&c.tokenFile, "CHAOSGW_TOKEN_FILE")
+	}
 	// How the gateway is trusted is one setting with three spellings, so the source is decided for all of them
 	// together: a flag on the command line replaces the trust variables of the environment, which must not
 	// override a pinned fingerprint or a CA file, or be overridden half way (CHAOSGW_INSECURE=1 next to

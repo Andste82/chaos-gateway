@@ -1,0 +1,1 @@
+{"chain_length":2,"dns_names":["gateway.test"],"fingerprint_sha256":"cd425281bafafdcaddcba0a2f1c019433a7296a7f7aa7db12829b4794efa8179","ip_addresses":[],"issuer":"CN=Lab CA","not_after":"2036-12-02T15:51:35Z","not_before":"2026-12-02T14:51:37Z","self_signed":false,"serial_number":"2a","source":"installed","subject":"CN=gateway.example"}

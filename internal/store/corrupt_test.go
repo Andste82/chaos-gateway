@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -117,7 +118,7 @@ func TestDamagedFilesAreReportedWithTheirPath(t *testing.T) {
 			return revFile(dir, 2)
 		}, "says revision 7"},
 		{"a revision without a schema version", func(t *testing.T, dir string) string {
-			rewrite(t, revFile(dir, 2), func(s string) string { return strings.Replace(s, `"schema_version": 1`, `"schemaa": 1`, 1) })
+			rewrite(t, revFile(dir, 2), func(s string) string { return strings.Replace(s, fileVersion, `"schemaa": 1`, 1) })
 			return revFile(dir, 2)
 		}, "no schema_version"},
 		{"a missing status file", func(t *testing.T, dir string) string {
@@ -184,7 +185,7 @@ func TestACorruptStateFileStopsOpen(t *testing.T) {
 	if _, err := Open(dir); asCorrupt(err) == nil {
 		t.Fatalf("Open: %v", err)
 	}
-	rewrite(t, filepath.Join(dir, "config.json"), func(string) string { return `{"schema_version":1,"active":1,"next_id":0}` })
+	rewrite(t, filepath.Join(dir, "config.json"), func(string) string { return fmt.Sprintf(`{"schema_version":%d,"active":1,"next_id":0}`, SchemaVersion) })
 	if _, err := Open(dir); asCorrupt(err) == nil {
 		t.Fatalf("a next_id of 0: %v", err)
 	}
@@ -307,7 +308,7 @@ func TestAFileOfANewerSchemaStopsOpenWithTheVersionThatIsNeeded(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := dirWithTwo(t)
-			rewrite(t, tt.path(dir), func(s string) string { return strings.Replace(s, `"schema_version": 1`, `"schema_version": 7`, 1) })
+			setSchemaVersion(t, tt.path(dir), SchemaVersion, 7)
 			_, err := Open(dir)
 			var newer *ErrNewerSchema
 			if !errors.As(err, &newer) || newer.Found != 7 || newer.Supported != SchemaVersion || newer.Path != tt.path(dir) {
@@ -320,17 +321,16 @@ func TestAFileOfANewerSchemaStopsOpenWithTheVersionThatIsNeeded(t *testing.T) {
 	}
 }
 
-// writeOldFormat writes a revision in an imaginary schema version 0, where the id was called "n".
+// The revision file of an imaginary version before this one called the id "n".
 func TestOlderFilesAreMigratedWithABackup(t *testing.T) {
 	dir := dirWithTwo(t)
-	// turn revision 1 into a version-0 file: "id" was "n", and no schema_version bump in the content
-	rewrite(t, revFile(dir, 1), func(s string) string {
-		s = strings.Replace(s, `"schema_version": 1`, `"schema_version": 0`, 1)
-		return strings.Replace(s, `"id": 1`, `"n": 1`, 1)
-	})
-	mig := migrations{"revision": {0: func(raw []byte) ([]byte, error) {
-		out := strings.Replace(string(raw), `"schema_version": 0`, `"schema_version": 1`, 1)
-		return []byte(strings.Replace(out, `"n": 1`, `"id": 1`, 1)), nil
+	prev := SchemaVersion - 1
+	// turn revision 1 into a file of the version before: "id" was "n"
+	setSchemaVersion(t, revFile(dir, 1), SchemaVersion, prev)
+	rewrite(t, revFile(dir, 1), func(s string) string { return strings.Replace(s, `"id": 1`, `"n": 1`, 1) })
+	mig := migrations{"revision": {prev: func(raw []byte) ([]byte, error) {
+		out, err := bumpSchemaVersion(prev, SchemaVersion)(raw)
+		return []byte(strings.Replace(string(out), `"n": 1`, `"id": 1`, 1)), err
 	}}}
 	original, _ := os.ReadFile(revFile(dir, 1))
 
@@ -343,10 +343,10 @@ func TestOlderFilesAreMigratedWithABackup(t *testing.T) {
 		t.Fatalf("Get after the migration: %+v %v", rev, err)
 	}
 	migrated, _ := os.ReadFile(revFile(dir, 1))
-	if !strings.Contains(string(migrated), `"schema_version": 1`) || !strings.Contains(string(migrated), `"id": 1`) {
+	if !strings.Contains(string(migrated), fileVersion) || !strings.Contains(string(migrated), `"id": 1`) {
 		t.Errorf("the file was not rewritten:\n%.200s", migrated)
 	}
-	backup, err := os.ReadFile(revFile(dir, 1) + ".bak-v0")
+	backup, err := os.ReadFile(fmt.Sprintf("%s.bak-v%d", revFile(dir, 1), prev))
 	if err != nil || string(backup) != string(original) {
 		t.Fatalf("the backup must hold the old content: %v", err)
 	}
@@ -359,29 +359,27 @@ func TestOlderFilesAreMigratedWithABackup(t *testing.T) {
 
 func TestMigrationsRunStepByStep(t *testing.T) {
 	dir := dirWithTwo(t)
-	rewrite(t, filepath.Join(dir, "config.json"), func(s string) string { return strings.Replace(s, `"schema_version": 1`, `"schema_version": -1`, 1) })
+	v := SchemaVersion
+	setSchemaVersion(t, filepath.Join(dir, "config.json"), v, v-2)
 	var calls []int
-	mig := migrations{"state": {
-		-1: func(raw []byte) ([]byte, error) {
-			calls = append(calls, -1)
-			return []byte(strings.Replace(string(raw), `"schema_version": -1`, `"schema_version": 0`, 1)), nil
-		},
-		0: func(raw []byte) ([]byte, error) {
-			calls = append(calls, 0)
-			return []byte(strings.Replace(string(raw), `"schema_version": 0`, `"schema_version": 1`, 1)), nil
-		},
-	}}
+	step := func(from int) Migration {
+		return func(raw []byte) ([]byte, error) {
+			calls = append(calls, from)
+			return bumpSchemaVersion(from, from+1)(raw)
+		}
+	}
+	mig := migrations{"state": {v - 2: step(v - 2), v - 1: step(v - 1)}}
 	if _, err := open(dir, mig); err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) < 2 || calls[0] != -1 || calls[1] != 0 {
+	if len(calls) < 2 || calls[0] != v-2 || calls[1] != v-1 {
 		t.Fatalf("calls = %v", calls)
 	}
 }
 
 func TestAMissingOrFailingMigrationStopsOpen(t *testing.T) {
 	dir := dirWithTwo(t)
-	rewrite(t, revFile(dir, 1), func(s string) string { return strings.Replace(s, `"schema_version": 1`, `"schema_version": 0`, 1) })
+	setSchemaVersion(t, revFile(dir, 1), SchemaVersion, 0)
 	if _, err := Open(dir); asCorrupt(err) == nil || !strings.Contains(err.Error(), "no migration from schema version 0") {
 		t.Fatalf("no migration registered: %v", err)
 	}

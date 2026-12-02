@@ -78,6 +78,34 @@ func TestInstallFromTheReleaseOnCleanUbuntuHosts(t *testing.T) {
 	}
 }
 
+// releaseInstall is the documented installation of a published release (appliance.ReleaseInstallCommand). On a host whose test
+// interface still has its netplan entry it stops at that step (exit 1).
+func releaseInstall(version string) string { return appliance.ReleaseInstallCommand(version) }
+
+// freeLan0 deletes the entry of lan0 from the netplan files, as the hint of the check says, and keeps the name of the NIC across a
+// reboot with a link file (it names the port, it does not configure it). The script goes to dir.
+func freeLan0(t *testing.T, ctx context.Context, vm *appliance.VM, dir string, must func(string) string) {
+	t.Helper()
+	if err := vm.Put(ctx, dir+"/remove-lan0.py", 0o644, strings.NewReader(removeLan0)); err != nil {
+		t.Fatal(err)
+	}
+	must("sudo python3 " + dir + "/remove-lan0.py")
+	must("printf '[Match]\\nMACAddress=" + appliance.MACs.LAN + "\\n\\n[Link]\\nName=lan0\\n' | sudo tee /etc/systemd/network/05-lan0.link >/dev/null")
+	must("sudo netplan apply")
+}
+
+// setupTokenOf waits for the setup token in the log of the API container of a gateway that is not set up.
+func setupTokenOf(t *testing.T, compose string, output func(string) string) string {
+	t.Helper()
+	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+		if m := regexp.MustCompile(`Setup token: (\S+)`).FindStringSubmatch(output(compose + " logs --no-color api")); m != nil {
+			return m[1]
+		}
+	}
+	t.Fatalf("the log of the API holds no setup token:\n%s", output(compose+" logs --no-color api"))
+	return ""
+}
+
 // leftoversOfTheGateway lists what a stopped or removed gateway has left in the kernel of the host.
 func leftoversOfTheGateway(output func(string) string) []string {
 	var left []string
@@ -194,7 +222,7 @@ func installUninstall(t *testing.T, rel appliance.Release, imageTar, version str
 	if released {
 		// the published release: install.sh from the GitHub release, which fetches the host setup of that release for Docker and pulls
 		// the image from ghcr.io; the first run is the one that stops at the netplan entry
-		install = "curl -fsSL https://github.com/Andste82/chaos-gateway/releases/download/v" + version + "/install.sh | sudo sh -s -- --version " + version + " --test-interface lan0"
+		install = releaseInstall(version)
 	} else {
 		// the files of this test go to /opt/install-test: vm.Put makes the directory of a file with mode 0755, and /tmp would lose its
 		// sticky bit and be closed to the ssh user (the cookie jar of the API calls is kept there)
@@ -244,12 +272,7 @@ func installUninstall(t *testing.T, rel appliance.Release, imageTar, version str
 	if out := strings.TrimSpace(output("sudo docker ps -q")); out != "" {
 		t.Errorf("install.sh started containers although the host setup found a step missing:\n%s", output("sudo docker ps"))
 	}
-	if err := vm.Put(ctx, "/opt/install-test/remove-lan0.py", 0o644, strings.NewReader(removeLan0)); err != nil {
-		t.Fatal(err)
-	}
-	must("sudo python3 /opt/install-test/remove-lan0.py")
-	must("printf '[Match]\\nMACAddress=" + appliance.MACs.LAN + "\\n\\n[Link]\\nName=lan0\\n' | sudo tee /etc/systemd/network/05-lan0.link >/dev/null")
-	must("sudo netplan apply")
+	freeLan0(t, ctx, vm, "/opt/install-test", must)
 
 	// ---- the installation
 	compose := "cd /opt/chaosgw && sudo docker compose"
@@ -291,15 +314,7 @@ func installUninstall(t *testing.T, rel appliance.Release, imageTar, version str
 	}
 
 	// ---- the setup wizard makes revision 1
-	var setupToken string
-	for deadline := time.Now().Add(2 * time.Minute); setupToken == "" && time.Now().Before(deadline); time.Sleep(2 * time.Second) {
-		if m := regexp.MustCompile(`Setup token: (\S+)`).FindStringSubmatch(output(compose + " logs --no-color api")); m != nil {
-			setupToken = m[1]
-		}
-	}
-	if setupToken == "" {
-		t.Fatalf("the log of the API holds no setup token:\n%s", output(compose+" logs --no-color api"))
-	}
+	setupToken := setupTokenOf(t, compose, output)
 	var cfgDoc map[string]any
 	if err := yaml.Unmarshal([]byte(appliance.GatewayConfig(false)), &cfgDoc); err != nil {
 		t.Fatal(err)

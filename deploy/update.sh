@@ -51,6 +51,7 @@ CHECK=0
 VERSION=""
 TOKEN_FILE=""
 STATE_DIR=${CHAOSGW_STATE_DIR:-/var/lib/chaosgw/state}
+SECRETS_DIR=${CHAOSGW_SECRETS_DIR:-/var/lib/chaosgw/secrets}
 API_CERT=${CHAOSGW_API_CERT:-/var/lib/chaosgw/service/api.pem}
 PORT=${CHAOSGW_UI_PORT:-}
 POLL=${CHAOSGW_UPDATE_POLL:-5}
@@ -186,7 +187,7 @@ if [ -d "$STATE_DIR" ]; then
 	say "checking that $NEW_IMAGE can read the configuration in $STATE_DIR"
 	if ! docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$STATE_DIR:$STATE_DIR:ro" \
 		--entrypoint chaosgw "$NEW_IMAGE" schema-check --state-dir "$STATE_DIR"; then
-		die 4 "not updating: $NEW_IMAGE cannot read the configuration of this gateway (above); the gateway keeps running as it is"
+		die 4 "not updating: $NEW_IMAGE cannot read the configuration of this gateway (above); the gateway keeps running as it is. To go back to that release anyway, see 'Going back to an older release' in docs/recovery.md"
 	fi
 fi
 
@@ -339,28 +340,51 @@ if [ -f update.sh ] && ! cmp -s "$NEWFILES/update.sh" update.sh; then
 fi
 
 say "restarting the containers: the test networks are down until the new executor has rebuilt them"
-if [ -n "$OLD_IMAGE" ]; then
-	back="set CHAOSGW_IMAGE and CHAOSGW_VERSION in $DIR/.env to those of $OLD_IMAGE"
-	[ "$REPLACED" = 0 ] || back="$back, copy compose.yaml.bak to compose.yaml"
-	back="$back and run docker compose up -d"
-else
-	back="docker compose logs shows why"
-fi
+# back says how to go back after a restart that did not come up. The API of the new version may have started long enough to
+# migrate the configuration to a schema version the old one does not read (plan D41): then going back to the old image alone
+# leaves an API that refuses to start, so the old image is asked (it is still on the host, by its id) and, when it refuses, the
+# way back puts the configuration as it was at this update back first, with chaosgw schema-restore of the new image (the old one
+# does not have it; .env still names the old version, so the new image is named here; it reads the WireGuard keys to say whether
+# the restored revisions still have theirs).
+# The old image is named by its id: the tag it ran under may name the new image now. With a tag that moves (latest, the default
+# of install.sh) the pull of this update moved it, and a pull of the old tag on the way back (update.sh without --no-pull, or
+# --version latest after an update to a pinned version) would fetch the new release again, which reads the restored
+# configuration and migrates it again. So the way back puts the tag back on the old image (docker tag OLD_ID) and installs it
+# with --no-pull; the image is still on the host, and schema-restore runs first, while the tag still names the new image.
+back() {
+	if [ -z "$OLD_IMAGE" ]; then
+		echo "docker compose logs shows why"
+		return
+	fi
+	if [ -n "$OLD_ID" ] && [ -d "$STATE_DIR" ] &&
+		! docker run --rm --network none --read-only --cap-drop ALL --user 65532:65532 -v "$STATE_DIR:$STATE_DIR:ro" \
+			--entrypoint chaosgw "$OLD_ID" schema-check --state-dir "$STATE_DIR" >"$TMP" 2>&1 &&
+		grep -q 'schema version' "$TMP"; then
+		sed 's/^/update: /' "$TMP" >&2
+		echo "$NEW_IMAGE has migrated the configuration, so $OLD_IMAGE no longer reads it (above); go back with: docker compose stop api; docker run --rm --network none --user 65532:65532 -v $STATE_DIR:$STATE_DIR -v $SECRETS_DIR:$SECRETS_DIR:ro --entrypoint chaosgw $NEW_IMAGE schema-restore --state-dir $STATE_DIR --secrets-dir $SECRETS_DIR; docker tag $OLD_ID $OLD_IMAGE; then $DIR/update.sh --version ${OLD_IMAGE##*:} --no-pull --no-wait (docs/recovery.md, 'Going back to an older release'). Revisions made since this update are kept aside, not in the old version"
+		return
+	fi
+	b="set CHAOSGW_IMAGE and CHAOSGW_VERSION in $DIR/.env to those of $OLD_IMAGE"
+	# the old containers ran the tag this update pulled: it names the new image now, and only the id names the old one
+	[ -z "$OLD_ID" ] || [ "$OLD_IMAGE" != "$NEW_IMAGE" ] || b="docker tag $OLD_ID $OLD_IMAGE (the pull of this update moved that tag to the new image), $b"
+	[ "$REPLACED" = 0 ] || b="$b, copy compose.yaml.bak to compose.yaml"
+	echo "$b and run docker compose up -d"
+}
 if ! docker compose up -d --remove-orphans; then
 	docker compose ps || true
-	die 5 "the containers did not start: $back"
+	die 5 "the containers did not start: $(back)"
 fi
 # The containers that have to be healthy: dns, tls and ntp report healthy only once the executor has attached the service namespace,
 # which takes a configuration, so a gateway that is not set up yet is waited for without them.
 if ! docker compose up -d --wait --wait-timeout "$HEALTH_WAIT" exec api svcns kea bird; then
 	docker compose ps || true
-	die 5 "the containers did not become healthy within ${HEALTH_WAIT}s: $back"
+	die 5 "the containers did not become healthy within ${HEALTH_WAIT}s: $(back)"
 fi
 if [ "$(api /setup)" = 200 ] && grep -Eq '"completed" *: *false' "$TMP"; then
 	say "the gateway is not set up yet: the DNS proxy, the TLS responder and the NTP server come up with its first configuration"
 elif ! docker compose up -d --wait --wait-timeout "$HEALTH_WAIT"; then
 	docker compose ps || true
-	die 5 "the containers did not become healthy within ${HEALTH_WAIT}s: $back"
+	die 5 "the containers did not become healthy within ${HEALTH_WAIT}s: $(back)"
 fi
 
 # ---- 5. the API's own word

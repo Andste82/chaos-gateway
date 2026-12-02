@@ -19,8 +19,13 @@ import (
 	"github.com/Andste82/chaos-gateway/internal/model"
 )
 
-// SchemaVersion is the version of the files this build writes.
-const SchemaVersion = 1
+// SchemaVersion is the version of the files this build writes: of the pointer (config.json), of each revision file and of
+// each status file, the envelope around the configuration. It is not the configuration's own schema_version
+// (model.ConfigurationSchemaVersion), which the API, YAML exports and chaosctl see and which goes up only on an incompatible
+// change of the configuration. This one goes up whenever what the files can hold changes so that an older build might not
+// read it, with a migration from the version before (plan D41, docs/development.md "Upgrades and schema versions"); an older
+// build then refuses the files (ErrNewerSchema) instead of misreading them. Version 2 (#179) changes nothing in the files.
+const SchemaVersion = 2
 
 // DefaultRetainedRevisions is the retention the plan's §3.6 default applies when
 // `settings.retention.revisions` is not set.
@@ -97,6 +102,9 @@ type Store struct {
 func Open(dir string) (*Store, error) { return open(dir, defaultMigrations) }
 
 func open(dir string, mig migrations) (s *Store, err error) {
+	if err := checkRestoreMarker(dir); err != nil {
+		return nil, err
+	}
 	revs := filepath.Join(dir, "revisions")
 	if err := os.MkdirAll(revs, 0o750); err != nil {
 		return nil, err
@@ -151,7 +159,7 @@ func (s *Store) loadState() error {
 	if errors.Is(err, os.ErrNotExist) {
 		// a new store, or a pointer that was lost: rebuild what the revisions still say
 		s.st = s.rebuildState()
-		return s.saveState()
+		return s.saveStateAt(s.oldestFileVersion())
 	}
 	if err != nil {
 		return err
@@ -169,13 +177,49 @@ func (s *Store) loadState() error {
 	return nil
 }
 
-func (s *Store) saveState() error {
-	s.st.SchemaVersion = SchemaVersion
-	raw, err := json.MarshalIndent(s.st, "", "  ")
+func (s *Store) saveState() error { return s.saveStateAt(SchemaVersion) }
+
+// saveStateAt writes the pointer at schema version v. Only a pointer rebuilt by Open is written below this build's version:
+// when the pointer of a store of an older version was lost, the rebuilt one gets the version of the revisions (the oldest
+// one there), so that the migration that follows treats it as the release's own pointer and writes its backup
+// (config.json.bak-v<old>) as it does for every other file, and schema-restore can go back to that release. Written at this
+// build's version, it would have no backup, the migration would not remove the stale backups of an earlier way back, and
+// schema-restore would refuse the store although every revision has its backup. The rebuilt pointer holds only what every
+// version of the pointer has had (active, last_known_good, next_id), so it is a valid pointer of that version.
+func (s *Store) saveStateAt(v int) error {
+	st := s.st
+	st.SchemaVersion = v
+	raw, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(s.statePath(), append(raw, '\n'), 0o640)
+	if err := writeFileAtomic(s.statePath(), append(raw, '\n'), 0o640); err != nil {
+		return err
+	}
+	s.st.SchemaVersion = SchemaVersion
+	return nil
+}
+
+// oldestFileVersion is the lowest schema version of the revision and status files (1 to this build's), this build's when
+// there is none.
+func (s *Store) oldestFileVersion() int {
+	oldest := SchemaVersion
+	ids, err := s.revisionIDs()
+	if err != nil {
+		return oldest
+	}
+	for _, id := range ids {
+		for _, path := range []string{s.revPath(id), s.statusPath(id)} {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				continue
+			}
+			if v, err := schemaVersionOf(raw); err == nil && v >= 1 && v < oldest {
+				oldest = v
+			}
+		}
+	}
+	return oldest
 }
 
 // revisionIDs lists the ids that have a revision file, ascending.
@@ -256,9 +300,20 @@ func (s *Store) writeStatus(id int64, st statusFile) error {
 	return writeFileAtomic(s.statusPath(id), append(raw, '\n'), 0o640)
 }
 
+// documentVersion is the schema version of a stored configuration (Configuration.schema_version), which is what the API calls
+// a revision's schema version; the file's own version is the store's business. It never fails: a configuration that does not
+// say is reported as 0, and reading it as a whole (get) says that it is corrupt.
+func documentVersion(configuration json.RawMessage) int {
+	var head struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	_ = json.Unmarshal(configuration, &head)
+	return head.SchemaVersion
+}
+
 func (s *Store) revisionOf(f revisionFile, st statusFile) model.Revision {
 	r := model.Revision{
-		Id: f.ID, Status: model.RevisionStatus(st.Status), SchemaVersion: f.SchemaVersion,
+		Id: f.ID, Status: model.RevisionStatus(st.Status), SchemaVersion: documentVersion(f.Configuration),
 		CreatedAt: f.CreatedAt, CreatedBy: f.CreatedBy, AppliedAt: st.AppliedAt, ConfirmedAt: st.ConfirmedAt,
 	}
 	if f.Base != 0 {

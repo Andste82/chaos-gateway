@@ -9,6 +9,10 @@ on:
         description: 'run the fuzz job too (seven targets, 45 minutes each)'
         type: boolean
         default: false
+      previous_release:
+        description: 'the published release the job upgrade updates from, without the v (1.0.0); default: the repository variable CHAOSGW_PREVIOUS_RELEASE; with neither, the upgrade test does not run'
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -52,6 +56,27 @@ jobs:
             internal/capture/testdata/fuzz
             internal/ntpserver/testdata/fuzz
           if-no-files-found: ignore
+
+  # The way back from an upgrade, with the real code of the last release (issue #179, plan D41, docs/development.md "Upgrades and schema
+  # versions"): tools/releasedata/check-downgrade.sh builds chaosgw of the newest release that has release data from its tag, upgrades
+  # that data with this build and goes back with chaosgw schema-restore; the release's schema check, its store and its API must refuse
+  # the migrated data with the schema version, and its gateway must read the restored data. Every pull request runs a stand-in of the
+  # release's schema check (internal/store); this one needs the tags (fetch-depth 0) and Go, no Docker and no privileges.
+  release-data:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: The last release refuses the data of this build and reads it again after schema-restore
+        run: |
+          tag=$(ls internal/api/testdata/releases | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          [ -n "$tag" ] || { echo "::error title=No release data::internal/api/testdata/releases has no release"; exit 1; }
+          tools/releasedata/check-downgrade.sh "$tag"
 
   # Level 2 (plan §4.5, M5b): the gateway in a QEMU VM from the Ubuntu cloud image, host setup, Docker
   # and the executor container inside, traffic from a client namespace through the VM, and a port forward
@@ -122,6 +147,88 @@ jobs:
         if: always()
         with:
           name: appliance-logs-${{ matrix.release }}
+          path: ${{ runner.temp }}/appliance-logs
+          if-no-files-found: ignore
+
+  # The update from the previous published release (issue #179, plan D41, level 2: TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts,
+  # docs/development.md "Upgrades and schema versions"): a clean Ubuntu host installs that release the way a user does (install.sh from
+  # the GitHub release, the image from ghcr.io; on 26.04 without --version, so that it runs the tag latest), is set up with two
+  # devices that hold leases, and is updated to the image of this run with the update.sh that release installed; the configuration,
+  # the revisions, a token, the CA, the leases and the executor's state must be kept. Then the update back is refused (exit 4) and the way back with chaosgw schema-restore brings the release back. It runs
+  # only when a release is named, by the input previous_release of a manual run or the repository variable CHAOSGW_PREVIOUS_RELEASE
+  # (without the v, 1.0.0); with neither, the first step ends the job with a notice and every other step is skipped, because a run
+  # costs about 2 x 100 minutes of a KVM runner. Set the variable for the weeks before a release (docs/release.md), or run it by hand on
+  # the commit that is tagged, the candidate's (the image is built from the ref the run is started on):
+  #   gh workflow run nightly.yml --ref v1.1.0-rc.1 -f previous_release=1.0.0
+  upgrade:
+    name: upgrade from the previous release (level 2, Ubuntu ${{ matrix.release }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['24.04', '26.04']
+    steps:
+      - name: Name the previous release
+        id: previous
+        env:
+          PREVIOUS: ${{ inputs.previous_release || vars.CHAOSGW_PREVIOUS_RELEASE }}
+        run: |
+          if [ -z "$PREVIOUS" ]; then
+            echo "::notice title=No previous release::no previous release is named (the input previous_release or the repository variable CHAOSGW_PREVIOUS_RELEASE); the upgrade test did not run"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s\n' "$PREVIOUS" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error title=Not a version::$PREVIOUS is not a version (1.0.0, without the v)"; exit 1; }
+          echo "version=$PREVIOUS" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        if: steps.previous.outputs.version != ''
+      - uses: actions/setup-go@v7
+        if: steps.previous.outputs.version != ''
+        with:
+          go-version-file: go.mod
+      - name: Install QEMU and the tools of the harness
+        if: steps.previous.outputs.version != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils python3 curl iproute2 iptables udhcpc
+      - name: Allow access to /dev/kvm
+        if: steps.previous.outputs.version != ''
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+          test -w /dev/kvm || { echo "::error title=No KVM::level 2 needs /dev/kvm, the runner did not offer it"; exit 1; }
+      - name: Build the container image
+        if: steps.previous.outputs.version != ''
+        run: |
+          docker build -f deploy/Dockerfile -t chaos-gateway:appliance .
+          docker save chaos-gateway:appliance | gzip > "$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/cache@v6
+        if: steps.previous.outputs.version != ''
+        with:
+          path: ~/.cache/chaosgw-appliance
+          key: appliance-images-${{ matrix.release }}-${{ github.run_id }}
+          restore-keys: appliance-images-${{ matrix.release }}-
+      - name: Update from the previous release
+        if: steps.previous.outputs.version != ''
+        env:
+          CHAOSGW_APPLIANCE_PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+          CHAOSGW_APPLIANCE_IMAGE_TAR: ${{ runner.temp }}/image.tar.gz
+          CHAOSGW_APPLIANCE_RELEASES: ${{ matrix.release }}
+          CHAOSGW_APPLIANCE_ARTIFACTS: ${{ runner.temp }}/appliance-logs
+        # The test skips without a previous version, an image tar or /dev/kvm and leaves `go test` green, so the step fails unless it
+        # ended with PASS.
+        run: |
+          set -o pipefail
+          export CHAOSGW_APPLIANCE_CACHE="$HOME/.cache/chaosgw-appliance"
+          go test -tags appliance -count=1 -timeout 120m -v -run '^TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts$' ./internal/appliance 2>&1 | tee "$RUNNER_TEMP/upgrade-test.log"
+          grep -q -- "--- PASS: TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts " "$RUNNER_TEMP/upgrade-test.log" || { echo "::error title=Level 2 test did not pass::TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts did not end with PASS (it skipped or did not run)"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.previous.outputs.version != ''
+        with:
+          name: upgrade-logs-${{ matrix.release }}
           path: ${{ runner.temp }}/appliance-logs
           if-no-files-found: ignore
 

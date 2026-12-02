@@ -92,7 +92,7 @@ func TestANewStoreIsEmpty(t *testing.T) {
 		t.Error("nothing is pending")
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "config.json"))
-	if err != nil || !strings.Contains(string(raw), `"schema_version": 1`) || !strings.Contains(string(raw), `"next_id": 1`) {
+	if err != nil || !strings.Contains(string(raw), fileVersion) || !strings.Contains(string(raw), `"next_id": 1`) {
 		t.Fatalf("config.json: %s %v", raw, err)
 	}
 }
@@ -540,13 +540,13 @@ func TestRevisionFilesAreReadableAndCarryTheSchemaVersion(t *testing.T) {
 	create(t, s, exampleConfig(t), 0, "hello")
 	raw, _ := os.ReadFile(filepath.Join(dir, "revisions", "000001.json"))
 	text := string(raw)
-	for _, want := range []string{`"schema_version": 1`, `"id": 1`, `"message": "hello"`, `"sha256"`, "\n  \"configuration\": {", `"created_by"`} {
+	for _, want := range []string{fileVersion, `"id": 1`, `"message": "hello"`, `"sha256"`, "\n  \"configuration\": {", `"created_by"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("revision file lacks %s", want)
 		}
 	}
 	status, _ := os.ReadFile(filepath.Join(dir, "revisions", "000001.status.json"))
-	if !strings.Contains(string(status), `"schema_version": 1`) || !strings.Contains(string(status), `"status": "candidate"`) {
+	if !strings.Contains(string(status), fileVersion) || !strings.Contains(string(status), `"status": "candidate"`) {
 		t.Errorf("status file: %s", status)
 	}
 }

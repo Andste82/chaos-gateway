@@ -4845,7 +4845,11 @@ components:
           format: int64
           description: Revision this candidate was created against.
         message: {type: string}
-        schema_version: {type: integer}
+        schema_version:
+          type: integer
+          description: |
+            The schema version of the revision's configuration (Configuration.schema_version). The
+            gateway stores revisions in files of a version of their own, which the API does not show.
         created_at: {type: string, format: date-time}
         created_by: {$ref: '#/components/schemas/Actor'}
         applied_at: {type: string, format: date-time}

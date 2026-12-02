@@ -1,0 +1,1 @@
+{"dropped":0,"format":"pcapng","id":"0c5417b0-4254-48ad-ba7e-4db330c792c1","interfaces":[{"filter":"all packets","link_type":"ethernet","name":"br-iot"}],"keylog":false,"name":"rd-capture","packets":0,"scope":{"network":"IoT"},"sensitive":false,"size_bytes":84,"started_at":"2026-12-02T15:51:40Z","status":"stopped","stop_reason":"user","stopped_at":"2026-12-02T15:51:40Z"}

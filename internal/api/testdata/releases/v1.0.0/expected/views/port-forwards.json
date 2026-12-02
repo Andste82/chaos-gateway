@@ -1,0 +1,1 @@
+{"items":[{"config":{"entry":"uplink","external_port":8080,"name":"esp-web","protocol":"tcp","target":{"device":"1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"},"target_port":80},"counters":{"bytes":0,"epoch":2,"packets":0},"id":"6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a","status":{"message":"inactive: the device has no address","reason":"device_without_address","state":"inactive"}}]}

@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -24,7 +23,7 @@ func TestCheckSchemaFindsAFileOfANewerSchemaWhileTheStoreIsOpen(t *testing.T) {
 			if err := CheckSchema(dir); err != nil {
 				t.Fatalf("a store of this build's schema: %v", err)
 			}
-			rewrite(t, tt.path(dir), func(s string) string { return strings.Replace(s, `"schema_version": 1`, `"schema_version": 7`, 1) })
+			setSchemaVersion(t, tt.path(dir), SchemaVersion, 7)
 			before, _ := os.ReadFile(tt.path(dir))
 			err := CheckSchema(dir)
 			var newer *ErrNewerSchema

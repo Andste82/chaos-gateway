@@ -489,7 +489,8 @@ replaces the installed one just before the restart (the old one stays as `compos
 the image carries is used from the next update on. A signal (Ctrl-C) during the wait ends the script without a restart. **The update stops the executor like any stop** (plan §3.8, D35): it removes the test networks, so the
 devices lose the gateway and their DHCP for the seconds to a minute the new executor needs to rebuild them from the confirmed revision;
 the leases are kept (`/var/lib/chaosgw/kea`), and a device gets the same address again. Going back is the same command with the old
-version, as long as the configuration has not been migrated to a newer schema.
+version, as long as the new version has not migrated the configuration to a schema the old one cannot read (1.1.0 does, at its first
+start); then `chaosgw schema-restore` comes first ([recovery](recovery.md#going-back-to-an-older-release)).
 
 By hand it is `docker compose pull && docker compose up -d`, without the checks.
 

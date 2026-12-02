@@ -31,6 +31,9 @@ var MACs = struct{ Uplink, LAN, Mgmt string }{macUplink, macLAN, macMgmt}
 // ClientMAC is the MAC of the client namespace's interface.
 const ClientMAC = macClientNIC
 
+// Client2MAC is the MAC of the second client namespace's interface (Topology.SecondClient).
+const Client2MAC = "02:00:00:00:10:11"
+
 // Seed describes what cloud-init configures at the first boot: the user with the harness's SSH key
 // and the OS-owned interfaces, as netplan does on a real host (plan §2.1: the uplink and the
 // management interface belong to the operating system).

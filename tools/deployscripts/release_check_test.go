@@ -1,6 +1,8 @@
 package deployscripts
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"os/exec"
@@ -222,5 +224,122 @@ func TestTheNewestCheckRefusesWhatTheCheckRefuses(t *testing.T) {
 	gitIn(t, dir, "branch", "-m", "trunk")
 	if out, code := releaseCheck(t, dir, "--is-newest", "v1.0.0"); code != 1 || !strings.Contains(out, "no branch main") {
 		t.Errorf("no main: exit %d\n%s", code, out)
+	}
+}
+
+// withReleaseData gives a checkout the files of the release data (issue #179): tools/releasedata, a spec, the store's schema
+// version, the record of the stored schemas of each tag in records (of this commit's spec and version) and the release data of
+// each tag in data; it commits them.
+func withReleaseData(t *testing.T, dir string, records, data []string) {
+	t.Helper()
+	files := map[string]string{
+		"tools/releasedata/main.go": "package main\n",
+		"api/openapi.yaml":          "openapi: 3.0.3\n",
+		"internal/store/store.go":   "package store\n\n// SchemaVersion is the version of the files.\nconst SchemaVersion = 2\n",
+	}
+	sum := sha256.Sum256([]byte(files["api/openapi.yaml"]))
+	for _, tag := range records {
+		files["internal/api/testdata/releases/stored-schemas/"+tag+".json"] = "{\n  \"release\": \"" + tag + "\",\n  \"store_schema_version\": 2,\n  \"openapi_sha256\": \"" +
+			hex.EncodeToString(sum[:]) + "\",\n  \"algorithm\": 1\n}\n"
+	}
+	for _, tag := range data {
+		files["internal/api/testdata/releases/"+tag+"/manifest.json"] = "{\"release\": \"" + tag + "\"}\n"
+	}
+	for name, content := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, dir, "add", "-A")
+	gitIn(t, dir, "commit", "-q", "-m", "release data")
+}
+
+func TestATagIsRefusedWithoutTheRecordOfItsStoredSchemas(t *testing.T) {
+	dir := checkout(t)
+	tagNew(t, dir, "v1.0.0")
+	withReleaseData(t, dir, []string{"v1.0.0"}, []string{"v1.0.0"})
+	out, code := releaseCheck(t, dir, "v1.1.0")
+	if code != 1 || !strings.Contains(out, "the record of the stored schemas of v1.1.0 (internal/api/testdata/releases/stored-schemas/v1.1.0.json) is missing") ||
+		!strings.Contains(out, "go run ./tools/releasedata record v1.1.0") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	withReleaseData(t, dir, []string{"v1.0.0", "v1.1.0"}, []string{"v1.0.0"})
+	if out, code := releaseCheck(t, dir, "v1.1.0"); code != 0 {
+		t.Errorf("with the record: exit %d\n%s", code, out)
+	}
+}
+
+// The record must be of the tagged commit: of its api/openapi.yaml and of its store schema version.
+func TestATagIsRefusedWhenItsRecordIsNotOfItsSpecOrStoreVersion(t *testing.T) {
+	for name, change := range map[string][2]string{
+		"another spec":           {"api/openapi.yaml", "openapi: 3.0.3\ninfo: {}\n"},
+		"another schema version": {"internal/store/store.go", "package store\n\nconst SchemaVersion = 3\n"},
+		"no schema version":      {"internal/store/store.go", "package store\n"},
+	} {
+		dir := checkout(t)
+		withReleaseData(t, dir, []string{"v1.0.0"}, nil)
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(change[0])), []byte(change[1]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, "commit", "-q", "-am", name)
+		out, code := releaseCheck(t, dir, "v1.0.0")
+		if code != 1 || !strings.Contains(out, "is not of this commit") || !strings.Contains(out, "go run ./tools/releasedata record v1.0.0") {
+			t.Errorf("%s: exit %d\n%s", name, code, out)
+		}
+	}
+}
+
+func TestATagIsRefusedWhileTheReleaseBeforeItHasNoReleaseData(t *testing.T) {
+	dir := checkout(t)
+	tagNew(t, dir, "v1.0.0", "v1.1.0-rc.1")
+	withReleaseData(t, dir, []string{"v1.1.0"}, nil)
+	out, code := releaseCheck(t, dir, "v1.1.0")
+	if code != 1 || !strings.Contains(out, "the release data of v1.0.0, the release before v1.1.0, is missing") || !strings.Contains(out, "tools/releasedata/generate.sh v1.0.0") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+func TestTheFirstReleaseNeedsNoReleaseData(t *testing.T) {
+	dir := checkout(t)
+	tagNew(t, dir, "v0.9.0-rc.1")
+	withReleaseData(t, dir, []string{"v1.0.0"}, nil)
+	if out, code := releaseCheck(t, dir, "v1.0.0"); code != 0 {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// A hotfix on an older line (v1.0.1 after v1.1.0) needs the release data of the release below it, v1.0.0, not of v1.1.0; and the
+// tag itself, once it exists, is not the release before it.
+func TestAHotfixLooksForTheReleaseDataOfTheReleaseBelowIt(t *testing.T) {
+	dir := checkout(t)
+	tagNew(t, dir, "v1.0.0", "v1.1.0")
+	withReleaseData(t, dir, []string{"v1.0.1"}, []string{"v1.0.0"})
+	gitIn(t, dir, "tag", "v1.0.1")
+	if out, code := releaseCheck(t, dir, "v1.0.1"); code != 0 {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if out, code := releaseCheck(t, dir, "v1.2.0"); code != 1 || !strings.Contains(out, "the record of the stored schemas of v1.2.0") {
+		t.Errorf("v1.2.0 without its record: exit %d\n%s", code, out)
+	}
+	withReleaseData(t, dir, []string{"v1.0.1", "v1.2.0"}, []string{"v1.0.0"})
+	if out, code := releaseCheck(t, dir, "v1.2.0"); code != 1 || !strings.Contains(out, "the release data of v1.1.0, the release before v1.2.0") {
+		t.Errorf("v1.2.0 without the data of v1.1.0: exit %d\n%s", code, out)
+	}
+}
+
+// A pre-release is no release users upgrade from: it needs no record and no release data.
+func TestAPreReleaseNeedsNoRecord(t *testing.T) {
+	dir := checkout(t)
+	tagNew(t, dir, "v1.0.0")
+	withReleaseData(t, dir, nil, nil)
+	if out, code := releaseCheck(t, dir, "v1.1.0-rc.1"); code != 0 {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if out, code := releaseCheck(t, dir, "v1.1.0"); code != 1 {
+		t.Errorf("the release itself: exit %d\n%s", code, out)
 	}
 }

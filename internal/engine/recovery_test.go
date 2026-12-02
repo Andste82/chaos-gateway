@@ -443,10 +443,12 @@ func TestARevisionOfANewerSchemaRefusesTheStartInsteadOfFallingBack(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"schema_version": 1`) {
+	// the file's own version, at the top; the configuration inside has a schema_version of its own, indented further
+	top := fmt.Sprintf("{\n  \"schema_version\": %d,", store.SchemaVersion)
+	if !strings.HasPrefix(string(raw), top) {
 		t.Fatalf("the revision has no schema version to raise:\n%s", raw)
 	}
-	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), `"schema_version": 1`, `"schema_version": 7`, 1)), 0o640); err != nil {
+	if err := os.WriteFile(p, []byte(strings.Replace(string(raw), top, "{\n  \"schema_version\": 7,", 1)), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	e, err := engine.New(engine.Config{Store: h.st, Exec: apply.Local{E: h.ex}, Clock: h.clk})

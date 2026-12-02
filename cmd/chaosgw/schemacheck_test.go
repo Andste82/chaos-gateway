@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Andste82/chaos-gateway/internal/store"
 )
 
 // writeStoreFile writes a file of the store's layout (a pointer and a revision) with the given schema version.
@@ -23,7 +25,7 @@ func writeStoreFile(t *testing.T, dir, rel string, schema int) string {
 
 func TestSchemaCheckAcceptsTheSchemaOfThisBuildAndAnEmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
-	if code, out, errOut := runCmd("schema-check", "--state-dir", dir); code != 0 || !strings.Contains(out, "schema version 1") {
+	if code, out, errOut := runCmd("schema-check", "--state-dir", dir); code != 0 || !strings.Contains(out, fmt.Sprintf("schema version %d", store.SchemaVersion)) {
 		t.Errorf("an empty directory: code %d, stdout %q, stderr %q", code, out, errOut)
 	}
 	writeStoreFile(t, dir, "config.json", 1)
@@ -42,7 +44,7 @@ func TestSchemaCheckRefusesANewerSchemaAndSaysWhichVersionIsNeeded(t *testing.T)
 	if code != 1 || out != "" {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errOut)
 	}
-	for _, want := range []string{path, "schema version 9", "reads schema versions up to 1", "needs version 9", "run the newer version"} {
+	for _, want := range []string{path, "schema version 9", fmt.Sprintf("reads schema versions up to %d", store.SchemaVersion), "needs version 9", "run the newer version", "chaosgw schema-restore", "docs/recovery.md"} {
 		if !strings.Contains(errOut, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, errOut)
 		}

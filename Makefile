@@ -24,7 +24,7 @@ LDFLAGS := -s -w -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/interna
 RACE := $(shell command -v gcc >/dev/null 2>&1 && echo -race)
 
 .PHONY: help tools generate generate-go generate-web generate-python \
-        check-spec check-generated check-clients check-compose compose lint test fuzz test-web test-examples test-docs test-testbed test-vm test-appliance \
+        check-spec check-generated check-clients check-compose compose lint test fuzz test-web test-examples test-docs test-testbed test-vm test-appliance test-appliance-upgrade \
         test-privileged vm-up vm-down vm-status vm-test vm-exec test-arm64 test-e2e build build-web dev image image-local clean
 
 help: ## list the targets
@@ -146,6 +146,9 @@ test-testbed: ## the namespace testbed: directly where possible, else in a VM
 
 test-appliance: ## level 2: the gateway in a VM from the Ubuntu cloud images (needs root, QEMU, /dev/kvm, udhcpc and CHAOSGW_APPLIANCE_IMAGE_TAR)
 	$(GO) test -tags appliance -count=1 -timeout 200m -v -run 'TestSmokeOnCleanUbuntuHosts|TestRecoveryAndStopOnCleanUbuntuHosts|TestContainerDeploymentOnCleanUbuntuHosts|TestInstallAndUninstallOnCleanUbuntuHosts' ./internal/appliance
+
+test-appliance-upgrade: ## level 2: the update from a published release on both Ubuntu releases, one after the other (CHAOSGW_APPLIANCE_PREVIOUS_VERSION=1.0.0 and what test-appliance needs; the VM reaches github.com and ghcr.io)
+	$(GO) test -tags appliance -count=1 -timeout 210m -v -run '^TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts$$' ./internal/appliance
 
 test-vm: ## the namespace testbed in a QEMU VM (level 1b)
 	$(GO) run ./tools/testvm run -mode vm $(ARGS)

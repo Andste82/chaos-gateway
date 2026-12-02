@@ -11,9 +11,45 @@ Nothing else is needed: the workflow uses the `GITHUB_TOKEN` of the job and has 
 2. The last scheduled **Nightly** is green, or a manual run on that commit is: it runs the level 2 tests on clean Ubuntu 24.04 and 26.04
    hosts (`gh workflow run nightly.yml`, add `-f fuzz=true` for the fuzz job). A release that was never installed on a clean host is not tested (`TestInstallAndUninstallOnCleanUbuntuHosts` is part of that run: it installs, removes and installs again with the scripts of the checkout and the image of the run, not with the files of a published release).
 3. `docs/release-notes/vMAJOR.MINOR.PATCH.md` exists and is true: it names what the release contains and what is not validated. The release
-   uses that file as its text; without it the text is generated from the commits and the workflow says so as a warning. Release candidates
-   need no notes.
+   uses that file as its text; without it the text is generated from the commits and the workflow says so as a warning. A release candidate
+   needs no notes of its own, but see the note after item 8.
 4. `docs/plan.md` and `docs/open-items.md` say what the release is (the status line, the open items that stay open).
+5. **The record of the stored schemas** of the release is committed (issue #179, plan D41): `go run ./tools/releasedata record vX.Y.Z`
+   writes `internal/api/testdata/releases/stored-schemas/vX.Y.Z.json` from the checkout that will be tagged (the sha256 of
+   `api/openapi.yaml`, the store's schema version and the fingerprints of what a revision file holds); merge it, then tag that merge.
+   `deploy/release-check.sh` refuses the tag when the record is missing or not of the tagged commit, and the test of the stored schemas
+   compares every later change with it. The check skips a release candidate, but not the release that is tagged on its commit (see the
+   note after item 8). **A fix after the record** that changes `api/openapi.yaml` or `internal/store` (one found in a candidate, say)
+   needs the record again, from the fixed checkout, before the release is tagged: `deploy/release-check.sh` refuses a record of another
+   spec, and when the fix changes a stored schema the test of the stored schemas fails on `main` until then. Its message also offers a
+   higher `store.SchemaVersion`, which is for a release that is published; before the tag no user has the recorded schemas, so record
+   again instead. The fixed commit is a new candidate.
+6. **The release before it has its release data** (`internal/api/testdata/releases/<previous tag>/`, see "After the tag" below):
+   `deploy/release-check.sh` refuses the tag otherwise, because nothing would test that this release reads what that one wrote.
+7. **The way back from the previous release is green**: the nightly job `release-data` (the previous release refuses the data of this
+   build and reads it again after `chaosgw schema-restore`, with its own code); by hand `tools/releasedata/check-downgrade.sh vPREVIOUS`.
+   When the store's schema version goes up in the release, its notes say so and how to go back ([recovery](recovery.md#going-back-to-an-older-release)).
+8. **The update from the previous release is green**: the nightly job `upgrade` (`TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts`)
+   installs the previous published release on clean Ubuntu 24.04 and 26.04 hosts as a user does (pinned with `--version` on 24.04, as the
+   README gives it on 26.04: the tag `latest`, updated with a plain `update.sh`), updates it to the image of the run with
+   the `update.sh` that release installed, checks that the configuration, the revisions, a token, the CA and the DHCP leases are kept, and
+   that the way back works. It runs only when a release is named. The run that counts is the one on the commit you tag, the candidate's
+   (see the note below): the job builds the image from the ref it is started on, and `--ref` takes the candidate's tag:
+
+   ```sh
+   gh workflow run nightly.yml --ref v1.1.0-rc.1 -f previous_release=1.0.0      # the candidate's tag; the release before, without the v
+   ```
+
+   A run on `main` tests `main` as it is then, which may be past the candidate. For the weeks before the release, the repository variable
+   makes every night run it on `main` (`gh variable set CHAOSGW_PREVIOUS_RELEASE --body 1.0.0`; `gh variable delete CHAOSGW_PREVIOUS_RELEASE`
+   stops it again), which finds a problem early but proves the candidate only when `main` was at its commit. A night without either has
+   the notice "No previous release" in its job `upgrade`, which is not a pass. A run costs two KVM runners for about 100 minutes.
+
+**The candidate's commit becomes the release.** The release is tagged on the commit of the candidate that was tested (below), and
+`deploy/release-check.sh` checks the release on that commit, not on a later one. So the commit of a candidate that is meant to become the
+release already has what the release needs: the release notes (item 3), the record of the stored schemas (item 5) and the release data of
+the release before it (item 6). A candidate made without them can be tested, but the release then needs a new commit, and that commit a new
+candidate.
 
 ## The first release, and every release after it: a candidate first
 
@@ -30,7 +66,7 @@ What the workflow does for a tag, in this order, and what stops it:
 
 | Step | Stops the release when |
 |---|---|
-| `deploy/release-check.sh` | the tag is not `vMAJOR.MINOR.PATCH` (with an optional `-rc.1`), or its commit is not on the history of `main` |
+| `deploy/release-check.sh` | the tag is not `vMAJOR.MINOR.PATCH` (with an optional `-rc.1`), or its commit is not on the history of `main`; for a release, the record of its stored schemas is missing or not of its commit, or the release before it has no release data |
 | check of CI | the `CI` workflow has no successful run for the tagged commit (it failed, still runs, or was cancelled: re-run it in *Actions* > *CI*, then re-run the *Image* run) |
 | smoke test of the amd64 image and of the arm64 image (under qemu-user) | a binary or a tool does not start, a pinned version is not the pinned one, Kea does not accept its configuration |
 | build and push of the multi-arch image | the build fails |
@@ -69,12 +105,28 @@ then goes through the setup wizard, `uninstall.sh`, `install.sh` again and `unin
 gh workflow run release-install.yml -f version=1.0.0-rc.1
 ```
 
-When the candidate is good, tag the release on the same commit (or on a later commit of `main` with the fixes):
+When the candidate is good, tag the release on the same commit, which has the release notes, the record of the stored schemas and the release
+data of the release before it (see "The candidate's commit becomes the release" above); a later commit of `main` with fixes is a new candidate
+first:
 
 ```sh
 git tag -a v1.0.0 -m "Chaos Gateway 1.0.0" v1.0.0-rc.1^{commit}
 git push origin v1.0.0
 ```
+
+## After the tag: the release data
+
+Every release leaves the data its own code wrote, which every later build has to open (`internal/api/testdata/releases/<tag>/`, the
+test `TestTheDataOfEveryEarlierReleaseOpensWithThisBuild`). Write it once the tag exists, and merge it before the next release:
+
+1. Copy `tools/releasedata/<previous tag>/` to `tools/releasedata/<tag>/` and bring the generator and the lab up to what the release can
+   do (a field, a kind or a step the release added belongs into the lab). It is written against the API test harness of the tag.
+2. `tools/releasedata/generate.sh <tag>` runs it in a worktree of the tag and writes the data and its manifest.
+3. Run the upgrade test; each difference it reports is a bug, or an entry of `upgradeDifferences`, `releaseDataDifferences` or
+   `overlayDifferences` with its reason and its `Notes`: the release that brings the change, whose notes must say it in their section
+   "Upgrading from <this release>" (docs/development.md, "Upgrades and schema versions").
+4. If the repository variable `CHAOSGW_PREVIOUS_RELEASE` is set, set it to the new release (without the v), or delete it until the next
+   release comes near: the job `upgrade` updates from the release it names.
 
 ## A release that is wrong
 
@@ -89,7 +141,8 @@ The image versions are deleted on GitHub, under the package's *Package settings*
 `:latest` is moved by the next release, and until then a pull of `latest` gives the version you withdrew unless you re-run the workflow of the
 previous tag (*Actions* > *Image* > *Re-run*; delete the tag of the withdrawn version first, as above, or the previous tag is not the newest release). Hosts that have the bad version go back with
 `sudo /opt/chaosgw/update.sh --version OLD`, as long as the configuration was not migrated to a newer schema (the update script refuses a
-configuration that the old version cannot read).
+configuration that the old version cannot read); after a migration, `chaosgw schema-restore` of the bad version comes first
+([recovery](recovery.md#going-back-to-an-older-release)).
 
 A run of the workflow that failed in the middle is started again with *Re-run failed jobs*: the release is made only if it does not exist and its
 files are replaced.

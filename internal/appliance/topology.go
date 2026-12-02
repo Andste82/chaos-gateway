@@ -25,6 +25,7 @@ type Plan struct {
 //	                                                      [mgmt NIC] ── br-mgmt ── host (SSH, NAT to the Internet)
 //	two ports:    the management network lives behind the uplink: the host's management address
 //	              is on br-up and there is no management NIC.
+//	second client: a second client namespace on br-lan, without an address (it asks for a lease).
 //
 // The uplink and the management interface belong to the operating system (netplan, see Seed); the
 // test port is assigned to Chaos Gateway by the configuration.
@@ -33,6 +34,9 @@ type Topology struct {
 	// names are limited to 15 characters) and unique among concurrent topologies.
 	Prefix   string
 	TwoPorts bool
+	// SecondClient adds a second device on the test network: a namespace of its own with the MAC
+	// Client2MAC and no address, for a test that needs two DHCP clients (the upgrade test, issue #179).
+	SecondClient bool
 }
 
 // Names of the topology's objects.
@@ -40,8 +44,10 @@ type Names struct {
 	BrUp, BrLan, BrMgmt    string
 	TapUp, TapLan, TapMgmt string
 	NSServer, NSClient     string
+	NSClient2              string
 	vethSrv, vethSrvPeer   string
 	vethCli, vethCliPeer   string
+	vethCli2, vethCli2Peer string
 }
 
 // Names returns the object names.
@@ -50,8 +56,9 @@ func (t Topology) Names() Names {
 	return Names{
 		BrUp: p + "-up", BrLan: p + "-lan", BrMgmt: p + "-mg",
 		TapUp: p + "-t0", TapLan: p + "-t1", TapMgmt: p + "-t2",
-		NSServer: p + "-server", NSClient: p + "-client",
+		NSServer: p + "-server", NSClient: p + "-client", NSClient2: p + "-client2",
 		vethSrv: p + "-vs", vethSrvPeer: p + "-vs1", vethCli: p + "-vc", vethCliPeer: p + "-vc1",
+		vethCli2: p + "-vd", vethCli2Peer: p + "-vd1",
 	}
 }
 
@@ -71,7 +78,7 @@ func (t Topology) Validate() error {
 		return fmt.Errorf("appliance: a topology needs a prefix")
 	}
 	n := t.Names()
-	for _, name := range []string{n.BrUp, n.BrLan, n.BrMgmt, n.TapUp, n.TapLan, n.TapMgmt, n.vethSrv, n.vethSrvPeer, n.vethCli, n.vethCliPeer} {
+	for _, name := range []string{n.BrUp, n.BrLan, n.BrMgmt, n.TapUp, n.TapLan, n.TapMgmt, n.vethSrv, n.vethSrvPeer, n.vethCli, n.vethCliPeer, n.vethCli2, n.vethCli2Peer} {
 		if len(name) > 15 {
 			return fmt.Errorf("appliance: the interface name %q is longer than 15 characters: use a shorter prefix", name)
 		}
@@ -110,7 +117,9 @@ func (t Topology) Plan() Plan {
 		if mac != "" {
 			add(Cmd{"ip", "-n", ns, "link", "set", "eth0", "address", mac}, nil)
 		}
-		add(Cmd{"ip", "-n", ns, "addr", "add", addr, "dev", "eth0"}, nil)
+		if addr != "" {
+			add(Cmd{"ip", "-n", ns, "addr", "add", addr, "dev", "eth0"}, nil)
+		}
 		add(Cmd{"ip", "-n", ns, "link", "set", "eth0", "up"}, nil)
 		add(Cmd{"ip", "-n", ns, "link", "set", "lo", "up"}, nil)
 		if defaultVia != "" {
@@ -126,6 +135,10 @@ func (t Topology) Plan() Plan {
 	tap(n.TapLan, n.BrLan)
 	host(n.NSServer, n.vethSrv, n.vethSrvPeer, n.BrUp, ServerAddr+"/24", "", "")
 	host(n.NSClient, n.vethCli, n.vethCliPeer, n.BrLan, ClientAddr+"/24", ClientMAC, GatewayLAN)
+	if t.SecondClient {
+		// no address and no route: the device gets both from its lease
+		host(n.NSClient2, n.vethCli2, n.vethCli2Peer, n.BrLan, "", Client2MAC, "")
+	}
 
 	// the host's management address: on its own bridge, or on the uplink bridge in the two-port topology
 	mgmtBr := n.BrMgmt

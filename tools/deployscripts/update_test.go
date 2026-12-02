@@ -15,8 +15,10 @@ const updateScript = "../../deploy/update.sh"
 
 // dockerStub stands for the docker the update script calls. What it answers is in files of $STUB: ps (exists: the executor
 // runs), apips (exists: the API container runs), oldimage (the image the executor runs, default chaos-gateway:old; its id is
-// sha256:old, and the id of the image the tag names after the pull is sha256:new), pull, schema, config (the check of a compose file), up (the start), up.wait (the wait for exec, api, svcns, kea and bird),
-// up.all (the wait for every container) (their exit status, default 0), schema.out (what the schema check prints), image/ (the
+// sha256:old, and the id of the image the tag names after the pull is sha256:new), pull, schema, oldschema (the schema check of
+// the old image, by its id, after a restart that did not come up), config (the check of a compose file), up (the start), up.wait
+// (the wait for exec, api, svcns, kea and bird), up.all (the wait for every container) (their exit status, default 0),
+// schema.out and oldschema.out (what the schema checks print), image/ (the
 // files of the deployment in the image); every call is appended to calls, with the CHAOSGW_VERSION it saw.
 const dockerStub = `#!/bin/sh
 echo "[${CHAOSGW_VERSION:-}] $*" >>"$STUB/calls"
@@ -31,6 +33,7 @@ case "$*" in
 "inspect -f {{.Image}} cid-exec") echo sha256:old ;;
 "image inspect -f {{.Id}} "*) echo sha256:new ;;
 "pull --quiet "*) exit "$(status pull)" ;;
+"run --rm "*" sha256:old schema-check "*) [ -f "$STUB/oldschema.out" ] && cat "$STUB/oldschema.out" >&2; exit "$(status oldschema)" ;;
 "run --rm "*" schema-check "*) [ -f "$STUB/schema.out" ] && cat "$STUB/schema.out" >&2; exit "$(status schema)" ;;
 "run --rm --entrypoint tar "*) tar -C "$STUB/image" -cf - compose.yaml env.example update.sh ;;
 "compose -f "*" config -q") exit "$(status config)" ;;
@@ -270,8 +273,9 @@ func TestAnUpdateToAVersionThatCannotReadTheConfigurationIsRefusedBeforeAnything
 	if code != 4 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
-	if !strings.Contains(out, "schema version 7") || !strings.Contains(out, "not updating") || !strings.Contains(out, "keeps running as it is") {
-		t.Errorf("the refusal does not say why:\n%s", out)
+	if !strings.Contains(out, "schema version 7") || !strings.Contains(out, "not updating") || !strings.Contains(out, "keeps running as it is") ||
+		!strings.Contains(out, "'Going back to an older release' in docs/recovery.md") {
+		t.Errorf("the refusal does not say why and where the way back is:\n%s", out)
 	}
 	if d.index("compose up") >= 0 || d.index("busy") >= 0 {
 		t.Errorf("the schema is checked before anything else happens:\n%s", strings.Join(d.calls(), "\n"))
@@ -509,6 +513,99 @@ func TestAnUpdateThatDoesNotComeUpSaysHowToGoBack(t *testing.T) {
 	d.set("pull", "1")
 	if out, code := d.run(); code != 1 || !strings.Contains(out, "cannot pull") || d.index("compose up") >= 0 {
 		t.Errorf("a pull that fails: exit %d\n%s", code, out)
+	}
+}
+
+// When the API of the new version started long enough to migrate the configuration (plan D41), the old version no longer reads
+// it: the old image's schema check says so, and the way back puts the configuration back with schema-restore of the new image
+// first (with the keys mounted read-only, which it checks), then puts the old version's tag back on the old image by its id and
+// installs it with update.sh without a pull.
+func TestAnUpdateThatDidNotComeUpAfterTheConfigurationWasMigratedNamesSchemaRestore(t *testing.T) {
+	for _, fail := range []string{"up", "up.wait", "up.all"} {
+		d := newDeployment(t)
+		d.set("oldimage", "chaos-gateway:1.0.0")
+		d.set(fail, "1")
+		d.set("oldschema", "1")
+		d.set("oldschema.out", "chaosgw schema-check: store: "+d.stub+"/config.json has schema version 2, this version supports up to 1: install a newer Chaos Gateway\n")
+		out, code := d.run("--version", "1.1.0")
+		if code != 5 {
+			t.Fatalf("%s: exit %d\n%s", fail, code, out)
+		}
+		for _, want := range []string{
+			"has schema version 2", "chaos-gateway:1.1.0 has migrated the configuration, so chaos-gateway:1.0.0 no longer reads it",
+			"docker compose stop api",
+			"-v /var/lib/chaosgw/secrets:/var/lib/chaosgw/secrets:ro --entrypoint chaosgw chaos-gateway:1.1.0 schema-restore --state-dir " + d.stub + " --secrets-dir /var/lib/chaosgw/secrets;",
+			"docker tag sha256:old chaos-gateway:1.0.0; then", "update.sh --version 1.0.0 --no-pull --no-wait", "docs/recovery.md",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%s: the way back lacks %q:\n%s", fail, want, out)
+			}
+		}
+		if strings.Contains(out, "run docker compose up -d") {
+			t.Errorf("%s: the way back still says to start the old version on the migrated configuration:\n%s", fail, out)
+		}
+		check := d.calls()[d.index("sha256:old schema-check")]
+		for _, want := range []string{"--network none", "--read-only", "--user 65532:65532", "-v " + d.stub + ":" + d.stub + ":ro"} {
+			if !strings.Contains(check, want) {
+				t.Errorf("%s: the old image's schema check lacks %q: %s", fail, want, check)
+			}
+		}
+	}
+}
+
+// When the old image still reads the configuration (nothing was migrated, or the update was between versions of one schema), the
+// way back is the old version in .env, as before.
+func TestAnUpdateThatDidNotComeUpNamesTheOldVersionWhenTheOldImageStillReadsTheConfiguration(t *testing.T) {
+	for name, set := range map[string]map[string]string{
+		"it reads it":        {},
+		"it fails otherwise": {"oldschema": "1", "oldschema.out": "docker: Error response from daemon: No such image\n"},
+	} {
+		d := newDeployment(t)
+		d.set("up.wait", "1")
+		for k, v := range set {
+			d.set(k, v)
+		}
+		out, code := d.run()
+		if code != 5 || !strings.Contains(out, "to those of chaos-gateway:old and run docker compose up -d") || strings.Contains(out, "schema-restore") ||
+			strings.Contains(out, "docker tag") {
+			t.Errorf("%s: exit %d\n%s", name, code, out)
+		}
+		if d.index("sha256:old schema-check") < 0 {
+			t.Errorf("%s: the old image was not asked", name)
+		}
+	}
+}
+
+// The gateway runs a tag that moves (latest, what install.sh writes by default): the pull of the update moved it to the new
+// image, so the old version's tag names the new release. The way back must not pull or start that tag as it is: it would start
+// the new release on the restored configuration, which migrates it again. It names the old image by its id and puts the tag
+// back on it after schema-restore (which runs while the tag still names the new image), and installs it without a pull; when
+// nothing was migrated, the tag goes back on the old image before the containers start again.
+func TestTheWayBackAfterAnUpdateOfAMovingTagPutsTheTagBackOnTheOldImage(t *testing.T) {
+	for _, fail := range []string{"up", "up.wait", "up.all"} {
+		d := newDeployment(t)
+		d.set("oldimage", "chaos-gateway:latest")
+		d.set(fail, "1")
+		d.set("oldschema", "1")
+		d.set("oldschema.out", "chaosgw schema-check: store: "+d.stub+"/config.json has schema version 2, this version supports up to 1: install a newer Chaos Gateway\n")
+		out, code := d.run()
+		if code != 5 {
+			t.Fatalf("%s: exit %d\n%s", fail, code, out)
+		}
+		restore := strings.Index(out, "--entrypoint chaosgw chaos-gateway:latest schema-restore --state-dir "+d.stub)
+		tag := strings.Index(out, "docker tag sha256:old chaos-gateway:latest; then")
+		update := strings.Index(out, "update.sh --version latest --no-pull --no-wait")
+		if restore < 0 || tag < restore || update < tag {
+			t.Errorf("%s: the way back is not schema-restore of the new image, then the tag back on the old one, then update.sh without a pull:\n%s", fail, out)
+		}
+	}
+	d := newDeployment(t)
+	d.set("oldimage", "chaos-gateway:latest")
+	d.set("up.wait", "1")
+	out, code := d.run()
+	if code != 5 || !strings.Contains(out, "docker tag sha256:old chaos-gateway:latest (the pull of this update moved that tag to the new image), set CHAOSGW_IMAGE") ||
+		strings.Contains(out, "schema-restore") {
+		t.Errorf("the old image reads the configuration: exit %d\n%s", code, out)
 	}
 }
 

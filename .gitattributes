@@ -1,0 +1,2 @@
+# The release data (issue #179) is compared byte for byte with the sha256 of its manifest: no line-ending conversion.
+internal/api/testdata/releases/** -text

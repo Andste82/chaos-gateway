@@ -46,8 +46,9 @@ jobs:
       - run: make check-generated
       - run: make check-clients
       - run: make lint
-      # the scripts that run on the host (M28): the host setup, the update, the smoke tests of the image and of the deployment
-      - run: shellcheck deploy/*.sh deploy/chaosgw-kea-hook
+      # the scripts that run on the host (M28): the host setup, the update, the smoke tests of the image and of the deployment;
+      # and the scripts that write the release data (#179)
+      - run: shellcheck deploy/*.sh deploy/chaosgw-kea-hook tools/releasedata/*.sh
       - run: go vet -tags appliance ./internal/appliance
       - run: go vet -tags testbed,browser ./internal/api
       - run: go vet -tags examples ./internal/api

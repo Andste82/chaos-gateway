@@ -29,7 +29,7 @@ func runSchemaCheck(args []string, stdout, stderr io.Writer) int {
 		var newer *store.ErrNewerSchema
 		if errors.As(err, &newer) {
 			fmt.Fprintf(stderr, "chaosgw schema-check: %v\n", err)
-			fmt.Fprintf(stderr, "chaosgw schema-check: %s reads schema versions up to %d; the configuration needs version %d: run the newer version, or restore a backup of %s\n",
+			fmt.Fprintf(stderr, "chaosgw schema-check: %s reads schema versions up to %d; the configuration needs version %d: run the newer version, or go back to the configuration this version reads with chaosgw schema-restore of the newer version (docs/recovery.md, \"Going back to an older release\"), or restore a backup of %s\n",
 				version.String("chaosgw"), newer.Supported, newer.Found, *stateDir)
 			return 1
 		}

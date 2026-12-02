@@ -57,7 +57,7 @@ echo "releasedata: building chaosgw of $tag"
 echo "releasedata: upgrading the release data of $tag with this build and going back"
 mkdir -p "$work/out"
 if ! CHAOSGW_DOWNGRADE_RELEASE="$tag" CHAOSGW_DOWNGRADE_OLD_CHAOSGW="$work/chaosgw-old" CHAOSGW_DOWNGRADE_OUT="$work/out" \
-	go test -count=1 -run '^TestTheDataOfTheLastReleaseGoesBackToItAfterAnUpgrade$' -v ./internal/api >"$work/upgrade.log" 2>&1; then
+	go test -tags releasedata -count=1 -run '^TestTheDataOfTheLastReleaseGoesBackToItAfterAnUpgrade$' -v ./internal/api >"$work/upgrade.log" 2>&1; then
 	tail -n 60 "$work/upgrade.log" >&2
 	echo "releasedata: the upgrade and the way back failed" >&2
 	exit 1

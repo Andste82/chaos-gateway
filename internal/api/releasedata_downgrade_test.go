@@ -1,3 +1,8 @@
+//go:build releasedata
+
+// Built only with the tag releasedata, as tools/releasedata/check-downgrade.sh runs it with the chaosgw of the release: in a plain
+// build it could only skip, and the testbed runners fail a run on any skip (CI run of PR #185).
+
 package api_test
 
 import (

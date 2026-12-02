@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
       previous_release:
-        description: 'the published release the job upgrade updates from, without the v (1.0.0); default: the repository variable CHAOSGW_PREVIOUS_RELEASE; with neither, the upgrade test does not run'
+        description: 'the published release the job upgrade updates from, without the v (1.0.0); default: the repository variable CHAOSGW_PREVIOUS_RELEASE, and without it the newest release before the commit under test (tools/releasedata/previous-release.sh)'
         type: string
         default: ''
 
@@ -154,11 +154,12 @@ jobs:
   # docs/development.md "Upgrades and schema versions"): a clean Ubuntu host installs that release the way a user does (install.sh from
   # the GitHub release, the image from ghcr.io; on 26.04 without --version, so that it runs the tag latest), is set up with two
   # devices that hold leases, and is updated to the image of this run with the update.sh that release installed; the configuration,
-  # the revisions, a token, the CA, the leases and the executor's state must be kept. Then the update back is refused (exit 4) and the way back with chaosgw schema-restore brings the release back. It runs
-  # only when a release is named, by the input previous_release of a manual run or the repository variable CHAOSGW_PREVIOUS_RELEASE
-  # (without the v, 1.0.0); with neither, the first step ends the job with a notice and every other step is skipped, because a run
-  # costs about 2 x 100 minutes of a KVM runner. Set the variable for the weeks before a release (docs/release.md), or run it by hand on
-  # the commit that is tagged, the candidate's (the image is built from the ref the run is started on):
+  # the revisions, a token, the CA, the leases and the executor's state must be kept. Then the update back is refused (exit 4) and the way back with chaosgw schema-restore brings the release back.
+  # The release it updates from is the input previous_release of a manual run, else the repository variable CHAOSGW_PREVIOUS_RELEASE
+  # (an override, without the v: 1.0.0), else the newest published release before the commit under test, found in the tags
+  # (tools/releasedata/previous-release.sh), so that every night tests the update from the last release without a setting to keep up.
+  # Only where there is no release at all, the step ends the job with a notice and every later step is skipped. A run costs about
+  # 2 x 100 minutes of a KVM runner. By hand on a candidate (the image is built from the ref the run is started on):
   #   gh workflow run nightly.yml --ref v1.1.0-rc.1 -f previous_release=1.0.0
   upgrade:
     name: upgrade from the previous release (level 2, Ubuntu ${{ matrix.release }})
@@ -169,20 +170,26 @@ jobs:
       matrix:
         release: ['24.04', '26.04']
     steps:
+      # with the tags: the previous release is found in them
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - name: Name the previous release
         id: previous
         env:
           PREVIOUS: ${{ inputs.previous_release || vars.CHAOSGW_PREVIOUS_RELEASE }}
         run: |
           if [ -z "$PREVIOUS" ]; then
-            echo "::notice title=No previous release::no previous release is named (the input previous_release or the repository variable CHAOSGW_PREVIOUS_RELEASE); the upgrade test did not run"
+            PREVIOUS=$(sh tools/releasedata/previous-release.sh)
+          fi
+          if [ -z "$PREVIOUS" ]; then
+            echo "::notice title=No previous release::there is no published release before this commit (and neither the input previous_release nor the repository variable CHAOSGW_PREVIOUS_RELEASE names one); the upgrade test did not run"
             echo "version=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           printf '%s\n' "$PREVIOUS" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' || { echo "::error title=Not a version::$PREVIOUS is not a version (1.0.0, without the v)"; exit 1; }
+          echo "the upgrade test updates from $PREVIOUS"
           echo "version=$PREVIOUS" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v7
-        if: steps.previous.outputs.version != ''
       - uses: actions/setup-go@v7
         if: steps.previous.outputs.version != ''
         with:

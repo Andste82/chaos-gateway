@@ -7987,9 +7987,11 @@ the CA and both leases are kept, and `.env` names the tag it had (`latest` stays
 It needs what the other level 2 tests need, `udhcpc` on the host and a VM that reaches github.com and ghcr.io
 (`make test-appliance-upgrade` with `CHAOSGW_APPLIANCE_PREVIOUS_VERSION=1.0.0`; it runs both Ubuntu releases one after the other, up to
 `appliance.UpgradeTestTimeout` each, so its `-timeout` is 210 minutes; `CHAOSGW_APPLIANCE_RELEASES=24.04` runs one). The nightly job `upgrade` runs it on both releases of
-Ubuntu, only when a release is named: the input `previous_release` of a manual run (`gh workflow run nightly.yml --ref v1.1.0-rc.1 -f
-previous_release=1.0.0`: it tests the image built from the ref it is started on, so before a release that is the candidate's tag) or the
-repository variable `CHAOSGW_PREVIOUS_RELEASE`. Without either its first step ends the job with a notice
+Ubuntu, from the input `previous_release` of a manual run (`gh workflow run nightly.yml --ref v1.1.0-rc.1 -f
+previous_release=1.0.0`: it tests the image built from the ref it is started on, so before a release that is the candidate's tag), else the
+repository variable `CHAOSGW_PREVIOUS_RELEASE` (an override), else the newest release before the commit, which
+`tools/releasedata/previous-release.sh` finds in the tags (`TestThePreviousReleaseIsTheNewestReleaseBeforeTheCommitUnderTest`). Only without
+any release its second step (after the checkout with the tags) ends the job with a notice
 ("no previous release is named ... the upgrade test did not run") and every other step is skipped, because a run costs two KVM runners
 for about 100 minutes each; docs/release.md says when to set the variable.
 
@@ -8005,7 +8007,7 @@ for about 100 minutes each; docs/release.md says when to set the variable.
 | `chaosgw schema-restore` and `schema-check` | `TestSchemaRestoreGoesBackAndSaysWhatItMovedAside`, `TestSchemaRestoreDryRunChangesNothing`, `TestSchemaRestoreRefusesARunningGateway`, `TestSchemaRestoreRefusesAConfigurationThatWasNeverMigrated`, `TestSchemaRestoreRejectsArgumentsItDoesNotKnow`, `TestSchemaRestoreNamesTheWireGuardKeysTheRestoredRevisionsNoLongerHave`, `TestMissingKeysNamesTheKeysARevisionFromBeforeAPruneNeeds`, `TestSchemaCheckRefusesANewerSchemaAndSaysWhichVersionIsNeeded` |
 | `update.sh`: the way back after exit 4 and exit 5 | `TestAnUpdateToAVersionThatCannotReadTheConfigurationIsRefusedBeforeAnythingStops`, `TestAnUpdateThatDidNotComeUpAfterTheConfigurationWasMigratedNamesSchemaRestore`, `TestAnUpdateThatDidNotComeUpNamesTheOldVersionWhenTheOldImageStillReadsTheConfiguration`, `TestTheWayBackAfterAnUpdateOfAMovingTagPutsTheTagBackOnTheOldImage` |
 | the release data and the reopen | `TestTheReleaseDataIsAsItsGeneratorWroteIt`, `TestTheSimulatedHostIsTheOneTheReleaseDataWasWrittenOn`, `TestTheDataOfEveryEarlierReleaseOpensWithThisBuild`, `TestAnExpectedDifferenceCoversOnlyTheDifferencesItNames`, `TestTheOrderOfTheRulesInAChainIsComparedWithTheRelease` |
-| the update from the previous published release with its own `update.sh`: leases, executor state, revisions, token, CA kept; the downgrade refused; the way back (level 2) | `TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts`; its harness: `TestTheSecondClientIsADeviceOnTheTestNetworkWithoutAnAddress`, `TestTheLeaseOfAnAddressIsItsLastLineInKeasLeaseFiles`, `TestPreviousStoreVersionDecidesWhetherTheUpdateMigrates`; its job: `TestTheNightlyUpgradeJobRunsTheUpgradeTestAndFailsUnlessItPassed`, `TestTheNightlyUpgradeJobSkipsWithANoticeWhenNoPreviousReleaseIsNamed` |
+| the update from the previous published release with its own `update.sh`: leases, executor state, revisions, token, CA kept; the downgrade refused; the way back (level 2) | `TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts`; its harness: `TestTheSecondClientIsADeviceOnTheTestNetworkWithoutAnAddress`, `TestTheLeaseOfAnAddressIsItsLastLineInKeasLeaseFiles`, `TestPreviousStoreVersionDecidesWhetherTheUpdateMigrates`; its job: `TestTheNightlyUpgradeJobRunsTheUpgradeTestAndFailsUnlessItPassed`, `TestTheNightlyUpgradeJobFindsThePreviousReleaseAndSkipsWithANoticeOnlyWithoutOne` |
 | the way back with the release's code | `TestTheDataOfTheLastReleaseGoesBackToItAfterAnUpgrade`, `TestReopenTheReleaseDataAfterADowngrade` (check-downgrade.sh), `TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags` |
 | the stored schemas and their records | `TestTheStoredSchemasDidNotChangeSinceTheLastReleaseUnlessTheStoreSchemaVersionWentUp`, `TestTheStoredSchemaCheckWantsAHigherStoreSchemaVersionForAChangedSchema`, `TestTheStoredSchemasAreTheClosureOfTheConfigurationTheActorAndTheRevisionStatus`, `TestASchemaNamedOnlyByADiscriminatorMappingIsAStoredSchema`, `TestADescriptionOrAnExampleIsNoChangeOfAStoredSchema`, `TestAPropertyNamedDescriptionIsPartOfTheStoredSchema`, `TestANewPropertyAnEnumValueOrADefaultIsAChangeOfAStoredSchema`, `TestTheEnvelopeFingerprintChangesWithAFieldATagOrAStatus`, `TestTheRecordOfEveryReleaseIsComplete`, `TestARecordHoldsTheHashOfTheSpecTheStoreSchemaVersionAndTheFingerprints` |
 | release-check.sh | `TestATagIsRefusedWithoutTheRecordOfItsStoredSchemas`, `TestATagIsRefusedWhenItsRecordIsNotOfItsSpecOrStoreVersion`, `TestATagIsRefusedWhileTheReleaseBeforeItHasNoReleaseData`, `TestTheFirstReleaseNeedsNoReleaseData`, `TestAHotfixLooksForTheReleaseDataOfTheReleaseBelowIt`, `TestAPreReleaseNeedsNoRecord` |
@@ -8036,8 +8038,8 @@ it does not, it runs emulated. KVM-dependent tests run on hosted GitHub runners 
 
 `.github/workflows/nightly.yml` also has the job `release-data`: the downgrade check of the newest release data with that release's own
 code (`tools/releasedata/check-downgrade.sh`, "Upgrades and schema versions (#179)"), and the job `upgrade`: the level 2 update from the
-previous published release, which runs only when the input `previous_release` or the variable `CHAOSGW_PREVIOUS_RELEASE` names one and
-otherwise ends with a notice.
+previous published release (the input `previous_release`, the variable `CHAOSGW_PREVIOUS_RELEASE`, or else the newest release before
+the commit, found in the tags), which ends with a notice only where there is no release at all.
 
 The privileged-container job mounts the runner's `/lib/modules` and runs the tests directly
 (`make test-privileged`); it does not fall back to a VM, so a hosted kernel without netem would

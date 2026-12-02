@@ -3,6 +3,7 @@
 package ciconfig
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -345,6 +346,7 @@ type workflowStep struct {
 	If   string            `yaml:"if"`
 	Run  string            `yaml:"run"`
 	Env  map[string]string `yaml:"env"`
+	With map[string]any    `yaml:"with"`
 }
 
 // `go test -timeout` of the level 2 upgrade test fits what it runs: the test runs the Ubuntu releases one after the other, each
@@ -421,36 +423,44 @@ func TestTheNightlyUpgradeJobRunsTheUpgradeTestAndFailsUnlessItPassed(t *testing
 	}
 }
 
-// The job upgrade costs two KVM runners for about 100 minutes each, so it runs only when a release is named (the input
-// previous_release or the repository variable CHAOSGW_PREVIOUS_RELEASE); without one its first step says so with a notice and ends,
-// before the checkout and the image build, and every later step is skipped. The notice branch is the only way the job ends green
-// without the test.
-func TestTheNightlyUpgradeJobSkipsWithANoticeWhenNoPreviousReleaseIsNamed(t *testing.T) {
+// The job upgrade updates from the input previous_release, else the repository variable CHAOSGW_PREVIOUS_RELEASE, else the newest
+// release before the commit under test, which tools/releasedata/previous-release.sh finds in the tags; so its checkout comes first and
+// fetches them. Only without any release its second step says so with a notice and ends, and every later step is skipped: the notice
+// branch is the only way the job ends green without the test.
+func TestTheNightlyUpgradeJobFindsThePreviousReleaseAndSkipsWithANoticeOnlyWithoutOne(t *testing.T) {
 	job, steps := nightlyJob(t, "upgrade")
 	nightly := read(t, ".github", "workflows", "nightly.yml")
-	if !regexp.MustCompile(`(?m)^      previous_release:\n        description: .*CHAOSGW_PREVIOUS_RELEASE`).MatchString(nightly) {
-		t.Error("nightly.yml has no input previous_release of workflow_dispatch that names the variable CHAOSGW_PREVIOUS_RELEASE")
+	if !regexp.MustCompile(`(?m)^      previous_release:\n        description: .*CHAOSGW_PREVIOUS_RELEASE.*previous-release\.sh`).MatchString(nightly) {
+		t.Error("nightly.yml has no input previous_release of workflow_dispatch that names the variable CHAOSGW_PREVIOUS_RELEASE and the automatic default")
 	}
-	if len(steps) < 5 {
+	if len(steps) < 6 {
 		t.Fatalf("the job upgrade has %d steps", len(steps))
 	}
-	first := steps[0]
+	checkout := steps[0]
+	if !strings.HasPrefix(checkout.Uses, "actions/checkout@") || checkout.If != "" || fmt.Sprint(checkout.With["fetch-depth"]) != "0" {
+		t.Errorf("the first step of the job upgrade is not a checkout of the whole history with its tags, for every run: %+v", checkout)
+	}
+	first := steps[1]
 	if first.ID != "previous" || first.Env["PREVIOUS"] != "${{ inputs.previous_release || vars.CHAOSGW_PREVIOUS_RELEASE }}" {
-		t.Errorf("the first step of the job upgrade does not name the previous release from the input or the variable: %+v", first)
+		t.Errorf("the second step of the job upgrade does not name the previous release from the input or the variable: %+v", first)
+	}
+	auto := regexp.MustCompile(`(?s)if \[ -z "\$PREVIOUS" \]; then\s+PREVIOUS=\$\(sh tools/releasedata/previous-release\.sh\)\s+fi`)
+	if !auto.MatchString(first.Run) {
+		t.Errorf("the second step does not fall back to the newest release before the commit:\n%s", first.Run)
 	}
 	notice := regexp.MustCompile(`(?s)if \[ -z "\$PREVIOUS" \]; then\s+echo "::notice title=No previous release::[^"]*did not run"\s+echo "version=" >> "\$GITHUB_OUTPUT"\s+exit 0\s+fi`)
-	if !notice.MatchString(first.Run) {
-		t.Errorf("the first step has no notice branch that ends it without a release:\n%s", first.Run)
+	if !notice.MatchString(first.Run) || auto.FindStringIndex(first.Run)[0] > notice.FindStringIndex(first.Run)[0] {
+		t.Errorf("the second step has no notice branch after the fallback that ends it without a release:\n%s", first.Run)
 	}
 	if !strings.Contains(first.Run, `echo "version=$PREVIOUS" >> "$GITHUB_OUTPUT"`) || !strings.Contains(first.Run, "is not a version") {
-		t.Errorf("the first step does not check the release and hand it on:\n%s", first.Run)
+		t.Errorf("the second step does not check the release and hand it on:\n%s", first.Run)
 	}
 	if n := strings.Count(job, "exit 0"); n != 1 {
 		t.Errorf("the job upgrade has %d `exit 0`, want only the one of the notice branch", n)
 	}
-	for i, s := range steps[1:] {
+	for i, s := range steps[2:] {
 		if !strings.Contains(s.If, "steps.previous.outputs.version != ''") {
-			t.Errorf("step %d of the job upgrade (%s%s) runs without a previous release: if %q", i+2, s.Name, s.Uses, s.If)
+			t.Errorf("step %d of the job upgrade (%s%s) runs without a previous release: if %q", i+3, s.Name, s.Uses, s.If)
 		}
 	}
 }

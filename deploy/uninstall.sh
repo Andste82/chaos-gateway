@@ -15,7 +15,8 @@
 #   2. the teardown service (`chaosgw teardown`): removes what an executor left that was killed and could not clean up (it finds
 #      nothing after a normal stop, and it refuses while an executor is serving, which is why the stop comes first; with --purge it also
 #      empties the data directories),
-#   3. `docker compose down -v`: the containers and the volumes of the sockets go (after the teardown, which makes them again),
+#   3. `docker compose down -v`: the containers and the volumes of the sockets go (after the teardown, which makes them again); the
+#      interception proxy is removed by its name first, as `down` leaves the container of a profile that .env no longer enables,
 #   4. removes the systemd-networkd rule of each test interface (the host setup wrote /etc/systemd/network/10-chaosgw-IF.network),
 #   5. with --purge: the images, the host configuration of the host setup, the data and the files of the deployment.
 #
@@ -118,6 +119,9 @@ if [ "$HAVE_COMPOSE" -eq 1 ]; then
 		(cd -- "$DIR" && docker compose --profile teardown run --rm teardown) || warn "the teardown could not remove everything (above); run it again after the cause is gone"
 	fi
 	say "removing the containers and the volumes"
+	# the interception proxy may run from an earlier COMPOSE_PROFILES: a service of a profile that is not enabled is no orphan, and
+	# down leaves it; named on the command line its profile is enabled, so rm stops and removes it (nothing to do without it)
+	(cd -- "$DIR" && docker compose rm -s -f tls-proxy >/dev/null 2>&1) || warn "the container of the interception proxy could not be removed (docker compose ps -a in $DIR)"
 	(cd -- "$DIR" && docker compose down -v --remove-orphans) || warn "docker compose down failed (above)"
 else
 	say "no compose.yaml in $DIR, or no Docker: no containers to stop"

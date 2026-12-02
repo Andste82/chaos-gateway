@@ -175,6 +175,7 @@ func TestAnInstallationRefusesWhatItCannotDoBeforeItChangesAnything(t *testing.T
 		"a version with a slash": {[]string{"--version", "1/2"}, "0", "not an image tag"},
 		"an interface name":      {[]string{"--test-interface", "lan0;reboot"}, "0", "not an interface name"},
 		"an image reference":     {[]string{"--image", "-v"}, "0", "not an image reference"},
+		"an image digest":        {[]string{"--image", "ghcr.io/andste82/chaos-gateway@sha256:0123abcd"}, "0", "no digest"},
 		"a relative directory":   {[]string{"--dir", "opt/x"}, "0", "not an absolute directory"},
 		"an unknown option":      {[]string{"--frobnicate"}, "0", "unknown option"},
 		"a missing value":        {[]string{"--version"}, "0", "needs a version"},

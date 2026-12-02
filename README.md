@@ -29,16 +29,18 @@ It is built for firmware and IoT developers, QA and CI: plug the device into a t
   faults. Per device, group, network or for everything. Built-in profiles (LTE and others) and your own.
 - **Break the protocols.** DNS faults, TLS certificate and handshake cases with a test CA, DHCP actions (short lease, deleted lease,
   new address, odd options), and time faults from the gateway's own NTP server (a clock a year ahead, 1970, 2038, a leap second, a
-  kiss-of-death, no answer). Optionally an interception proxy that rewrites the HTTP exchanges of a device that trusts the test CA.
+  kiss-of-death, no answer). Optionally an interception proxy (`install.sh --interception`) that rewrites the HTTP exchanges of a
+  device that trusts the test CA.
 - **Run tests.** Scenarios are timelines of faults with checks ("the device must reconnect within 30 s"). A run leaves a JUnit and a
   JSON report, the events and, if you want, a packet capture. Faults can have a TTL, so nothing stays broken by accident.
-- **Show what happened.** Packet captures (pcapng), counters per rule and fault, a live flow view, diagnostics from the gateway or from
-  a virtual client, an audit log, Prometheus metrics.
+- **Show what happened.** Which devices are online (a quiet device is asked with an ARP request), packet captures (pcapng), counters
+  per rule and fault, a live flow view, diagnostics from the gateway or from a virtual client, an audit log, Prometheus metrics.
 - **Stay in control.** The configuration is a series of revisions: preview before you apply, and a change that touches the management
   interface has to be confirmed within 60 s or it rolls back. If a configuration does not apply, the gateway falls back to the last
   good one, or to a safe mode that keeps only the management interface. Stopping it removes everything it made from the kernel.
 - **Be scripted.** A web app, a REST API with an OpenAPI spec, and `chaosctl` for the shell and CI, for example
   `chaosctl with --device esp32-42 --profile bad-lte -- pytest tests/`. Python and TypeScript clients are generated from the spec.
+  API tokens with the scope a job needs are made and revoked on the web app's **API tokens** page or with `chaosctl token`.
 
 ## Quick start
 
@@ -89,8 +91,7 @@ Next: the [user guide](docs/user-guide.md) walks through faults, scenarios and c
 
 Test networks are IPv4 only; there are no VLANs yet, time faults reach a device only through plain NTP (not NTS, HTTP `Date` headers or a device's own clock) and not an NTP server inside the device's own network segments, and faults do not apply to connections that reach a
 device through a port forward. The performance targets for a Raspberry Pi are not measured on real hardware yet
-([#151](https://github.com/Andste82/chaos-gateway/issues/151)). The interception proxy has no supported screen in the web app yet; use the API or
-`chaosctl`.
+([#151](https://github.com/Andste82/chaos-gateway/issues/151)), and the interception proxy is not validated on ARM64 hardware either.
 
 ## Documentation
 

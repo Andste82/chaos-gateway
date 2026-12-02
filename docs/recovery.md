@@ -3,7 +3,7 @@
 What the gateway does when its configuration cannot be applied or the machine was stopped badly, and what you do about it: the last
 known good revision, safe mode, the cleanup of the host (`teardown`), a lost password, an update that went wrong. The web app's red
 safe-mode banner links here. The commands run on the gateway's host in `/opt/chaosgw`, where `compose.yaml` and `.env` are
-([installation](install.md)); the calls to the API go to `$CHAOSGW_URL` with a token of the scope `full` (made from the admin session, [API guide](api-guide.md#tokens-and-scopes); if
+([installation](install.md)); the calls to the API go to `$CHAOSGW_URL` with a token of the scope `full` (made on the **API tokens** page of the web app, [API guide](api-guide.md#tokens-and-scopes); if
 you cannot log in, see [forgotten password](#forgotten-password-lost-token-lost-setup-token)).
 
 ## Contents

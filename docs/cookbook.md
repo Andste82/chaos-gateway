@@ -41,7 +41,9 @@ no overlay left
 ```
 
 The overlay list is empty at the end (the last line of the example fails the example when it is not). Under `set -e` the `||` is not needed: the job step fails with the test's code. Set
-`CHAOSGW_URL` and `CHAOSGW_TOKEN` (a token with the scope `overlays`, kept as a secret of the CI system) once for the job.
+`CHAOSGW_URL` and `CHAOSGW_TOKEN` (a token with the scope `overlays`, kept as a secret of the CI system) once for the job. The token
+is made on the API tokens page of the web app or with `chaosctl token create ci --scope overlays --expires-in 90d --out ci.token`
+(which needs a token of the scope `full`); its value is shown only once.
 
 To run the same test under every profile, one after the other (a failing profile stops the loop):
 
@@ -194,6 +196,11 @@ checks:
 Hostnames are matched by what the DNS proxy resolved: a fault or rule with a hostname applies to the addresses the gateway handed
 out for that name, for as long as they live. A device with a hardcoded address or DNS over HTTPS escapes it; the gateway cannot see
 that name.
+
+The names the gateway gives the lab's own devices (`<name>.<domain>` in a network with a *DNS domain*) fail the same way: a fault on
+`sensor-hub.iot.internal` tests a device that finds another device of the lab by its name, and `chaosctl device show sensor-hub` says
+which name and address the gateway answers for it, or why it answers NXDOMAIN
+([troubleshooting](troubleshooting.md#symptoms), *A device name does not resolve*).
 
 ## A device that must reject a bad certificate
 

@@ -2,8 +2,9 @@
 
 How to use Chaos Gateway day to day: what it is, how the web app is laid out, and how to do the things you bought it for. The
 installation is [install.md](install.md); automation is the [API guide](api-guide.md) and the [cookbook](cookbook.md); when something
-does not work see [troubleshooting](troubleshooting.md) and [recovery](recovery.md). What this version can and cannot do is in the
-[release notes](release-notes/v1.0.0.md).
+does not work see [troubleshooting](troubleshooting.md) and [recovery](recovery.md). What release v1.0.0 can and cannot do is in its
+[release notes](release-notes/v1.0.0.md); this guide also describes what was added after it (the NTP server and time faults, device
+names and DNS domains, device presence by ARP, the API tokens page, the WireGuard client export and rename).
 
 ## Contents
 
@@ -57,7 +58,7 @@ and removes it again when the time is up. A test that crashes does not leave the
 | **Fault** | a way to impair traffic that matches a selector (who, to where, which protocol and ports, which direction). A fault belongs to one *family*: impairment (latency, jitter, loss, rate, reorder, duplicate, corrupt, blackout, flapping), MTU, DNS, TLS, DHCP, time (the NTP server) or tunnel |
 | **Profile** | a named bundle of fault parameters ("Bad LTE"), built in or your own |
 | **Access rule** | allow, drop, reject or TCP reset for traffic that matches a selector; an ordered list, first match wins |
-| **Overlay** | a change that lives at run time: a fault, profile activation, rule, DNS fault, TLS case or DHCP action with an owner and an expiry. Never part of the configuration; gone at a restart |
+| **Overlay** | a change that lives at run time: a fault, profile activation, rule, DNS fault, TLS case, time fault or DHCP action with an owner and an expiry. Never part of the configuration; gone at a restart |
 | **Configuration and revision** | what is saved: networks, devices, rules, persistent faults, profiles, scenarios. Every change is a new immutable *revision*, previewed and then applied; you can go back |
 | **Scenario and run** | a timeline of steps (a fault at 10 s, a rule at 30 s, restore at 45 s) with checks; a *run* is one execution with a report |
 | **Probe** | a virtual client inside the gateway that gets an address by DHCP and meets the same faults as a device; for measuring and for testing before the hardware is connected |
@@ -109,7 +110,8 @@ WiFi) is better served by a longer interval.
 The device page shows the identity, the faults in force with their parameters, the packets they affected and the time left, the path
 from the device through the gateway to one of its destinations (blue as configured, orange where a fault wins, red where a rule drops),
 the device's newest connections, its ten newest DNS queries (an answer that a DNS fault changed in orange), its DHCP lease and DHCP
-actions, the **Time** panel (below), its captures and the port forwards to it, with the buttons for a fault, a DNS fault, a TLS test and a capture.
+actions, the **Time** panel (below), its captures and the port forwards to it, with the buttons **Add fault** (every kind: impairment,
+DNS, TLS, time, …), **Apply profile**, **Diagnose** and **Capture**.
 It also shows the device's **DNS name** (`kamera-flur-1.lab.internal → 10.10.0.11`, or why it has none) with an **Edit** button: a
 configured device is reachable by name in the domain of its network ([Device names and domains](#device-names-and-domains)). While a
 change not applied yet gives the device another name (a DNS name, a rename that derives another one, a move to another network), the
@@ -352,8 +354,10 @@ development firmware with the CA installed; download it with **Test CA** on the 
 
 **Interception** (the Interception screen, `chaosctl intercept`) goes further: the gateway decrypts the TLS of a device that trusts its
 CA, and applies HTTP rules to the exchanges (answer with a status, delay, abort, change a header) and records them. It is an optional
-part of the gateway (a container of its own), is outside the scope of the first release and is not validated on ARM64
-([release notes](release-notes/v1.0.0.md)).
+part of the gateway (a container of its own) and is not validated on ARM64 ([release notes](release-notes/v1.0.0.md)); v1.0.0 left
+the screen out of its scope, and since then the screen and `chaosctl intercept` are both supported ways to use it. It is enabled with `install.sh --interception`, or later with
+`COMPOSE_PROFILES=interception` in `.env` ([install guide](install.md#3-start-the-containers)); without it the screen says that the
+proxy does not run.
 
 ## DHCP actions
 
@@ -545,7 +549,7 @@ and shown with the device it belongs to (`-> kamera-flur-1.lab.internal (10.10.0
 *From ESP32-42 (10.10.0.42, network IoT, esp32-42.iot.internal) to broker.iot.internal (10.10.0.31, device broker)*, or
 *(no address in the gateway's DNS)* for a name the domain does not have.
 
-A profile is activated with `chaosctl with --profile` for the length of a command, or with `overlay create`. The most used commands: `fault set`, `dns set`, `tls set`, `dhcp set`, `time set`, `overlay list|create|delete|renew`,
+A profile is activated with `chaosctl with --profile` for the length of a command, or with `profile apply` or `overlay create`. The most used commands: `fault set`, `dns set`, `tls set`, `dhcp set`, `time set`, `overlay list|create|delete|renew`,
 `run -f scenario.yaml --wait --junit report.xml`, `wait device`, `wait ntp`, `with … -- command`, `explain`, `device show`, `reset`, and with the full scope
 `probe add|remove`, `device set --dns-name`, `wg export`, `token list|create|revoke` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
 [API guide](api-guide.md#clients).

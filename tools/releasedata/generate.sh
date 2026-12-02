@@ -39,7 +39,10 @@ rd_check_tag "$tag"
 cd "$(git rev-parse --show-toplevel)"
 generator="tools/releasedata/$tag/releasedata_test.go"
 lab="tools/releasedata/$tag/lab.yaml"
-[ -f "$generator" ] && [ -f "$lab" ] || { echo "releasedata: there is no generator of $tag ($generator and $lab)" >&2; exit 1; }
+if [ ! -f "$generator" ] || [ ! -f "$lab" ]; then
+	echo "releasedata: there is no generator of $tag ($generator and $lab)" >&2
+	exit 1
+fi
 rd_init
 rd_worktree "$tag"
 commit=$(git rev-parse "$tag^{commit}")

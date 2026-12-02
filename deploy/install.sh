@@ -27,7 +27,7 @@
 # Options:
 #   --test-interface IF  an interface for a test network (repeatable)
 #   --version V          the release to install (default: latest, the newest release that is not a pre-release)
-#   --image REF          a full image reference instead of ghcr.io/andste82/chaos-gateway:VERSION (a local build, a mirror)
+#   --image REF          a full image reference (name[:tag]) instead of ghcr.io/andste82/chaos-gateway:VERSION (a local build, a mirror)
 #   --dir DIR            where the deployment lives (default /opt/chaosgw)
 #   --no-pull            do not pull the image (it is loaded already, or built locally)
 #   --no-start           prepare the host and the files, but do not start the containers
@@ -81,7 +81,8 @@ while [ $# -gt 0 ]; do
 	--image)
 		[ $# -ge 2 ] || die 2 "--image needs an image reference"
 		case "$2" in
-		"" | -* | *[!A-Za-z0-9_.:/@-]*) die 2 "--image: not an image reference: $2" ;;
+		# name[:tag] as the host setup takes it: a digest (@sha256:...) would pass here and be refused by the host setup after the pull
+		"" | -* | *[!A-Za-z0-9_.:/-]*) die 2 "--image: not an image reference (name[:tag], no digest): $2" ;;
 		esac
 		IMAGE=$2
 		shift 2

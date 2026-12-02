@@ -11,8 +11,9 @@ import (
 
 const uninstallScript = "../../deploy/uninstall.sh"
 
-// uninstallDockerStub stands for the docker uninstall.sh calls. What it answers is in files of $STUB: stop, down, teardown and rm (the
-// exit statuses of `compose stop`, `compose down`, of the teardown service and of `image rm`, default 0); every call is appended to calls.
+// uninstallDockerStub stands for the docker uninstall.sh calls. What it answers is in files of $STUB: stop, down, teardown, proxyrm
+// and rm (the exit statuses of `compose stop`, `compose down`, of the teardown service, of the removal of the interception proxy and of
+// `image rm`, default 0); every call is appended to calls.
 const uninstallDockerStub = `#!/bin/sh
 echo "$*" >>"$STUB/calls"
 status() { if [ -f "$STUB/$1" ]; then cat "$STUB/$1"; else echo 0; fi; }
@@ -21,6 +22,7 @@ case "$*" in
 "compose config --images") printf 'ghcr.io/andste82/chaos-gateway:1.0.0\nghcr.io/andste82/chaos-gateway:1.0.0\n' ;;
 "compose stop") exit "$(status stop)" ;;
 "compose down -v --remove-orphans") exit "$(status down)" ;;
+"compose rm -s -f tls-proxy") exit "$(status proxyrm)" ;;
 "compose --profile teardown run --rm teardown"*) exit "$(status teardown)" ;;
 "image rm "*) exit "$(status rm)" ;;
 *) echo "docker stub: unexpected: $*" >&2; exit 99 ;;
@@ -129,6 +131,10 @@ func TestUninstallStopsRemovesTheKernelAndGivesTheInterfacesBackButKeepsTheDataA
 	stop, teardown, down, hs := r.index("compose stop"), r.index("compose --profile teardown run --rm teardown"), r.index("compose down -v --remove-orphans"), r.index("host-setup --remove-test-interface lan0")
 	if stop < 0 || teardown < stop || down < teardown || hs < down {
 		t.Fatalf("stop %d, teardown %d, down %d, networkd rule %d: not in that order:\n%s", stop, teardown, down, hs, strings.Join(r.calls(), "\n"))
+	}
+	// the interception proxy goes by its name before down, which leaves the container of a profile .env no longer enables
+	if proxy := r.index("compose rm -s -f tls-proxy"); proxy < teardown || proxy > down {
+		t.Errorf("the interception proxy is not removed by its name between the teardown and down (%d):\n%s", proxy, strings.Join(r.calls(), "\n"))
 	}
 	if r.index("--purge") >= 0 || r.index("image rm") >= 0 {
 		t.Errorf("a plain uninstall purged or removed images:\n%s", strings.Join(r.calls(), "\n"))
@@ -325,5 +331,14 @@ func TestTheUninstallHelpIsTheHeaderOfTheScript(t *testing.T) {
 	out, code := r.run(false, "--help")
 	if code != 0 || !strings.Contains(out, "--purge") || !strings.Contains(out, "Exit status:") || strings.Contains(out, "set -eu") {
 		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+func TestAProxyThatCannotBeRemovedIsAWarningAndTheUninstallGoesOn(t *testing.T) {
+	r := newRemoval(t)
+	r.set("proxyrm", "1")
+	out, code := r.run(true)
+	if code != 1 || !strings.Contains(out, "the container of the interception proxy could not be removed") || r.index("compose down -v --remove-orphans") < 0 {
+		t.Errorf("exit %d, calls %v\n%s", code, r.calls(), out)
 	}
 }

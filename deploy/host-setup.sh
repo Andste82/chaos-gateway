@@ -14,9 +14,9 @@
 #     the unprivileged ICMP socket the ping of the diagnostics uses (net.ipv4.ping_group_range, M24),
 #   - for every --test-interface: writes the rule that keeps systemd-networkd off it
 #     (/etc/systemd/network/10-chaosgw-<interface>.network, issue #64) and checks it (as --check),
-#   - with --image, copies compose.yaml, update.sh, host-setup.sh and env.example out of that image into /opt/chaosgw (a compose.yaml of
-#     other content than the installed one is kept as compose.yaml.bak) and writes the .env that names the image (never over an
-#     existing one: the setup warns when that one names another version than the image's),
+#   - with --image, copies compose.yaml, install.sh, update.sh, uninstall.sh, host-setup.sh and env.example out of that image into
+#     /opt/chaosgw (a compose.yaml of other content than the installed one is kept as compose.yaml.bak) and writes the .env that
+#     names the image (never over an existing one: the setup warns when that one names another version than the image's),
 #   - prints the netplan changes the test interfaces need and what to do next.
 # What it never does: touch the uplink or the management configuration, or any netplan file. It refuses a
 # --test-interface that carries the host's own connection (the default route, an IPv4 address, an SSH

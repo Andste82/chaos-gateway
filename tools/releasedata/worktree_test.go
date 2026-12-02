@@ -157,3 +157,66 @@ func declaredNames(f *ast.File) map[string]string {
 	}
 	return out
 }
+
+// previous-release.sh names the release the nightly upgrade test updates from: the newest release tag on the history of the commit
+// under test, without pre-releases and without the commit's own tag (issue #179).
+func TestThePreviousReleaseIsTheNewestReleaseBeforeTheCommitUnderTest(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "tools", "releasedata", "previous-release.sh")
+	repo := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	previous := func(commit ...string) string {
+		t.Helper()
+		cmd := exec.Command("sh", append([]string{script}, commit...)...)
+		cmd.Dir = repo
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("previous-release.sh %v: %v\n%s", commit, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(tags ...string) string {
+		t.Helper()
+		git("commit", "-q", "--allow-empty", "-m", "c")
+		for _, tag := range tags {
+			git("tag", tag)
+		}
+		return git("rev-parse", "HEAD")
+	}
+	git("init", "-q")
+	commit()
+	if got := previous(); got != "" {
+		t.Errorf("without a release tag: %q, want nothing", got)
+	}
+	commit("v1.0.0-rc.1")
+	v100 := commit("v1.0.0")
+	commit("v1.1.0-rc.1", "not-a-release")
+	if got := previous(); got != "1.0.0" {
+		t.Errorf("after 1.0.0 with a release candidate on top: %q, want 1.0.0", got)
+	}
+	if got := previous(v100); got != "" {
+		t.Errorf("on the commit of 1.0.0 itself: %q, want nothing (the only release is the commit under test)", got)
+	}
+	v110 := commit("v1.1.0")
+	if got := previous(v110); got != "1.0.0" {
+		t.Errorf("on the commit of 1.1.0: %q, want the release before it, 1.0.0", got)
+	}
+	commit("v1.10.0")
+	commit()
+	if got := previous(); got != "1.10.0" {
+		t.Errorf("after 1.10.0: %q, want 1.10.0 (compared as versions, not as text)", got)
+	}
+}

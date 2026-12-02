@@ -63,7 +63,8 @@ import (
 // leases are kept.
 //
 // It runs only when CHAOSGW_APPLIANCE_PREVIOUS_VERSION names a published release (the nightly job `upgrade` sets it from its input
-// previous_release or the repository variable CHAOSGW_PREVIOUS_RELEASE) and CHAOSGW_APPLIANCE_IMAGE_TAR holds the image under test; the
+// previous_release, the repository variable CHAOSGW_PREVIOUS_RELEASE or the newest release before the commit, found in the tags by
+// tools/releasedata/previous-release.sh) and CHAOSGW_APPLIANCE_IMAGE_TAR holds the image under test; the
 // VM must reach github.com and ghcr.io. The exit 5 of an update (a gateway that does not come up) is not made here, as it needs a
 // broken image: tools/deployscripts holds the text of its way back, and the restore itself is the last step here.
 func TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts(t *testing.T) {

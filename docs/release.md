@@ -33,17 +33,19 @@ Nothing else is needed: the workflow uses the `GITHUB_TOKEN` of the job and has 
    installs the previous published release on clean Ubuntu 24.04 and 26.04 hosts as a user does (pinned with `--version` on 24.04, as the
    README gives it on 26.04: the tag `latest`, updated with a plain `update.sh`), updates it to the image of the run with
    the `update.sh` that release installed, checks that the configuration, the revisions, a token, the CA and the DHCP leases are kept, and
-   that the way back works. It runs only when a release is named. The run that counts is the one on the commit you tag, the candidate's
-   (see the note below): the job builds the image from the ref it is started on, and `--ref` takes the candidate's tag:
+   that the way back works. Every night runs it on `main`, from the newest release before it, which the job finds in the tags
+   (`tools/releasedata/previous-release.sh`); nothing has to be set. The run that counts is the one on the commit you tag, the
+   candidate's (see the note below): the job builds the image from the ref it is started on, and `--ref` takes the candidate's tag:
 
    ```sh
-   gh workflow run nightly.yml --ref v1.1.0-rc.1 -f previous_release=1.0.0      # the candidate's tag; the release before, without the v
+   gh workflow run nightly.yml --ref v1.1.0-rc.1                                  # the candidate's tag; it updates from the release before
+   gh workflow run nightly.yml --ref v1.1.0-rc.1 -f previous_release=1.0.0      # or from a release you name, without the v
    ```
 
-   A run on `main` tests `main` as it is then, which may be past the candidate. For the weeks before the release, the repository variable
-   makes every night run it on `main` (`gh variable set CHAOSGW_PREVIOUS_RELEASE --body 1.0.0`; `gh variable delete CHAOSGW_PREVIOUS_RELEASE`
-   stops it again), which finds a problem early but proves the candidate only when `main` was at its commit. A night without either has
-   the notice "No previous release" in its job `upgrade`, which is not a pass. A run costs two KVM runners for about 100 minutes.
+   A run on `main` tests `main` as it is then, which may be past the candidate, and finds a problem early. The repository variable
+   `CHAOSGW_PREVIOUS_RELEASE` overrides the release the nights update from (for example an older one); it is not needed. Only where no
+   release exists before the commit the job `upgrade` ends with the notice "No previous release", which is not a pass. A run costs two
+   KVM runners for about 100 minutes.
 
 **The candidate's commit becomes the release.** The release is tagged on the commit of the candidate that was tested (below), and
 `deploy/release-check.sh` checks the release on that commit, not on a later one. So the commit of a candidate that is meant to become the
@@ -125,8 +127,8 @@ test `TestTheDataOfEveryEarlierReleaseOpensWithThisBuild`). Write it once the ta
 3. Run the upgrade test; each difference it reports is a bug, or an entry of `upgradeDifferences`, `releaseDataDifferences` or
    `overlayDifferences` with its reason and its `Notes`: the release that brings the change, whose notes must say it in their section
    "Upgrading from <this release>" (docs/development.md, "Upgrades and schema versions").
-4. If the repository variable `CHAOSGW_PREVIOUS_RELEASE` is set, set it to the new release (without the v), or delete it until the next
-   release comes near: the job `upgrade` updates from the release it names.
+4. Nothing to set for the nightly upgrade test: from the first night after the tag it updates from the new release on its own. If the
+   repository variable `CHAOSGW_PREVIOUS_RELEASE` is set as an override, delete it or set it to the new release.
 
 ## A release that is wrong
 

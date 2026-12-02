@@ -396,3 +396,56 @@ func idLooksLikeUUID(s string) bool {
 	_, err = sec.WireGuard(s)
 	return errors.Is(err, secrets.ErrNotFound)
 }
+
+// A revision from before a deletion and a rotation that were committed since (what `chaosgw schema-restore` brings back) names
+// keys that PruneKeeping deleted: MissingKeys names each, and nothing for a revision whose keys are all there.
+func TestMissingKeysNamesTheKeysARevisionFromBeforeAPruneNeeds(t *testing.T) {
+	sec := store(t)
+	old, _ := Provision(example(t), sec)
+	if m, err := MissingKeys(old, sec); err != nil || len(m) != 0 {
+		t.Fatalf("a provisioned revision: %v %v", m, err)
+	}
+	later, err := clone(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubID, hub, linkID, link := networks(t, later)
+	cid, c := firstClient(t, later)
+	delete(*later.Networks, linkID)
+	cl := (*hub.Clients)[cid]
+	gen := 1
+	cl.Key.Generation = &gen
+	(*hub.Clients)[cid] = cl
+	n := (*later.Networks)[hubID]
+	if err := n.FromWireGuardNetwork(hub); err != nil {
+		t.Fatal(err)
+	}
+	(*later.Networks)[hubID] = n
+	later = out2(t, later, sec)
+	// two commits: the first keeps the link for the fallback (old), the second has later as its fallback
+	if err := PruneKeeping(sec, old, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := PruneKeeping(sec, later, later); err != nil {
+		t.Fatal(err)
+	}
+	missing, err := MissingKeys(old, sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(missing, "\n")
+	for _, want := range []string{
+		`the interface key of WireGuard network "` + link.Name + `"`,
+		`the key of client "` + c.Name + `" of "` + hub.Name + `" (generation 0)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("MissingKeys does not name %s:\n%s", want, got)
+		}
+	}
+	if m, err := MissingKeys(later, sec); err != nil || len(m) != 0 {
+		t.Errorf("the committed revision: %v %v", m, err)
+	}
+	if m, err := MissingKeys(&model.Configuration{}, sec); err != nil || len(m) != 0 {
+		t.Errorf("no WireGuard network: %v %v", m, err)
+	}
+}

@@ -14,7 +14,7 @@ you cannot log in, see [forgotten password](#forgotten-password-lost-token-lost-
 - [A change locked me out](#a-change-locked-me-out)
 - [After a crash or a kill: teardown](#after-a-crash-or-a-kill-teardown)
 - [Forgotten password, lost token, lost setup token](#forgotten-password-lost-token-lost-setup-token)
-- [An update went wrong](#an-update-went-wrong)
+- [An update went wrong](#an-update-went-wrong), [going back to an older release](#going-back-to-an-older-release)
 - [Backup and restore](#backup-and-restore)
 
 ## What happens at every start
@@ -36,7 +36,10 @@ not fall back or enter safe mode while the executor is away. `GET /state` shows 
 When it is up, the revision is applied and the start goes on.
 
 A newer configuration than the program understands is never repaired by falling back: the gateway refuses to start and says which
-version is needed (the downgrade check, [update](#an-update-went-wrong)).
+version is needed (the downgrade check, [update](#an-update-went-wrong)). An update to a version that stores the configuration differently
+migrates it at its first start and keeps each file as it was next to it (`<file>.bak-v1` in `/var/lib/chaosgw/state`); that is the way back
+to the older version ([going back](#going-back-to-an-older-release)). A `chaosgw schema-restore` that was interrupted leaves the file
+`schema-restore.inprogress` there, and the gateway does not start until it is run again and finishes.
 
 ## The last known good revision
 
@@ -194,11 +197,16 @@ docker compose --profile teardown run --rm teardown --purge
 
 `update.sh` checks before it stops anything: it pulls the new image, asks it (`chaosgw schema-check`) whether it can read the
 revisions on this host, waits until no run is active (`GET /api/v1/system/busy`) and only then restarts all containers together. Its exit
-codes say what happened: `3` runs were still active, `4` the configuration is newer than the image (use the version that is needed),
-`5` the gateway did not come up after the restart.
+codes say what happened: `3` runs were still active, `4` the configuration is newer than the image, `5` the gateway did not come up
+after the restart.
+
+A version may store the configuration in a newer schema than the one before it (1.1.0 does, schema version 2): its first start migrates the
+files of the revisions and keeps each one as it was next to it, `<file>.bak-v1` in `/var/lib/chaosgw/state`. The version before cannot
+read the migrated files, which is what makes going back a step of its own.
 
 - **It did not come up (5).** Go back to the version that worked. The script keeps the previous `compose.yaml` as `compose.yaml.bak`,
-  and the old image is still on the host:
+  and the old image is still on the host. From 1.1.0 on, `update.sh` asks the old image whether it still reads the configuration and
+  prints the way back that works: when the new version has not migrated the configuration, the old version again:
 
   ```sh host
   cd /opt/chaosgw
@@ -206,13 +214,77 @@ codes say what happened: `3` runs were still active, `4` the configuration is ne
   docker compose logs --tail 100 api exec
   ```
 
-  Going back works as long as the configuration has not been migrated to a newer schema; the gateway then refuses to start and says which
-  version it needs. A start that fails on the configuration is handled as [above](#what-happens-at-every-start): last known good
-  revision, else safe mode.
+  When the new version's API started long enough to migrate the configuration, the old version no longer reads it, and the command above
+  stops with exit `4`. Go back as in [going back to an older release](#going-back-to-an-older-release), with the image of the new version
+  named in the `docker run` (`.env` still names the old one after an update that did not come up). **The update script of 1.0.0 cannot
+  tell the two apart**: after an update from 1.0.0 that ended with `5`, ask the old image yourself (exit `0`: it reads the configuration,
+  use the command above; exit `1` with "schema version 2": go back with `schema-restore`):
+
+  ```sh host
+  docker run --rm --network none --read-only --user 65532:65532 -v /var/lib/chaosgw/state:/var/lib/chaosgw/state:ro --entrypoint chaosgw ghcr.io/andste82/chaos-gateway:1.0.0 schema-check --state-dir /var/lib/chaosgw/state
+  ```
+
+  A start that fails on the configuration is handled as [above](#what-happens-at-every-start): last known good revision, else safe mode.
+- **It refused an older version (4).** The configuration was written by a newer version than the image you asked for (`schema version 2`
+  for 1.0.0 after 1.1.0 ran): nothing was stopped, the gateway runs as before. Stay on the newer version, or go back as below.
 - **A start that is stuck** (the containers restart in a loop): `docker compose logs exec api` says why; the executor's preflight lines
   name the usual host causes ([troubleshooting](troubleshooting.md#the-preflight-checks)).
 - **The devices lost their network for a minute** during the update: that is the stop cleanup and the rebuild, not a failure
   ([installation](install.md#updating)). Leases are kept, so a device gets its address again.
+
+### Going back to an older release
+
+An older release does not read a configuration that a newer one migrated: `update.sh --version OLD` refuses (exit `4`) and nothing is
+changed. To go back anyway, put the configuration back as it was when the newer version first started, with `chaosgw schema-restore` of
+the **newer** image (the older one does not have it), the API stopped, and then install the older version. Keep a copy of the revisions
+first (the only files it changes; a [backup](#backup-and-restore) of the whole installation is better still).
+
+```sh host
+cd /opt/chaosgw
+docker compose stop api
+sudo tar -C /var/lib/chaosgw -czf ~/chaosgw-state-before-downgrade.tar.gz state
+docker run --rm --network none --user 65532:65532 -v /var/lib/chaosgw/state:/var/lib/chaosgw/state -v /var/lib/chaosgw/secrets:/var/lib/chaosgw/secrets:ro --entrypoint chaosgw ghcr.io/andste82/chaos-gateway:1.1.0 schema-restore --state-dir /var/lib/chaosgw/state --dry-run
+docker run --rm --network none --user 65532:65532 -v /var/lib/chaosgw/state:/var/lib/chaosgw/state -v /var/lib/chaosgw/secrets:/var/lib/chaosgw/secrets:ro --entrypoint chaosgw ghcr.io/andste82/chaos-gateway:1.1.0 schema-restore --state-dir /var/lib/chaosgw/state
+./update.sh --version 1.0.0 --no-wait
+```
+
+`--dry-run` says what would be restored and changes nothing. `schema-restore` says which revisions it moved aside, which revision is
+active and where new revisions start, whether the WireGuard keys of the restored revisions are still there (it reads the secrets
+directory, mounted read-only, and changes nothing in it; when it could not check them it says so with a warning, and then it has not
+checked them), and ends with the `update.sh` line.
+
+A gateway that runs `latest` (no `CHAOSGW_VERSION` in `.env`, the default of `install.sh`): the update moved that tag to the newer
+image, so `latest` no longer names the older release, and `update.sh --version latest` would start the newer one again, which migrates
+the configuration again. Name the older release by its version (`--version 1.0.0`, as above), or, without the registry, put the tag
+back on the older image, which is still on the host, after `schema-restore` and before `update.sh`: `docker tag <id of the old image>
+ghcr.io/andste82/chaos-gateway:latest`, then `./update.sh --no-pull --no-wait`. An update that ended with exit `5` prints these
+commands with the id of the old image. What it means:
+
+- **The revisions are as they were at the update.** Revisions made since (a change that uses a field the older version does not know, or
+  any other) are not in the older gateway: they are moved to `/var/lib/chaosgw/state/schema-restore-<time>/` and kept there. Their ids are
+  not used again, so the audit log and the run records still name one revision per id. Revisions the newer version pruned since come back.
+  The active revision is the one that was active at the update.
+- **Everything outside the revisions stays**: the admin password, the API tokens (those made after the update too), the WireGuard keys,
+  the test CA, the HTTPS certificate, the runs and the audit log.
+- **WireGuard keys the newer version deleted stay deleted.** A gateway deletes the keys no kept revision names when a revision is
+  committed. If a WireGuard network was removed, or a key rotated, after the update, the restored revisions may name keys that are
+  gone: `schema-restore` names them (`warning: the active revision (5) names WireGuard keys this gateway no longer has: ...`). The older
+  version does not apply a revision without its keys (last known good revision, else safe mode). Put `/var/lib/chaosgw/secrets` back
+  from a [backup](#backup-and-restore) of the installation made before the update, or make a new revision in the older version, which
+  makes new keys for those that are gone; the peers of those keys then need their new configuration.
+- **Run nothing in between.** Do not start the API between `schema-restore` and `update.sh`: the newer version would migrate the
+  configuration again. A `schema-restore` that was interrupted is run again; until it has finished, no version starts on the configuration.
+- The backups stay (`*.bak-v1`), so a later update to the newer version migrates the configuration again from what the older version left.
+  Running `schema-restore` again after the older version has run changes nothing and says so: the revisions the older version deleted
+  since stay deleted, although their backups are still there.
+
+### A downgrade that bypassed update.sh
+
+If the older version was started by hand on a migrated configuration (`.env` edited, then `docker compose up -d`), its `api` container
+stops at once and restarts in a loop, and `docker compose logs api` says `... has schema version 2, this version supports up to 1: install a
+newer Chaos Gateway`. The executor of the older version came up and removed the test networks, and the DNS proxy, the TLS responder and
+the NTP server wait for an API that never becomes healthy: **the test networks stay down**. Either put the newer version back in `.env`
+and `./update.sh --no-wait`, or go back [as above](#going-back-to-an-older-release) with the image of the newer version.
 
 ## Backup and restore
 

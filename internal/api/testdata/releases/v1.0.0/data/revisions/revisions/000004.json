@@ -1,0 +1,552 @@
+{
+  "schema_version": 1,
+  "id": 4,
+  "base": 3,
+  "message": "rd: a stored scenario and the settings",
+  "created_at": "2026-12-02T15:51:35Z",
+  "created_by": {
+    "id": "4fc1a903-95ff-42bf-ac87-ce4512645d4f",
+    "name": "rd-full",
+    "type": "token"
+  },
+  "sha256": "12bf2db8d7dea33060d55601e9dd62eb810ceaef92986ea53384ffdb8c5c2161",
+  "configuration": {
+    "access_matrix": {
+      "entries": [
+        {
+          "from": {
+            "network": "4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54"
+          },
+          "policy": "allow",
+          "to": {
+            "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+          }
+        },
+        {
+          "from": {
+            "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+          },
+          "policy": "allow",
+          "to": {
+            "network": "4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54"
+          }
+        },
+        {
+          "from": {
+            "network": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f"
+          },
+          "policy": "allow",
+          "to": {
+            "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+          }
+        }
+      ]
+    },
+    "access_rule_order": [
+      "c4d5e6f7-0179-4a8b-9c0d-1e2f3a4b5c6e",
+      "6c7d8e9f-0a1b-4c2d-8e4f-5a6b7c8d9e0f"
+    ],
+    "access_rules": {
+      "6c7d8e9f-0a1b-4c2d-8e4f-5a6b7c8d9e0f": {
+        "action": "reject",
+        "name": "no-dot",
+        "ports": [
+          853
+        ],
+        "protocol": "tcp",
+        "source": {
+          "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+        }
+      },
+      "c4d5e6f7-0179-4a8b-9c0d-1e2f3a4b5c6e": {
+        "action": "allow",
+        "name": "esp-dot",
+        "ports": [
+          853
+        ],
+        "protocol": "tcp",
+        "source": {
+          "device": "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+        }
+      }
+    },
+    "devices": {
+      "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a": {
+        "fixed_ip": "10.10.0.42",
+        "identifiers": {
+          "macs": [
+            "24:0a:c4:00:00:42"
+          ]
+        },
+        "labels": [
+          "sensor"
+        ],
+        "name": "esp32-42",
+        "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21",
+        "trusts_test_ca": true
+      },
+      "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d": {
+        "identifiers": {
+          "macs": [
+            "3c:52:82:00:00:07"
+          ]
+        },
+        "name": "bench-pc",
+        "network": "1c8d7b4f-2a3e-4d6c-8b9f-8e7d6c5b4a32"
+      },
+      "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b": {
+        "identifiers": {
+          "ipv4": [
+            "10.50.0.10"
+          ]
+        },
+        "name": "lab-host"
+      }
+    },
+    "faults": {
+      "0a1b2c3d-4e5f-4a6b-9c8d-9e0f1a2b3c4e": {
+        "created_at": "2026-12-02T15:51:35Z",
+        "destination": {
+          "hostname": "broker.example.com"
+        },
+        "family": "mtu",
+        "mtu": {
+          "mode": "mss_clamp",
+          "size": 1200
+        },
+        "name": "small-mtu",
+        "source": {
+          "device": "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+        }
+      },
+      "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5f": {
+        "created_at": "2026-12-02T15:51:35Z",
+        "family": "tunnel",
+        "jitter": "10ms",
+        "latency": "70ms",
+        "name": "bad-wan-site-b",
+        "tunnel": {
+          "link": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f"
+        }
+      },
+      "7d8e9f0a-1b2c-4d3e-8f5a-6b7c8d9e0f1a": {
+        "created_at": "2026-12-02T15:51:35Z",
+        "latency": "100ms",
+        "name": "iot-latency",
+        "source": {
+          "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+        }
+      },
+      "8e9f0a1b-2c3d-4e4f-9a6b-7c8d9e0f1a2b": {
+        "created_at": "2026-12-02T15:51:35Z",
+        "download": {
+          "latency": "20ms",
+          "loss": "0.5%"
+        },
+        "name": "esp-latency",
+        "source": {
+          "device": "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+        },
+        "upload": {
+          "latency": "20ms"
+        }
+      },
+      "9f0a1b2c-3d4e-4f5a-8b7c-8d9e0f1a2b3c": {
+        "created_at": "2026-12-02T15:51:35Z",
+        "destination": {
+          "cidr": "203.0.113.0/24"
+        },
+        "loss": "10%",
+        "name": "lossy-range",
+        "source": {
+          "global": true
+        }
+      }
+    },
+    "groups": {
+      "3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c": {
+        "members": [
+          "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+        ],
+        "name": "sensors"
+      },
+      "4a5b6c7d-8e9f-4a0b-9c2d-3e4f5a6b7c8d": {
+        "members": [
+          "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+          "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b"
+        ],
+        "name": "bench"
+      }
+    },
+    "management": {
+      "allowed_sources": [
+        "192.168.56.0/24"
+      ],
+      "interface": {
+        "name": "mgmt0"
+      }
+    },
+    "networks": {
+      "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21": {
+        "address": "10.10.0.1/24",
+        "dhcp": {
+          "lease_time": "1h",
+          "options": {
+            "domain": "iot.test"
+          },
+          "pools": [
+            {
+              "end": "10.10.0.199",
+              "start": "10.10.0.100"
+            }
+          ]
+        },
+        "dns": {
+          "redirect_hardcoded": true,
+          "static_entries": [
+            {
+              "addresses": [
+                "10.10.0.5"
+              ],
+              "name": "mock-broker.iot.test"
+            }
+          ]
+        },
+        "interfaces": [
+          {
+            "mac": "02:00:00:00:00:01",
+            "name": "lan0"
+          }
+        ],
+        "name": "IoT",
+        "type": "lan"
+      },
+      "1c8d7b4f-2a3e-4d6c-8b9f-8e7d6c5b4a32": {
+        "address": "10.20.0.1/24",
+        "dhcp": {
+          "options": {
+            "custom": [
+              {
+                "code": 66,
+                "value": "tftp.bench.test"
+              }
+            ]
+          },
+          "pools": [
+            {
+              "end": "10.20.0.199",
+              "start": "10.20.0.100"
+            }
+          ]
+        },
+        "interfaces": [
+          {
+            "mac": "02:00:00:00:01:01",
+            "name": "lan1"
+          }
+        ],
+        "name": "Bench",
+        "type": "lan"
+      },
+      "4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54": {
+        "address": "10.99.0.1/24",
+        "clients": {
+          "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f": {
+            "address": "10.99.0.3",
+            "key": {
+              "mode": "provided",
+              "preshared_key": true,
+              "public_key": "FHQNDwQocDIBvHWRCNqB4itfFryYORwJaqSuvgYzoUo="
+            },
+            "name": "rB"
+          },
+          "6e7f8091-ab2c-4d3e-9f40-5b6c7d8e9fa0": {
+            "address": "10.99.0.4",
+            "enabled": false,
+            "key": {
+              "mode": "provided",
+              "public_key": "cFTvlxJ49hG8zsQ91QN8ATdE5+4QELIulw1yJEvpdGY="
+            },
+            "name": "rC"
+          },
+          "7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1": {
+            "address": "10.99.0.5",
+            "key": {
+              "export_once": true,
+              "mode": "generated",
+              "public_key": "ks1TUHHT+V9Gh3IShRhxzEZ3Q4XzagHVUfC/dnaDgiE="
+            },
+            "name": "rD"
+          },
+          "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": {
+            "address": "10.99.0.2",
+            "client_networks": [
+              "10.50.0.0/24"
+            ],
+            "dns": {
+              "mode": "gateway"
+            },
+            "key": {
+              "export_once": false,
+              "mode": "generated",
+              "preshared_key": true,
+              "public_key": "e1Am3Nv9jiB6xx7m4gjHe1Imy3TohmJ7TNy6oN60DBA="
+            },
+            "name": "rA",
+            "reachable": [
+              {
+                "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+              },
+              {
+                "uplink": true
+              }
+            ]
+          }
+        },
+        "endpoint": "gw.example.net:51820",
+        "kind": "hub",
+        "listen_port": 51820,
+        "name": "lab-hub",
+        "role": "test",
+        "type": "wireguard"
+      },
+      "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d": {
+        "address": "10.98.0.1/24",
+        "clients": {
+          "8091a2b3-cd4e-4f50-9162-7d8e9fa0b1c2": {
+            "address": "10.98.0.2",
+            "key": {
+              "mode": "generated",
+              "public_key": "DsePauWEp7/qY9oWo4xmnvsBPYZc8PsZPX2lq1GT1kc="
+            },
+            "name": "laptop"
+          }
+        },
+        "kind": "hub",
+        "listen_port": 51822,
+        "name": "admin",
+        "role": "management",
+        "type": "wireguard"
+      },
+      "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f": {
+        "address": "10.255.0.0/31",
+        "kind": "link",
+        "listen_port": 51821,
+        "mtu": 1380,
+        "name": "site-b",
+        "peer": {
+          "address": "10.255.0.1",
+          "endpoint": "203.0.113.40:51821",
+          "key": {
+            "mode": "provided",
+            "public_key": "sckuQf8RqKUj8wQ5b3zY+eRVCD0nfD1C6ns80SJSqxM="
+          }
+        },
+        "routes": [
+          "10.60.0.0/24"
+        ],
+        "type": "wireguard"
+      }
+    },
+    "port_forwards": {
+      "6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a": {
+        "entry": "uplink",
+        "external_port": 8080,
+        "name": "esp-web",
+        "protocol": "tcp",
+        "target": {
+          "device": "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+        },
+        "target_port": 80
+      }
+    },
+    "probes": {
+      "5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e": {
+        "name": "probe-iot",
+        "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+      }
+    },
+    "profiles": {
+      "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e60": {
+        "description": "LTE with slow DNS answers",
+        "name": "slow-dns-lte",
+        "parts": {
+          "dns": {
+            "action": "delay",
+            "delay": "800ms"
+          },
+          "impairment": {
+            "jitter": "10ms",
+            "latency": "50ms",
+            "loss": "0.1%"
+          }
+        }
+      },
+      "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9e": {
+        "description": "the broker's name does not resolve, its TLS is untrusted",
+        "name": "cloud-broken",
+        "parts": {
+          "dns": {
+            "action": "nxdomain",
+            "names": [
+              "broker.example.com"
+            ]
+          },
+          "tls": {
+            "case": "untrusted_ca",
+            "ports": [
+              8883
+            ],
+            "sni": [
+              "broker.example.com"
+            ]
+          }
+        }
+      }
+    },
+    "routing": {
+      "asn": 64512,
+      "protocols": {
+        "5f6a7b8c-9d0e-4f1a-8b2c-3d4e5f6a7b8c": {
+          "announce": [
+            {
+              "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+            },
+            {
+              "client": "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+            }
+          ],
+          "bgp": {
+            "hold_time": "9s",
+            "keepalive_time": "3s",
+            "neighbor_asn": 64513
+          },
+          "import": {
+            "allowed_prefixes": [
+              {
+                "max_length": 24,
+                "prefix": "10.60.0.0/16"
+              }
+            ],
+            "max_prefixes": 50
+          },
+          "link": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f",
+          "name": "bgp-site-b",
+          "type": "bgp"
+        }
+      }
+    },
+    "scenarios": {
+      "3d4e5f6a-7b8c-4d9e-8f1a-2b3c4d5e6f71": {
+        "description": "esp32-42 slows down for five seconds",
+        "name": "lab-outage",
+        "preconditions": {
+          "skip": [
+            "target_online"
+          ]
+        },
+        "steps": [
+          {
+            "at": "0s",
+            "fault": {
+              "latency": "200ms"
+            },
+            "id": "slow"
+          },
+          {
+            "at": "5s",
+            "id": "restore",
+            "restore": true
+          }
+        ],
+        "target": {
+          "device": "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a"
+        }
+      },
+      "4e5f6a7b-8c9d-4e0f-9a2b-3c4d5e6f7a82": {
+        "checks": [
+          {
+            "dns_query_seen": {
+              "name": "broker.example.com"
+            },
+            "name": "asks-dns",
+            "window": {
+              "from": "slow-dns",
+              "within": "8s"
+            }
+          },
+          {
+            "name": "rejects-expired",
+            "tls_rejected": {
+              "ports": [
+                443
+              ],
+              "protocol": "tcp"
+            },
+            "window": {
+              "from": "expired",
+              "until": "restore"
+            }
+          }
+        ],
+        "description": "bench-pc loses its cloud step by step",
+        "name": "cloud-trouble",
+        "steps": [
+          {
+            "at": "0s",
+            "dns": {
+              "action": "delay",
+              "delay": "2s",
+              "names": [
+                "*.example.com"
+              ]
+            },
+            "id": "slow-dns"
+          },
+          {
+            "at": "1s",
+            "id": "expired",
+            "tls": {
+              "case": "expired",
+              "ports": [
+                443
+              ]
+            }
+          },
+          {
+            "at": "2s",
+            "dhcp": {
+              "action": "short_lease",
+              "lease_time": "60s"
+            },
+            "id": "short-lease"
+          },
+          {
+            "at": "3s",
+            "id": "broken",
+            "profile": "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9e"
+          },
+          {
+            "at": "10s",
+            "id": "restore",
+            "restore": true
+          }
+        ],
+        "target": {
+          "device": "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d"
+        }
+      }
+    },
+    "schema_version": 1,
+    "settings": {
+      "class_limit_per_interface": 1000,
+      "commit_confirm_timeout": "60s"
+    },
+    "uplink": {
+      "gateway": "203.0.113.10",
+      "interface": {
+        "name": "wan0"
+      }
+    }
+  }
+}

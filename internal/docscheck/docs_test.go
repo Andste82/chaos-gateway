@@ -273,20 +273,101 @@ func TestTheReleaseNotesNameWhatIsUnvalidatedOnARM64(t *testing.T) {
 // image.yml publishes the file as the text of the release, which is shown on a page of the site where a link relative to
 // the file leads nowhere: the links are addresses of the files at the tag that is released.
 func TestTheLinksOfTheReleaseNotesAreAddressesAtTheirTag(t *testing.T) {
-	targets, err := docscheck.LinkTargets(path("docs/release-notes/v1.0.0.md"))
-	if err != nil {
-		t.Fatal(err)
+	notes, err := filepath.Glob(path("docs/release-notes/v*.md"))
+	if err != nil || len(notes) < 2 {
+		t.Fatalf("release notes %v: %v", notes, err)
 	}
-	if len(targets) < 6 {
-		t.Fatalf("the release notes have %d links, expected at least 6", len(targets))
+	for _, file := range notes {
+		tag := strings.TrimSuffix(filepath.Base(file), ".md")
+		targets, err := docscheck.LinkTargets(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(targets) < 4 {
+			t.Fatalf("the release notes of %s have %d links, expected at least 4", tag, len(targets))
+		}
+		for _, target := range targets {
+			if strings.HasPrefix(target, "https://") && !strings.HasPrefix(target, docscheck.RepoBlob) {
+				continue
+			}
+			if !strings.HasPrefix(target, docscheck.RepoBlob+tag+"/docs/") {
+				t.Errorf("the link %q in the release notes of %s is not an address of a document at the tag %s", target, tag, tag)
+			}
+		}
 	}
-	for _, target := range targets {
-		if strings.HasPrefix(target, "https://") && !strings.HasPrefix(target, docscheck.RepoBlob) {
-			continue
+}
+
+// The release notes of 1.1.0 say what the upgrade from 1.0.0 does (issue #179, plan D41): the migration with its backups, that the
+// configuration's own version stays, how to go back and what is lost then (the WireGuard keys 1.1.0 pruned, the tag latest that
+// names 1.1.0), that the way back 1.0.0's update.sh prints after exit 5
+// no longer works, and what an existing configuration does differently (the differences the upgrade test lists). Deleting one of
+// these sentences must fail a test.
+func TestTheReleaseNotesOf110SayWhatTheUpgradeFrom100DoesAndHowToGoBack(t *testing.T) {
+	notes := read(t, "docs/release-notes/v1.1.0.md")
+	for _, re := range []string{
+		`schema\s+version\s+2`, "`<file>\\.bak-v1`", "own\\s+`schema_version`\\s+stays\\s+1",
+		`refuses\s+\(exit\s+4,\s+"schema\s+version\s+2"\)`, "chaosgw\\s+schema-restore", `--version\s+1\.0\.0\s+--no-wait`,
+		`as\s+they\s+were\s+when\s+1\.1\.0\s+first\s+started`, `ids\s+are\s+not\s+used\s+again`,
+		`exit\s+5.{0,400}does\s+not\s+work\s+once\s+1\.1\.0\s+has\s+migrated`,
+		`WireGuard\s+keys,\s+except\s+those\s+1\.1\.0\s+deleted`, "ran\\s+`latest`,\\s+the\\s+update\\s+moved\\s+that\\s+tag",
+		`DHCP\s+option\s+42`, `hostname\s+destination`, "`time-\\*`", `DHCP\s+option\s+15`, "`DNS\\s+=`\\s+line",
+	} {
+		if !regexp.MustCompile(`(?s)` + re).MatchString(notes) {
+			t.Errorf("the release notes of 1.1.0 do not say what %q matches", re)
 		}
-		if !strings.HasPrefix(target, docscheck.RepoBlob+"v1.0.0/docs/") {
-			t.Errorf("the link %q in the release notes is not an address of a document at the tag v1.0.0", target)
+	}
+}
+
+// The release is tagged on the commit of the candidate that was tested, and deploy/release-check.sh refuses a release (not a
+// candidate) whose commit has no record of its stored schemas (issue #179). The release checklist must not let a candidate go
+// without the record and then tag the release on it: it says that the candidate's commit already has what the release needs.
+func TestTheReleaseChecklistPutsWhatTheReleaseNeedsIntoTheCommitOfTheCandidate(t *testing.T) {
+	release := read(t, "docs/release.md")
+	check := read(t, "deploy/release-check.sh")
+	if !strings.Contains(check, "stored-schemas") {
+		t.Fatal("deploy/release-check.sh no longer checks the record of the stored schemas: this test has nothing to hold the checklist to")
+	}
+	if !strings.Contains(release, `^{commit}`) {
+		t.Fatal("docs/release.md no longer tags the release on the commit of its candidate: this test has nothing to check")
+	}
+	if regexp.MustCompile(`(?i)a\s+release\s+candidate\s+needs\s+none`).MatchString(release) {
+		t.Error("docs/release.md says a candidate needs no record of the stored schemas, but the release is tagged on the candidate's commit")
+	}
+	for _, re := range []string{
+		`(?s)\*\*The\s+candidate's\s+commit\s+becomes\s+the\s+release\.\*\*`,
+		`(?s)commit\s+of\s+a\s+candidate\s+that\s+is\s+meant\s+to\s+become\s+the\s+release\s+already\s+has.{0,80}release\s+notes.{0,80}record\s+of\s+the\s+stored\s+schemas.{0,80}release\s+data`,
+		// the test of the stored schemas takes the newest record for a published release, tag or not: a fix after the record
+		// needs the record again, not a higher store schema version
+		`(?s)\*\*A\s+fix\s+after\s+the\s+record\*\*.{0,600}needs\s+the\s+record\s+again.{0,600}record\s+again\s+instead`,
+	} {
+		if !regexp.MustCompile(re).MatchString(release) {
+			t.Errorf("docs/release.md does not say what %q matches", re)
 		}
+	}
+}
+
+// The upgrade job of the nightly workflow builds the image from the ref it is started on (issue #179), and the release is tagged
+// on the candidate's commit: a manual run the documents give for a release must start on the candidate's tag, not on main, which
+// may have moved past it.
+func TestTheManualUpgradeRunOfTheDocumentsStartsOnTheCandidate(t *testing.T) {
+	run := regexp.MustCompile(`gh workflow run nightly\.yml[^\n` + "`" + `]*previous_release=[^\n` + "`" + `]*`)
+	candidate := regexp.MustCompile(`--ref v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+ `)
+	found := 0
+	for _, doc := range []string{"docs/release.md", "docs/development.md", ".github/workflows/nightly.yml"} {
+		// a command may be broken over two lines of a paragraph
+		text := strings.Join(strings.Fields(read(t, doc)), " ")
+		for _, cmd := range run.FindAllString(text, -1) {
+			found++
+			if !candidate.MatchString(cmd) {
+				t.Errorf("%s: %q does not start on a candidate's tag (--ref vX.Y.Z-rc.N)", doc, cmd)
+			}
+		}
+	}
+	if !strings.Contains(read(t, "docs/release.md"), "previous_release=") {
+		t.Fatal("docs/release.md no longer gives the manual run of the upgrade job: this test has nothing to check")
+	}
+	if found < 3 {
+		t.Errorf("found %d manual runs of the upgrade job in docs/release.md, docs/development.md and nightly.yml, want one in each", found)
 	}
 }
 
@@ -303,7 +384,7 @@ func TestTheHostCommandsOfTheDocumentsNameThingsThatExist(t *testing.T) {
 	if len(updateOptions) < 6 {
 		t.Fatalf("found the options %v in deploy/update.sh: the pattern no longer matches the script", updateOptions)
 	}
-	sub := regexp.MustCompile(`chaosgw (admin reset-password|teardown|schema-check)`)
+	sub := regexp.MustCompile(`chaosgw (admin reset-password|teardown|schema-check|schema-restore)`)
 	option := regexp.MustCompile(`\s(--[a-z-]+)`)
 	seen, updates := 0, 0
 	for _, doc := range docscheck.Documents {
@@ -381,7 +462,7 @@ func TestTheOptionsTheDocumentsGiveInstallAndUninstallExist(t *testing.T) {
 	}
 	option := regexp.MustCompile("(?:^|[\\s`(])(--[a-z][a-z-]*)")
 	seen := map[string]int{}
-	for _, doc := range []string{"README.md", "docs/install.md", "docs/release.md", "docs/recovery.md", "docs/troubleshooting.md", "docs/user-guide.md", "docs/release-notes/v1.0.0.md"} {
+	for _, doc := range []string{"README.md", "docs/install.md", "docs/release.md", "docs/recovery.md", "docs/troubleshooting.md", "docs/user-guide.md", "docs/release-notes/v1.0.0.md", "docs/release-notes/v1.1.0.md"} {
 		for n, line := range strings.Split(read(t, doc), "\n") {
 			for _, s := range scripts {
 				idx := s.pattern.FindStringIndex(line)

@@ -7215,8 +7215,11 @@ type Revision struct {
 	// LastKnownGood The last revision that was applied, verified and (if it needed it) confirmed. It is
 	// the one applied after a failed start, and a revision that was never confirmed never
 	// becomes it.
-	LastKnownGood *bool          `json:"last_known_good,omitempty"`
-	Message       *string        `json:"message,omitempty"`
+	LastKnownGood *bool   `json:"last_known_good,omitempty"`
+	Message       *string `json:"message,omitempty"`
+
+	// SchemaVersion The schema version of the revision's configuration (Configuration.schema_version). The
+	// gateway stores revisions in files of a version of their own, which the API does not show.
 	SchemaVersion int            `json:"schema_version"`
 	Status        RevisionStatus `json:"status"`
 }
@@ -7249,8 +7252,11 @@ type RevisionWithConfiguration struct {
 	// LastKnownGood The last revision that was applied, verified and (if it needed it) confirmed. It is
 	// the one applied after a failed start, and a revision that was never confirmed never
 	// becomes it.
-	LastKnownGood *bool          `json:"last_known_good,omitempty"`
-	Message       *string        `json:"message,omitempty"`
+	LastKnownGood *bool   `json:"last_known_good,omitempty"`
+	Message       *string `json:"message,omitempty"`
+
+	// SchemaVersion The schema version of the revision's configuration (Configuration.schema_version). The
+	// gateway stores revisions in files of a version of their own, which the API does not show.
 	SchemaVersion int            `json:"schema_version"`
 	Status        RevisionStatus `json:"status"`
 }

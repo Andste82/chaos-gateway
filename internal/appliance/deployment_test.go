@@ -669,7 +669,8 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 	{
 		before := containerID("exec")
 		must("sudo cp /var/lib/chaosgw/state/config.json /opt/chaosgw/config.json.bak")
-		must("sudo sed -i 's/\"schema_version\": 1/\"schema_version\": 7/' /var/lib/chaosgw/state/config.json")
+		// the pointer's own version, whatever this build writes (config.json has no other schema_version)
+		must("sudo sed -i 's/\"schema_version\": [0-9]*/\"schema_version\": 7/' /var/lib/chaosgw/state/config.json")
 		r := update("--version next2")
 		must("sudo cp /opt/chaosgw/config.json.bak /var/lib/chaosgw/state/config.json")
 		if r.Exit != 4 || !strings.Contains(r.Stdout, "schema version 7") || !strings.Contains(r.Stdout, "not updating") {
@@ -869,6 +870,8 @@ type device struct {
 	ns     string
 	script string
 	out    string
+	// hostname is sent with the request (option 12) when it is set
+	hostname string
 }
 
 func newDevice(t *testing.T, ctx context.Context, h appliance.Host, names appliance.Names, dir string) *device {
@@ -897,7 +900,11 @@ func (d *device) get() (ip, router, dns string) {
 	var last string
 	for i := 0; i < 6; i++ {
 		_, _ = d.client("ip", "addr", "flush", "dev", "eth0")
-		out, err := d.h.Run(d.ctx, appliance.Cmd{"env", "LEASE_OUT=" + d.out, "ip", "netns", "exec", d.ns, "udhcpc", "-i", "eth0", "-n", "-q", "-t", "5", "-T", "2", "-s", d.script})
+		cmd := appliance.Cmd{"env", "LEASE_OUT=" + d.out, "ip", "netns", "exec", d.ns, "udhcpc", "-i", "eth0", "-n", "-q", "-t", "5", "-T", "2", "-s", d.script}
+		if d.hostname != "" {
+			cmd = append(cmd, "-x", "hostname:"+d.hostname)
+		}
+		out, err := d.h.Run(d.ctx, cmd)
 		last = out
 		if raw, rerr := os.ReadFile(d.out); err == nil && rerr == nil {
 			if f := strings.Fields(string(raw)); len(f) == 3 {

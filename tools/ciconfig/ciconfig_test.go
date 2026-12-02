@@ -6,8 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/Andste82/chaos-gateway/internal/appliance"
 )
 
 func read(t *testing.T, rel ...string) string {
@@ -270,7 +276,7 @@ func TestTheCIRunsTheExamplesOfTheDocumentation(t *testing.T) {
 	if src := read(t, "internal", "api", "docs_test.go"); !strings.Contains(src, "func TestTheDocumentationExamplesRunAgainstTheGateway(") {
 		t.Error("internal/api/docs_test.go has no TestTheDocumentationExamplesRunAgainstTheGateway")
 	}
-	for _, doc := range []string{"user-guide.md", "api-guide.md", "cookbook.md", "troubleshooting.md", "recovery.md", "release-notes/v1.0.0.md"} {
+	for _, doc := range []string{"user-guide.md", "api-guide.md", "cookbook.md", "troubleshooting.md", "recovery.md", "release-notes/v1.0.0.md", "release-notes/v1.1.0.md"} {
 		if _, err := os.Stat(filepath.Join("..", "..", "docs", filepath.FromSlash(doc))); err != nil {
 			t.Errorf("docs/%s: %v", doc, err)
 		}
@@ -278,5 +284,173 @@ func TestTheCIRunsTheExamplesOfTheDocumentation(t *testing.T) {
 	// the release workflow publishes the release notes of the tag instead of generated ones
 	if img := read(t, ".github", "workflows", "image.yml"); !strings.Contains(img, "docs/release-notes/") {
 		t.Error("image.yml does not use docs/release-notes/<tag>.md as the notes of the release")
+	}
+}
+
+// The nightly job release-data runs the downgrade check of the newest release data with the release's own code (issue #179): it
+// needs the tags, so the checkout fetches the whole history, and a run that did not check fails.
+func TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags(t *testing.T) {
+	nightly := read(t, ".github", "workflows", "nightly.yml")
+	i := strings.Index(nightly, "\n  release-data:\n")
+	if i < 0 {
+		t.Fatal("nightly.yml has no job release-data")
+	}
+	job := nightly[i+1:]
+	if j := strings.Index(job[1:], "\n  # "); j >= 0 {
+		job = job[:j+1]
+	}
+	for _, want := range []string{"fetch-depth: 0", "actions/setup-go", "tools/releasedata/check-downgrade.sh \"$tag\"", "internal/api/testdata/releases", "sort -V | tail -n 1"} {
+		if !strings.Contains(job, want) {
+			t.Errorf("the job release-data lacks %q:\n%s", want, job)
+		}
+	}
+	if strings.Contains(job, "continue-on-error") || strings.Contains(job, "|| true") {
+		t.Errorf("the job release-data does not fail when the check fails:\n%s", job)
+	}
+	script := read(t, "tools", "releasedata", "check-downgrade.sh")
+	for _, want := range []string{"TestTheDataOfTheLastReleaseGoesBackToItAfterAnUpgrade", "TestTheMigratedStoreIsRefusedByThisRelease", "TestReopenTheReleaseDataAfterADowngrade", "--- PASS: "} {
+		if !strings.Contains(script, want) {
+			t.Errorf("check-downgrade.sh does not run or check %s", want)
+		}
+	}
+}
+
+// nightlyJob returns the text of a job of nightly.yml (up to the comment of the next job) and its steps.
+func nightlyJob(t *testing.T, name string) (string, []workflowStep) {
+	t.Helper()
+	nightly := read(t, ".github", "workflows", "nightly.yml")
+	i := strings.Index(nightly, "\n  "+name+":\n")
+	if i < 0 {
+		t.Fatalf("nightly.yml has no job %s", name)
+	}
+	job := nightly[i+1:]
+	if j := strings.Index(job[1:], "\n  # "); j >= 0 {
+		job = job[:j+1]
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []workflowStep `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(nightly), &wf); err != nil {
+		t.Fatal(err)
+	}
+	return job, wf.Jobs[name].Steps
+}
+
+type workflowStep struct {
+	ID   string            `yaml:"id"`
+	Name string            `yaml:"name"`
+	Uses string            `yaml:"uses"`
+	If   string            `yaml:"if"`
+	Run  string            `yaml:"run"`
+	Env  map[string]string `yaml:"env"`
+}
+
+// `go test -timeout` of the level 2 upgrade test fits what it runs: the test runs the Ubuntu releases one after the other, each
+// with up to appliance.UpgradeTestTimeout. `make test-appliance-upgrade` runs all of them (the test's default), a job of the
+// nightly matrix one; a shorter timeout panics in the middle of a correct run and reports a test timeout.
+func TestTheTimeoutsOfTheUpgradeTestFitTheUbuntuReleasesItRuns(t *testing.T) {
+	timeout := func(where, text string) time.Duration {
+		t.Helper()
+		m := regexp.MustCompile(`-timeout ([0-9]+)m -v -run '\^TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts\$\$?'`).FindStringSubmatch(text)
+		if m == nil {
+			t.Fatalf("%s runs no TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts with a -timeout in minutes", where)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return time.Duration(n) * time.Minute
+	}
+	_, target, ok := strings.Cut(read(t, "Makefile"), "\ntest-appliance-upgrade:")
+	if !ok {
+		t.Fatal("the Makefile has no target test-appliance-upgrade")
+	}
+	target, _, _ = strings.Cut(target, "\n\n")
+	all := time.Duration(len(appliance.Releases)) * appliance.UpgradeTestTimeout
+	if got := timeout("make test-appliance-upgrade", target); got < all+5*time.Minute {
+		t.Errorf("make test-appliance-upgrade runs %d Ubuntu releases of up to %v each with -timeout %v", len(appliance.Releases), appliance.UpgradeTestTimeout, got)
+	}
+	job, _ := nightlyJob(t, "upgrade")
+	if got := timeout("the nightly job upgrade", job); got < appliance.UpgradeTestTimeout+5*time.Minute {
+		t.Errorf("the nightly job upgrade runs one Ubuntu release of up to %v with -timeout %v", appliance.UpgradeTestTimeout, got)
+	}
+}
+
+// The nightly job upgrade runs the level 2 update from the previous published release (issue #179) with the image of the run, and a
+// run that skipped or did not run the test fails: the test skips without its variables and leaves `go test` green.
+func TestTheNightlyUpgradeJobRunsTheUpgradeTestAndFailsUnlessItPassed(t *testing.T) {
+	job, steps := nightlyJob(t, "upgrade")
+	for _, want := range []string{
+		"timeout-minutes: 130", "fail-fast: false", "release: ['24.04', '26.04']", "udhcpc", "test -w /dev/kvm",
+		"docker build -f deploy/Dockerfile -t chaos-gateway:appliance .", "set -o pipefail",
+		"-run '^TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts$' ./internal/appliance",
+		`grep -q -- "--- PASS: TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts "`, "::error title=Level 2 test did not pass::",
+		"actions/upload-artifact",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("the job upgrade lacks %q", want)
+		}
+	}
+	if strings.Contains(job, "continue-on-error") || strings.Contains(job, "|| true") {
+		t.Errorf("the job upgrade does not fail when the test fails:\n%s", job)
+	}
+	// the test gets the release the first step named, the image the job built and the release of the matrix
+	var test *workflowStep
+	for i := range steps {
+		if strings.Contains(steps[i].Run, "TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts") {
+			test = &steps[i]
+		}
+	}
+	if test == nil {
+		t.Fatal("no step of the job upgrade runs the upgrade test")
+	}
+	for name, want := range map[string]string{
+		"CHAOSGW_APPLIANCE_PREVIOUS_VERSION": "${{ steps.previous.outputs.version }}",
+		"CHAOSGW_APPLIANCE_IMAGE_TAR":        "${{ runner.temp }}/image.tar.gz",
+		"CHAOSGW_APPLIANCE_RELEASES":         "${{ matrix.release }}",
+	} {
+		if test.Env[name] != want {
+			t.Errorf("the step of the upgrade test sets %s to %q, want %q", name, test.Env[name], want)
+		}
+	}
+	// the names the job uses are the test's
+	src := read(t, "internal", "appliance", "upgrade_test.go")
+	for _, want := range []string{"//go:build appliance", "func TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts(t *testing.T)", `os.Getenv("CHAOSGW_APPLIANCE_PREVIOUS_VERSION")`, `env("CHAOSGW_APPLIANCE_IMAGE_TAG", "chaos-gateway:appliance")`} {
+		if !strings.Contains(src, want) {
+			t.Errorf("internal/appliance/upgrade_test.go lacks %q", want)
+		}
+	}
+}
+
+// The job upgrade costs two KVM runners for about 100 minutes each, so it runs only when a release is named (the input
+// previous_release or the repository variable CHAOSGW_PREVIOUS_RELEASE); without one its first step says so with a notice and ends,
+// before the checkout and the image build, and every later step is skipped. The notice branch is the only way the job ends green
+// without the test.
+func TestTheNightlyUpgradeJobSkipsWithANoticeWhenNoPreviousReleaseIsNamed(t *testing.T) {
+	job, steps := nightlyJob(t, "upgrade")
+	nightly := read(t, ".github", "workflows", "nightly.yml")
+	if !regexp.MustCompile(`(?m)^      previous_release:\n        description: .*CHAOSGW_PREVIOUS_RELEASE`).MatchString(nightly) {
+		t.Error("nightly.yml has no input previous_release of workflow_dispatch that names the variable CHAOSGW_PREVIOUS_RELEASE")
+	}
+	if len(steps) < 5 {
+		t.Fatalf("the job upgrade has %d steps", len(steps))
+	}
+	first := steps[0]
+	if first.ID != "previous" || first.Env["PREVIOUS"] != "${{ inputs.previous_release || vars.CHAOSGW_PREVIOUS_RELEASE }}" {
+		t.Errorf("the first step of the job upgrade does not name the previous release from the input or the variable: %+v", first)
+	}
+	notice := regexp.MustCompile(`(?s)if \[ -z "\$PREVIOUS" \]; then\s+echo "::notice title=No previous release::[^"]*did not run"\s+echo "version=" >> "\$GITHUB_OUTPUT"\s+exit 0\s+fi`)
+	if !notice.MatchString(first.Run) {
+		t.Errorf("the first step has no notice branch that ends it without a release:\n%s", first.Run)
+	}
+	if !strings.Contains(first.Run, `echo "version=$PREVIOUS" >> "$GITHUB_OUTPUT"`) || !strings.Contains(first.Run, "is not a version") {
+		t.Errorf("the first step does not check the release and hand it on:\n%s", first.Run)
+	}
+	if n := strings.Count(job, "exit 0"); n != 1 {
+		t.Errorf("the job upgrade has %d `exit 0`, want only the one of the notice branch", n)
+	}
+	for i, s := range steps[1:] {
+		if !strings.Contains(s.If, "steps.previous.outputs.version != ''") {
+			t.Errorf("step %d of the job upgrade (%s%s) runs without a previous release: if %q", i+2, s.Name, s.Uses, s.If)
+		}
 	}
 }

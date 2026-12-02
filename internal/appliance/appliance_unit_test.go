@@ -443,6 +443,78 @@ func TestTheTwoPortPlanHasNoManagementBridge(t *testing.T) {
 	}
 }
 
+// The second client of the upgrade test (issue #179) is a device on the test network's bridge with a MAC of its own and no address
+// and no route, which it gets from its lease; a topology without it has no such namespace.
+func TestTheSecondClientIsADeviceOnTheTestNetworkWithoutAnAddress(t *testing.T) {
+	top := Topology{Prefix: "ap3", SecondClient: true}
+	if err := top.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	p := top.Plan()
+	setup := cmdStrings(p.Setup)
+	all := strings.Join(setup, "\n")
+	for _, want := range []string{
+		"ip netns add ap3-client2", "ip link add ap3-vd type veth peer name ap3-vd1", "ip link set ap3-vd1 netns ap3-client2",
+		"ip -n ap3-client2 link set eth0 address " + Client2MAC, "ip -n ap3-client2 link set eth0 up", "ip link set ap3-vd master ap3-lan",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the setup lacks %q:\n%s", want, all)
+		}
+	}
+	for _, c := range setup {
+		if strings.HasPrefix(c, "ip -n ap3-client2 addr add") || strings.HasPrefix(c, "ip -n ap3-client2 route add") {
+			t.Errorf("the second client gets an address or a route from the setup: %s", c)
+		}
+	}
+	if Client2MAC == ClientMAC {
+		t.Error("the two clients have the same MAC")
+	}
+	down := strings.Join(cmdStrings(p.Teardown), "\n")
+	for _, want := range []string{"ip netns del ap3-client2", "ip link del ap3-vd"} {
+		if !strings.Contains(down, want) {
+			t.Errorf("the teardown lacks %q", want)
+		}
+	}
+	if without := strings.Join(cmdStrings(Topology{Prefix: "ap3"}.Plan().Setup), "\n"); strings.Contains(without, "client2") {
+		t.Errorf("a topology without the second client makes it:\n%s", without)
+	}
+}
+
+// The upgrade test compares the leases in Kea's lease files before and after an update (issue #179): the lease of an address is
+// its last line across the files in the order Kea loads them, a renewal is a later line with a later expiry, the files the cleanup
+// leaves start with their own header, and a column Kea adds later (pool_id) moves nothing.
+func TestTheLeaseOfAnAddressIsItsLastLineInKeasLeaseFiles(t *testing.T) {
+	text := `address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context
+10.10.0.100,02:00:00:00:10:10,,3600,1700003600,1,0,0,dev-a,0,
+10.10.0.101,02:00:00:00:10:11,,3600,1700003700,1,0,0,dev-b,0,
+address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context,pool_id
+10.10.0.100,02:00:00:00:10:10,,3600,1700005400,1,0,0,dev-a,0,,0
+`
+	leases, err := ParseKeaLeases(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := leases["10.10.0.100"], (KeaLease{Address: "10.10.0.100", HWAddr: "02:00:00:00:10:10", Hostname: "dev-a", ValidLifetime: 3600, Expire: 1700005400}); got != want {
+		t.Errorf("the renewed lease is %+v, want %+v", got, want)
+	}
+	if got := leases["10.10.0.101"]; got.HWAddr != "02:00:00:00:10:11" || got.Expire != 1700003700 || got.Hostname != "dev-b" {
+		t.Errorf("the lease that was not renewed is %+v", got)
+	}
+	if len(leases) != 2 {
+		t.Errorf("%d leases: %v", len(leases), leases)
+	}
+	for name, bad := range map[string]string{
+		"a lease before the header":      "10.10.0.100,02:00:00:00:10:10,,3600,1700003600,1,0,0,dev-a,0,\n",
+		"a header without the expiry":    "address,hwaddr,valid_lifetime,hostname\n",
+		"a line shorter than its header": "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context\n10.10.0.100,02:00:00:00:10:10\n",
+		"an expiry that is not a number": "address,hwaddr,client_id,valid_lifetime,expire,subnet_id,fqdn_fwd,fqdn_rev,hostname,state,user_context\n10.10.0.100,02:00:00:00:10:10,,3600,soon,1,0,0,dev-a,0,\n",
+	} {
+		if _, err := ParseKeaLeases(bad); err == nil {
+			t.Errorf("%s is accepted", name)
+		}
+	}
+}
+
 func TestNamesStayWithinTheKernelLimit(t *testing.T) {
 	if err := (Topology{Prefix: "a-very-long-prefix"}).Validate(); err == nil {
 		t.Error("a name longer than 15 characters is accepted")
@@ -489,5 +561,98 @@ func TestTheBudgetOfAnEmulatedRunCoversItsBootAndFitsTheWeeklyJob(t *testing.T) 
 	}
 	if b := SmokeBudget("arm64"); b >= 320*time.Minute {
 		t.Errorf("the arm64 budget %v does not fit the 320 minutes of the weekly job", b)
+	}
+}
+
+// The level 2 upgrade test takes the store schema versions from the files of the previous release and from the build: an update
+// from an older version migrates, one between releases of one version does not (after 1.1.0 is the previous release and the next
+// release keeps version 2, the test must still run), and files of mixed or newer versions stop it.
+func TestPreviousStoreVersionDecidesWhetherTheUpdateMigrates(t *testing.T) {
+	files := func(v int) map[string]int {
+		return map[string]int{"config.json": v, "revisions/000001.json": v, "revisions/000001.status.json": v}
+	}
+	for _, c := range []struct {
+		files            map[string]int
+		current, version int
+		migrates         bool
+	}{
+		{files(1), 2, 1, true},
+		{files(2), 2, 2, false},
+		{files(2), 3, 2, true},
+		{files(1), 3, 1, true},
+	} {
+		v, m, err := PreviousStoreVersion(c.files, c.current)
+		if err != nil || v != c.version || m != c.migrates {
+			t.Errorf("%v with the build's %d: %d %v %v, want %d %v", c.files, c.current, v, m, err, c.version, c.migrates)
+		}
+	}
+	mixed := files(1)
+	mixed["revisions/000002.json"] = 2
+	for name, c := range map[string]struct {
+		files   map[string]int
+		current int
+	}{
+		"mixed": {mixed, 2}, "newer": {files(3), 2}, "none": {map[string]int{}, 2}, "no version": {files(0), 2},
+	} {
+		if _, _, err := PreviousStoreVersion(c.files, c.current); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+}
+
+// The level 2 upgrade test checks the leases of its devices until its end, and they never renew them: the lease time of its lab
+// outlasts the test, also an emulated run that takes twice as long, so that Kea does not reclaim a lease before the last check.
+func TestTheLeasesOfTheUpgradeTestOutlastTheTest(t *testing.T) {
+	if UpgradeTestLeaseTime < 2*UpgradeTestTimeout || UpgradeTestLeaseTime%time.Hour != 0 {
+		t.Errorf("the upgrade test's leases last %v, the test up to %v: a lease must outlast the test (and be whole hours, as the lab writes it)", UpgradeTestLeaseTime, UpgradeTestTimeout)
+	}
+}
+
+// The level 2 upgrade test installs the previous release on one Ubuntu release as the README and the installation guide give it,
+// without --version (the tag latest, which most installations run and whose update takes another branch of update.sh), and on the
+// others pinned; latest only when it is the previous release, else that run would install another one.
+func TestTheUpgradeTestInstallsThePreviousReleaseAsLatestOnOneUbuntuReleaseAndPinnedOnTheOthers(t *testing.T) {
+	if _, ok := Releases[UpgradeLatestOn]; !ok {
+		t.Fatalf("UpgradeLatestOn %q is no release of the tests", UpgradeLatestOn)
+	}
+	pinnedOn := 0
+	for name := range Releases {
+		u := UpgradeInstallFor(name, "1.0.0", "v1.0.0")
+		if name == UpgradeLatestOn {
+			if !u.Latest || u.Tag != "latest" || u.Image() != ReleaseImage+":latest" || u.UpdateTag() != "latest" || u.UpdateArgs() != "--no-pull" || u.Note != "" {
+				t.Errorf("%s: %+v, want the tag latest updated by a plain update.sh", name, u)
+			}
+			if u.Command != ReleaseInstallCommand("") || strings.Contains(u.Command, "--version") {
+				t.Errorf("%s installs with %q, want the documented command without --version", name, u.Command)
+			}
+			continue
+		}
+		pinnedOn++
+		if u.Latest || u.Tag != "1.0.0" || u.Image() != ReleaseImage+":1.0.0" || u.UpdateTag() != UnderTest || u.UpdateArgs() != "--no-pull --version "+UnderTest || u.Note != "" {
+			t.Errorf("%s: %+v, want pinned to 1.0.0", name, u)
+		}
+		if u.Command != ReleaseInstallCommand("1.0.0") || !strings.Contains(u.Command, "/releases/download/v1.0.0/install.sh") || !strings.Contains(u.Command, "--version 1.0.0 ") {
+			t.Errorf("%s installs with %q", name, u.Command)
+		}
+	}
+	if pinnedOn == 0 {
+		t.Error("no Ubuntu release of the tests installs the previous release pinned")
+	}
+	// latest is not the previous release (an update from an older release, a candidate, the newest release unknown): pinned, and why
+	for _, c := range []struct{ previous, newest string }{{"1.0.0", "v1.1.0"}, {"1.1.0-rc.1", "v1.0.0"}, {"1.0.0", ""}} {
+		u := UpgradeInstallFor(UpgradeLatestOn, c.previous, c.newest)
+		if u.Latest || u.Tag != c.previous || u.Command != ReleaseInstallCommand(c.previous) || !strings.Contains(u.Note, "not v"+c.previous) {
+			t.Errorf("previous %s, newest %q: %+v, want pinned with a note", c.previous, c.newest, u)
+		}
+	}
+	// the command of latest is the one the README and the installation guide give
+	for _, doc := range []string{"README.md", "docs/install.md"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(doc)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := ReleaseInstallCommand(""); !strings.Contains(string(raw), want) {
+			t.Errorf("%s does not give the installation %q of the upgrade test", doc, want)
+		}
 	}
 }

@@ -138,6 +138,13 @@ type options struct {
 	// apiClock is the API server's clock (nil: the real one), for a test whose result must not depend on
 	// how fast the machine runs, e.g. a cache with a lifetime
 	apiClock clock.Clock
+	// kernel, when set, prepares the simulated kernel before the engine starts and applies the active revision: a
+	// reopened root whose revision needs the service namespace (the release data, issue #179) has it from the start,
+	// as a gateway whose holder container is up before the API
+	kernel func(*kernelsim.Kernel)
+	// auditClock is the audit log's clock (nil: the real one). The log drops its entries after a year of it; a test that
+	// opens an audit log written long ago (the release data, issue #179) sets it to the time the log was written.
+	auditClock clock.Clock
 	// hostClock says whether the host clock is synchronized, for the health of the NTP server (nil: synchronized; the
 	// machine that runs the tests is not a reference)
 	hostClock ntpserver.SyncState
@@ -182,6 +189,9 @@ func newGW(t *testing.T, opts ...func(*options)) *gw {
 		k.SetAddr("mgmt0", "192.168.56.1/24")
 		k.SetMainDefault("192.168.56.254", "mgmt0")
 		k.AddDockerChain()
+		if o.kernel != nil {
+			o.kernel(k)
+		}
 		runner = k
 	}
 	root := o.root
@@ -227,7 +237,11 @@ func newGW(t *testing.T, opts ...func(*options)) *gw {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lg, err := audit.Open(filepath.Join(root, "audit"), &clock.Real{})
+	var auditClock clock.Clock = &clock.Real{}
+	if o.auditClock != nil {
+		auditClock = o.auditClock
+	}
+	lg, err := audit.Open(filepath.Join(root, "audit"), auditClock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -683,6 +697,8 @@ type fakeDHCP struct {
 	deleted []fakeDeletion
 	// refuse, when set, is what Test answers for a configuration with this domain option (a server that refuses it)
 	refuse string
+	// applied is the last configuration the engine applied (Apply or Reopen), nil before the first
+	applied *compiler.KeaTarget
 }
 
 type fakeDeletion struct {
@@ -703,10 +719,20 @@ func (f *fakeDHCP) deletions() []fakeDeletion {
 	return append([]fakeDeletion(nil), f.deleted...)
 }
 
-func (f *fakeDHCP) Apply(context.Context, *compiler.KeaTarget) error {
+func (f *fakeDHCP) Apply(_ context.Context, t *compiler.KeaTarget) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.err == nil {
+		f.applied = t
+	}
 	return f.err
+}
+
+// lastApplied is the configuration the DHCP server was given last.
+func (f *fakeDHCP) lastApplied() *compiler.KeaTarget {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.applied
 }
 
 func (f *fakeDHCP) setErr(err error) { f.mu.Lock(); f.err = err; f.mu.Unlock() }

@@ -46,6 +46,7 @@ How to build, test and generate code. Everything runs in the devcontainer
 | `internal/wireguard` | key generation and derivation, provisioning of a configuration's keys, export of client and link configurations (wg-quick `.conf`, QR as PNG/SVG, zip, export once) |
 | `internal/apiserver` | generated Gin server interface (imports the model; the handlers follow in M5) |
 | `tools/testvm` | runs the testbed tests: directly or in a VM |
+| `tools/releasedata` | the release data (#179): the generator and the lab of each release (`<tag>/`, run in a worktree of the tag by `generate.sh`), the manifest and the record of the stored schemas with their check (`main.go`, `storedschemas.go`), the record of a published release (`record-release.sh`), the downgrade check with the release's own code (`check-downgrade.sh`); the data is in `internal/api/testdata/releases/` |
 | `web/` | the web app (M12; scenarios M19; captures M23a; the forms of the DNS, TLS and DHCP kinds M23b; the interception M23c; the diagnostics M24): Vue 3, Vite, Tailwind 4, TanStack Query, Pinia, Reka UI, Vue Router, uPlot; `web/embed.go` embeds its build into `chaosgw` (tag `webui`) |
 | `web/e2e`, `web/e2e-testbed` | Playwright: the screens against a mocked API (the API tokens screen in `tokens.spec.ts`, #169), and the browser flows against the real stack in the testbed (`first-start`, `faults`, `wireguard`, and `tokens.spec.ts` for #169) |
 | `clients/` | generated TypeScript and Python clients (not committed), and `clients/examples`: the example suites for pytest and Jest and a scenario file (M18) |
@@ -929,6 +930,11 @@ two ports:    the management network lives behind the uplink interface; there is
   (log, `config.json`, the status of revision 2, traffic); with a dummy for revision 1 too there is nothing to fall back to and the API container runs in safe mode (log, a fresh SSH connection works, the client
   reaches nothing), and after the dummy is gone and the container restarts the network works; last the executor is killed (`docker update --restart=no`, `docker kill`), the bridge stays, and
   `docker compose -f compose.teardown.yaml run --rm teardown` and then `--purge` remove what it left.
+- **The update from the previous release (#179, `upgrade_test.go`).** A published release installed from GitHub and ghcr.io, set up with
+  two devices that hold pool leases (the second client namespace of `Topology.SecondClient`), updated to the image under test with the
+  `update.sh` that release installed; then a field the release does not know, the downgrade refused, and the way back with
+  `chaosgw schema-restore`. It runs only with `CHAOSGW_APPLIANCE_PREVIOUS_VERSION` (the nightly job `upgrade`); the course is in
+  "Upgrades and schema versions (#179)".
 - **Running it.** It needs root (taps, bridges, namespaces; the harness uses `sudo -n`), QEMU, `/dev/kvm`
   (without it the tests skip; `CHAOSGW_APPLIANCE_ALLOW_TCG=1` runs them emulated and very slowly) and
   the image as `docker save | gzip` in `CHAOSGW_APPLIANCE_IMAGE_TAR`. The nightly workflow's job
@@ -936,7 +942,7 @@ two ports:    the management network lives behind the uplink interface; there is
   with `gh workflow run nightly.yml --ref <branch>`. `make test-appliance` is the same on a machine
   that has the prerequisites. The development VPS has no KVM: everything that needs none is unit-tested
   there (image verification, the cloud-init documents, the QEMU arguments, the topology plan, the
-  configuration the test applies with its forwards, the echo helper).
+  configuration the test applies with its forwards, the echo helper, the reading of Kea's lease files).
 - **Host setup.** `deploy/host-setup.sh` is shipped in the image
   (`/usr/local/share/chaosgw/host-setup.sh`): it installs Docker and the compose plugin when missing
   (Ubuntu's packages), writes `/etc/modules-load.d/chaos-gateway.conf` and
@@ -7442,7 +7448,7 @@ There is no change of the spec and none of the HTTP API: the preflight adds chec
    an administrator can see and back up.
 3. **The executor's preflight reports and does not stop.** A failed check is shown where the administrator looks (the log, the wizard); stopping the one privileged process would make the cause harder to see.
 4. **The update asks the API for the runs with a token,** like any client; there is no unauthenticated way to ask, and the script does not read the service token. A gateway that is not set up has no run and needs no token.
-5. **The schema is checked by the new image before the old one stops,** so that a downgrade onto a newer configuration is refused with the gateway still running.
+5. **The schema is checked by the new image before the old one stops,** so that a downgrade onto a newer configuration is refused with the gateway still running. When the store's schema version goes up and how to go back is "Upgrades and schema versions (#179)".
 6. **The release assets and the smoke test before the push** are in `image.yml` (it ran on the tag `v1.0.0-rc.1` for the first time, run 41512304591, every step green).
 
 ### Tests
@@ -7820,6 +7826,191 @@ What the audit of M34 changed in behaviour, with the tests that fail on the old 
 | Scope: the scenario step *time*, the wait *NTP query seen*, the check *NTP queried* and the profile part in the UI | `e2e/time-faults.spec.ts` (the scenario, the profile), `lib/stepForm.test.ts`, `lib/checkForm.test.ts`, `lib/scenarios.test.ts`, `lib/scenarioRules.test.ts`, `lib/scenarioYaml.test.ts`, `lib/profileForm.test.ts`, `lib/profiles.test.ts` |
 | Documents: the examples of the user guide, the API guide and the cookbook run against the simulated gateway | `make test-docs` (`TestTheDocumentationExamplesRunAgainstTheGateway`); the labels, links, health components and preflight checks: `TestEveryPreflightCheckIsExplainedInTheTroubleshooting`, `TestEveryHealthComponentIsNamedInTheTroubleshooting` (`internal/docscheck`) |
 
+## Upgrades and schema versions (#179)
+
+An update keeps the data of the release before it, and a release that cannot read the data of a newer one refuses it cleanly. The rule is
+plan D41; this section is how it is built and tested.
+
+### Two schema versions
+
+| Version | Where | Goes up when | Seen by |
+|---|---|---|---|
+| **store** (`store.SchemaVersion`, 2) | the top of `config.json`, of each revision file and of each status file: the envelope around the configuration | what the files can hold changes so that an older build might not read it | the store and `chaosgw schema-check` only |
+| **document** (`Configuration.schema_version`, `model.ConfigurationSchemaVersion`, 1) | the configuration inside a revision; `Revision.schema_version` of the API | an incompatible change of the configuration (a renamed or removed field, a changed meaning) | API clients, YAML exports, `chaosctl` |
+
+The store's version goes up for a new field, enum value or type anywhere in the stored schemas, a change of the envelope structs or of the
+statuses, **and for a change that lives only in Go**: a relaxed validation (`domain.Validate`), a custom type's parsing (`Duration`), the
+generated model's decoding. The check below sees the spec and the envelope; the Go-only part it cannot see, and it is the reviewer's to ask
+for. Each step up has a migration for each of the three kinds of file (`defaultMigrations` in `internal/store/migrate.go`): when only the
+meaning grows, it is `bumpSchemaVersion(n, n+1)`, which replaces the bytes of the top-level number and nothing else, so a revision's
+checksum (over the configuration's bytes) still holds. Version 2 is such a step: v1.1.0 stores `dns.domain`, a network's `ntp`, time steps
+and the rest of what v1.0.0 does not know, and v1.0.0 must refuse that instead of reading it.
+
+`migrateAll` (at `store.Open`) rewrites every older file and keeps what it was as `<file>.bak-v<old>`, written before the file; the
+revisions go first and the pointer last, so a store whose pointer is still old is not finished, and the next open finishes it. Backups of
+the old version whose file is gone (left from an earlier upgrade that was gone back from, then pruned by the older build) are removed
+before a migration, so that a restore brings back the state at that upgrade. A migrated store opens again without new backups. A pointer
+that is lost when an older store is opened is rebuilt from the revisions and written at their (oldest) version first, so that the migration
+backs it up like every other file and the way back stays open; it holds only what every version of the pointer has had.
+
+### The way back: `chaosgw schema-restore`
+
+`store.RestoreBackup` (the command `chaosgw schema-restore [--state-dir D] [--secrets-dir S] [--to N] [--dry-run]`, `cmd/chaosgw/schemarestore.go`) runs with
+the API stopped (the store's lock; `ErrLocked` otherwise), in a throw-away container of the **newer** image. Without `--to` it goes back to
+the version of the last upgrade (the newest the pointer has a backup of). For each file of the pointer and the revisions: at that version
+or older, it is kept; newer with a backup, the backup comes back (also for a file that is gone since: a revision the newer build pruned);
+newer without a backup, it was made after the upgrade and is moved to `schema-restore-<UTC time>/` with its path (a status file without a
+backup whose revision is kept had no status at the upgrade either: the migration backs up every status file there is). The pointer comes
+back last, with `next_id` raised above every id ever handed out (the moved ones included) by the same byte-level edit, so ids are never
+reused. A marker `schema-restore.inprogress` exists from the first change to the last: this build's `store.Open` and `CheckSchema` refuse
+a store that has it (`ErrRestoreInterrupted`), because they would migrate a half-restored store again, and running the restore again
+finishes it (it computes what is left from the disk; a later run keeps the directory of the interrupted one). The older build never sees
+the marker. The backups stay. So a pointer that is at the target version already, without the marker, is a store the older build reads (a
+restore that finished, perhaps followed by the older build, which prunes revisions without knowing their backups; or a migration
+interrupted before its pointer): a newer file is still put back, but a file that is gone stays gone, and a second `schema-restore` after
+the older build ran changes nothing and says so. It puts back revisions, not keys: the newer build pruned the WireGuard keys of what was removed or rotated after
+the upgrade, so the command reads the restored active and last known good revisions (`RestoreReport.Configurations`) and names the keys
+`--secrets-dir` (mounted read-only) no longer has (`wireguard.MissingKeys`), also with `--dry-run`; it changes nothing there.
+
+`update.sh` refuses a downgrade onto migrated files with exit 4 and names the way back (`docs/recovery.md`, "Going back to an older
+release"). When an update ends with exit 5, it asks the old image (by its id) for `schema-check`: when the old image refuses with a schema
+version, the way back it prints is `schema-restore` of the new image, then `docker tag OLD_ID OLD_IMAGE` and `update.sh --version OLD
+--no-pull`; otherwise the old version in `.env`, as before. The old image is named by its id because the tag it ran under may name the new
+one: with `latest` (the default) the pull of the update moved it, and pulling or starting that tag on the way back would start the new
+release again, which migrates the restored configuration again. The update script of v1.0.0 cannot do that; the release notes of v1.1.0
+say so.
+
+### The release data
+
+`internal/api/testdata/releases/<tag>/` is the data directory each release's own code wrote through its HTTP API: a worktree of the tag
+runs the generator `tools/releasedata/<tag>/releasedata_test.go` (build tag `releasedata`, written against that release's API test harness,
+copied in by `tools/releasedata/generate.sh <tag>`) on the lab `tools/releasedata/<tag>/lab.yaml`. `manifest.json` holds what only the
+generator knew and the sha256 of every file. The data is written once per release, after the tag, and then frozen (the README of the
+directory has the rules and why the test secrets are there). Not covered at level 0: Kea's leases and the executor's state file, which are
+outside the API's data directory; the update test of level 2 below covers both.
+
+The reopen (`internal/api/releasedata_test.go`) opens a copy of every set with this build and checks, in this order: the migration and its
+backups, no safe mode and the same active revision applied, the compiled output against what the release applied, the revision history,
+every revision field by field, the object views, the CA and the certificate, the WireGuard keys and exports, the old runs and captures, the
+audit log, the idempotency keys, what the faults v1.0.0 keeps only as overlays compile to, every token with its scope and the admin
+password. **A difference is never ignored**: a difference of the compiled output (`GET /state/linux` and a projection of the engine's
+target, `releasedata_projection_test.go`) must be an entry of `upgradeDifferences`, and a difference of what the API serves an entry of
+`releaseDataDifferences`, each with its reason and issue; an entry that matches nothing fails as stale. A compiler change that alters what
+an old configuration compiles to adds an entry, and the release notes take their list of "what an existing configuration does
+differently" from these entries: each entry's `Notes` names the release that brings the change and a regexp that the section "## Upgrading
+from <the release of the data>" of its notes must match (`TestEveryAcceptedDifferenceOfAnUpgradeIsInTheReleaseNotes`), so an entry
+without a line in the release notes fails.
+
+DNS faults, TLS cases, DHCP actions and profile activations exist only as overlays in v1.0.0 (D31), which a restart drops, so no upgrade
+carries one; the stored profiles and scenarios that make them do, and a user makes them again after the update. The generator therefore
+also makes, for a while, the stored profile `cloud-broken` (a DNS and a TLS part) on the device that trusts the test CA, a DNS fault, a
+TLS case and two DHCP actions, with leases for the devices they act on, and records what the release compiled with them
+(`expected/overlays/`); `checkOverlaysCompile` makes the same with this build and compares what they change in the compiled output with
+what they changed in the release (the change, so that a difference of the active revision is not counted twice; the overlays' ids and the
+numerals of the identity map, which are the order a process came to know the devices, are not compared). Its differences are
+`overlayDifferences`. The admin password of the data is hashed with v1.0.0's own cost (`auth.DefaultHashParams`, as `chaosgw admin
+reset-password` sets it), while the harness hashes with a test cost: the login after the reopen proves that a hash is checked with the
+parameters it carries. The changed defaults the maintainer named
+are asserted by name on top (option 15 of a network without a domain, the DNS names, the WireGuard `DNS =` line, option 42). An entry names
+how many differences it matches (`Count`), so a regression that looks like an accepted change (the NTP redirect on one interface more, a
+second set) is one too many. The kernel state is compared as lines, and the rules of each nft chain also in their order
+(`rdChainOrderDiff`): the v1.0.0 lab has an allow for one device before a reject for its network. Every revision of the history is checked
+with what `POST /revisions` runs (`domain.NewCandidate`: the schema, Normalize and Validate of this build), because a stored revision is
+applied without being validated again, and what this build writes to the audit log after the release's entries must have higher ids, each
+once.
+
+### The check of the stored schemas
+
+`tools/releasedata` fingerprints what a revision file holds: the schemas `Configuration`, `Actor` and `RevisionStatus` of `api/openapi.yaml`
+and every schema they name through `$ref` or a discriminator's mapping, each as the sha256 of its canonical JSON without its annotations
+(`description`, `example`, `examples`, `title`, `externalDocs`, `deprecated`; a property of that name is kept), and the envelope
+(`store.EnvelopeFingerprint`: the fields, JSON names and types of the pointer, revision and status files, and the statuses). A **record**
+per release, `internal/api/testdata/releases/stored-schemas/<tag>.json`, is made before the tag (`go run ./tools/releasedata record
+vX.Y.Z`; `go run ./tools/releasedata fingerprint` prints HEAD's). On every pull request, HEAD is compared with the newest record: a changed
+stored schema or envelope with the same `store.SchemaVersion` fails, naming the schemas, unless `compatible-schema-changes.json` has an
+entry for that schema at that fingerprint since that release, with a reason (the release reads the change all the same); a stale entry
+fails too. The newest record counts as released whether or not its tag exists: a fix before the tag that changes a stored schema
+fails the check, and the fix is to record the release again (`record` overwrites it), not a higher `store.SchemaVersion`, since no
+user has the recorded schemas yet (the message says both). `deploy/release-check.sh` refuses a release tag whose record is missing or is
+not of the tagged commit (another spec or store version), and a release whose previous release has no release data. v1.0.0's record was made from its tag
+(`tools/releasedata/record-release.sh`); against it, HEAD's spec has 16 changed or new stored schemas, which is why version 2 was needed.
+
+### The downgrade check with the release's own code
+
+`tools/releasedata/check-downgrade.sh <tag>` (the nightly job `release-data`; Go only, needs the tags) builds `chaosgw` of the tag, runs
+`TestTheDataOfTheLastReleaseGoesBackToItAfterAnUpgrade` of this build (open the release data, a revision with `dns.domain`, a run of a
+scenario with a time step and an `ntp_queried` check, a token; the release's `schema-check` refuses the migrated store; `RestoreBackup`; the
+release's `schema-check` reads it), starts the release's `chaosgw api` on the migrated data (it must stop with "schema version 2" and not
+run in safe mode), and runs the release's own tests in the worktree: its `store.Open` returns `ErrNewerSchema`, not `ErrCorrupt`, on the
+migrated store, and its gateway reopens the restored data with its active revision, its revision history (the revision made after the
+upgrade absent, its id not handed out again), its tokens and the one made after the upgrade, its password, its CA, the run and the audit
+lines the newer build wrote (v1.0.0 serves the run with a step type it does not know). It runs with the real clock of the audit log, so
+that the release keeps the lines written here; the release's own lines expire a year after the data was written, and then the log starts
+its ids again at 1, so the lines written after the upgrade are told by the ids the log had before, not by being above the release's last
+id (`TestTheAuditLinesWrittenAfterAnUpgradeAreFoundWhenTheReleaseLinesHaveExpired`). On every pull request,
+`TestABuildOfTheEarlierSchemaVersionRefusesAMigratedStore` stands in for the release's schema check.
+
+### The update from the previous release (level 2)
+
+`TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts` (`internal/appliance/upgrade_test.go`, build tag `appliance`) makes the update a
+user makes, on a clean Ubuntu 24.04 or 26.04 host in a VM: it installs the published release `CHAOSGW_APPLIANCE_PREVIOUS_VERSION` the way the
+installation guide says (`install.sh` from the GitHub release, the image from ghcr.io): on Ubuntu `appliance.UpgradeLatestOn` (26.04) as the
+README gives it, `install.sh` of `releases/latest` without `--version`, so the gateway runs the tag `latest` as most installations do, and
+on 24.04 pinned with `--version` (`appliance.UpgradeInstallFor`; when the newest release on GitHub is not the previous one, as for an older
+release or a candidate, both are pinned and the test logs why). It goes through the setup wizard with a DHCP pool of a
+day's leases (`appliance.UpgradeTestLeaseTime`: the devices never renew them, so they must outlast the test), adds a device for client A without a fixed address and a fault (revision 2), and lets two devices take pool leases (the
+topology's second client, `Topology.SecondClient`; their DHCP client ends after the lease without releasing it, so neither asks again). It
+makes a read token for `update.sh` and a full one for itself, notes what must be kept (the leases in the API and in Kea's lease files, the
+revision history, the active configuration, the test CA, the HTTPS certificate, the executor's state file, the store's version of each file),
+loads the image under test as `ghcr.io/andste82/chaos-gateway:under-test` (pinned; the update is `update.sh --version under-test`) or as
+`:latest` (the tag moves under the running containers as a pull of the new release moves it, and the update is a plain `update.sh`, which
+takes the release's branch for a moved tag) and updates with the `/opt/chaosgw/update.sh` the release installed (the test checks it is the
+release's own copy). The images are compared by id, as with `latest` the name stays the same. After the update, the leases first, before anything could make a device ask: the same
+address, MAC, hostname and expiry in `GET /networks/{id}/leases` and the same last line in Kea's lease files (`appliance.ParseKeaLeases`: a
+lease given again would have a later expiry); every container runs the new image and is healthy, the same active revision, history and
+configuration, the read token authenticates and still may not write, the admin password the release hashed with its own cost logs in,
+the same CA and certificate, A reaches the server; each file of the
+store is at this build's `store.SchemaVersion`, and the installed `update.sh` is the new image's. Then it gives the network a `dns.domain`
+(the gateway answers `gw.<domain>`). What comes next depends on the store's version of the previous release, which the test reads from its
+files and does not assume (`appliance.PreviousStoreVersion`), so that the job stays green when the variable names a release of the same
+store version. An older version (1.0.0 to 1.1.0: 1 to 2): each file has its `.bak-v<old>`; `update.sh --version <previous>` refuses with
+exit 4 and "schema version <this build's>" without touching the executor; the release's API started by hand on the migrated store logs
+that and is not healthy; `chaosgw schema-restore` of the new image (the keys mounted read-only) names the revision of the domain as kept
+aside and finds the WireGuard keys there (and checked all of them: no "were not checked"); `update.sh --version <previous> --no-wait` brings the release back with the revision history of
+the update (the domain's revision not listed); with `latest` the refused update names the release by its version (and pulls it), and the way
+back is the one of docs/recovery.md without the registry: `docker tag <old id> ...:latest`, then `update.sh --no-pull --no-wait`. The same
+version: nothing is migrated, and the same way back without `schema-restore` goes back directly, with the revision history as it is. Either way the release's containers are healthy, no container of the project runs the image
+under test any more (the `ntp` container of 1.1.0 is gone after the way back to 1.0.0), a new revision gets a higher id, and the token,
+the CA and both leases are kept, and `.env` names the tag it had (`latest` stays `latest`). The exit 5 of an update is not made at level 2
+(it needs a broken image): `tools/deployscripts` tests the way back it prints, also for a gateway that runs `latest`.
+
+It needs what the other level 2 tests need, `udhcpc` on the host and a VM that reaches github.com and ghcr.io
+(`make test-appliance-upgrade` with `CHAOSGW_APPLIANCE_PREVIOUS_VERSION=1.0.0`; it runs both Ubuntu releases one after the other, up to
+`appliance.UpgradeTestTimeout` each, so its `-timeout` is 210 minutes; `CHAOSGW_APPLIANCE_RELEASES=24.04` runs one). The nightly job `upgrade` runs it on both releases of
+Ubuntu, only when a release is named: the input `previous_release` of a manual run (`gh workflow run nightly.yml --ref v1.1.0-rc.1 -f
+previous_release=1.0.0`: it tests the image built from the ref it is started on, so before a release that is the candidate's tag) or the
+repository variable `CHAOSGW_PREVIOUS_RELEASE`. Without either its first step ends the job with a notice
+("no previous release is named ... the upgrade test did not run") and every other step is skipped, because a run costs two KVM runners
+for about 100 minutes each; docs/release.md says when to set the variable.
+
+### Tests
+
+| What | Tests |
+|---|---|
+| the migration of every release's store with a backup of each file, nothing but the version changed | `TestTheStoreOfEveryEarlierReleaseIsMigratedWithABackupOfEachFile`, `TestTheMigrationToSchemaVersion2ChangesNothingButTheVersion`, `TestThereIsAMigrationOfEveryKindFromEveryEarlierSchemaVersion` |
+| a crash in the migration, a second open, a pointer lost before the upgrade | `TestAHalfMigratedStoreIsFinishedAtTheNextOpen`, `TestAMigratedStoreOpensAgainWithoutNewBackups`, `TestAPointerLostBeforeTheUpgradeIsRebuiltAtTheVersionOfTheRevisionsSoThatTheWayBackStaysOpen` |
+| the older build refuses the migrated store | `TestABuildOfTheEarlierSchemaVersionRefusesAMigratedStore`; with the release's code: `TestTheMigratedStoreIsRefusedByThisRelease` (check-downgrade.sh) |
+| the API's schema version is the document's | `TestARevisionReportsTheSchemaVersionOfItsConfigurationNotOfItsFile`, `TestAListWithOneRevisionWhoseConfigurationDoesNotDecodeStillAnswers` |
+| the restore | `TestRestoringTheBackupsBringsBackTheStoreAsItWasAtTheUpgrade`, `TestRestoringIsRefusedWhileTheStoreIsOpen`, `TestRestoringIsRefusedWithoutABackupOfThePointer`, `TestRestoringAgainAfterACrashFinishesTheRestore`, `TestThisBuildRefusesToOpenAStoreWhoseRestoreWasInterrupted`, `TestRestoringWithoutToGoesBackToTheLastUpgrade`, `TestRestoringAStoreAtThatVersionChangesNothing`, `TestARestoreDryRunChangesNothing`, `TestRestoringToTheCurrentOrANewerVersionIsAUsageError`, `TestABackupLeftFromAnEarlierUpgradeDoesNotBringBackARevisionPrunedSince` |
+| `chaosgw schema-restore` and `schema-check` | `TestSchemaRestoreGoesBackAndSaysWhatItMovedAside`, `TestSchemaRestoreDryRunChangesNothing`, `TestSchemaRestoreRefusesARunningGateway`, `TestSchemaRestoreRefusesAConfigurationThatWasNeverMigrated`, `TestSchemaRestoreRejectsArgumentsItDoesNotKnow`, `TestSchemaRestoreNamesTheWireGuardKeysTheRestoredRevisionsNoLongerHave`, `TestMissingKeysNamesTheKeysARevisionFromBeforeAPruneNeeds`, `TestSchemaCheckRefusesANewerSchemaAndSaysWhichVersionIsNeeded` |
+| `update.sh`: the way back after exit 4 and exit 5 | `TestAnUpdateToAVersionThatCannotReadTheConfigurationIsRefusedBeforeAnythingStops`, `TestAnUpdateThatDidNotComeUpAfterTheConfigurationWasMigratedNamesSchemaRestore`, `TestAnUpdateThatDidNotComeUpNamesTheOldVersionWhenTheOldImageStillReadsTheConfiguration`, `TestTheWayBackAfterAnUpdateOfAMovingTagPutsTheTagBackOnTheOldImage` |
+| the release data and the reopen | `TestTheReleaseDataIsAsItsGeneratorWroteIt`, `TestTheSimulatedHostIsTheOneTheReleaseDataWasWrittenOn`, `TestTheDataOfEveryEarlierReleaseOpensWithThisBuild`, `TestAnExpectedDifferenceCoversOnlyTheDifferencesItNames`, `TestTheOrderOfTheRulesInAChainIsComparedWithTheRelease` |
+| the update from the previous published release with its own `update.sh`: leases, executor state, revisions, token, CA kept; the downgrade refused; the way back (level 2) | `TestUpgradeFromThePreviousReleaseOnCleanUbuntuHosts`; its harness: `TestTheSecondClientIsADeviceOnTheTestNetworkWithoutAnAddress`, `TestTheLeaseOfAnAddressIsItsLastLineInKeasLeaseFiles`, `TestPreviousStoreVersionDecidesWhetherTheUpdateMigrates`; its job: `TestTheNightlyUpgradeJobRunsTheUpgradeTestAndFailsUnlessItPassed`, `TestTheNightlyUpgradeJobSkipsWithANoticeWhenNoPreviousReleaseIsNamed` |
+| the way back with the release's code | `TestTheDataOfTheLastReleaseGoesBackToItAfterAnUpgrade`, `TestReopenTheReleaseDataAfterADowngrade` (check-downgrade.sh), `TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags` |
+| the stored schemas and their records | `TestTheStoredSchemasDidNotChangeSinceTheLastReleaseUnlessTheStoreSchemaVersionWentUp`, `TestTheStoredSchemaCheckWantsAHigherStoreSchemaVersionForAChangedSchema`, `TestTheStoredSchemasAreTheClosureOfTheConfigurationTheActorAndTheRevisionStatus`, `TestASchemaNamedOnlyByADiscriminatorMappingIsAStoredSchema`, `TestADescriptionOrAnExampleIsNoChangeOfAStoredSchema`, `TestAPropertyNamedDescriptionIsPartOfTheStoredSchema`, `TestANewPropertyAnEnumValueOrADefaultIsAChangeOfAStoredSchema`, `TestTheEnvelopeFingerprintChangesWithAFieldATagOrAStatus`, `TestTheRecordOfEveryReleaseIsComplete`, `TestARecordHoldsTheHashOfTheSpecTheStoreSchemaVersionAndTheFingerprints` |
+| release-check.sh | `TestATagIsRefusedWithoutTheRecordOfItsStoredSchemas`, `TestATagIsRefusedWhenItsRecordIsNotOfItsSpecOrStoreVersion`, `TestATagIsRefusedWhileTheReleaseBeforeItHasNoReleaseData`, `TestTheFirstReleaseNeedsNoReleaseData`, `TestAHotfixLooksForTheReleaseDataOfTheReleaseBelowIt`, `TestAPreReleaseNeedsNoRecord` |
+| the documents | `TestTheReleaseNotesOf110SayWhatTheUpgradeFrom100DoesAndHowToGoBack`, `TestTheLinksOfTheReleaseNotesAreAddressesAtTheirTag` |
+
 ## Generated code
 
 `api/openapi.yaml` is the source of truth (spec first). `make generate` creates:
@@ -7842,6 +8033,11 @@ testbed tests in a VM and in a privileged container, the browser flows of the we
 (`testbed-ui`, a privileged container that builds the app and installs Chromium first; the flows of M12, M13 and M14), the arm64 job (multi-arch image build,
 unit tests under `qemu-user`, the host setup's directories written by the API's user, the image smoke test for both architectures, M28), the job `deployment` (`compose.yaml` starts on a Docker host: `deploy/smoke-compose.sh`, M28) and the job `tlsproxy-image` (the image is built and the container of the interception proxy starts from its compose file: `deploy/smoke-tlsproxy.sh`, M22). Where the hosted runner offers `/dev/kvm`, the VM job uses it; where
 it does not, it runs emulated. KVM-dependent tests run on hosted GitHub runners (plan D33).
+
+`.github/workflows/nightly.yml` also has the job `release-data`: the downgrade check of the newest release data with that release's own
+code (`tools/releasedata/check-downgrade.sh`, "Upgrades and schema versions (#179)"), and the job `upgrade`: the level 2 update from the
+previous published release, which runs only when the input `previous_release` or the variable `CHAOSGW_PREVIOUS_RELEASE` names one and
+otherwise ends with a notice.
 
 The privileged-container job mounts the runner's `/lib/modules` and runs the tests directly
 (`make test-privileged`); it does not fall back to a VM, so a hosted kernel without netem would
@@ -7909,8 +8105,9 @@ proxy; P5-M22-02, P5-AUDIT-25). "Documentation examples run in CI."
 | [`api-guide.md`](api-guide.md) | tokens and scopes, the conventions (problems, generation, idempotency, lists), reading the state and `explain`, overlays, the other overlay kinds, runs and reports, events, revisions, captures and diagnostics, the clients |
 | [`cookbook.md`](cookbook.md) | nine recipes: a test under a fault in CI (`chaosctl with`), a broker outage with a reconnect check, a lossy link during an update, DNS failure, a bad certificate, DHCP, flapping, a capture of a failing run, `explain` |
 | [`troubleshooting.md`](troubleshooting.md) | where to look, a table of every preflight check id with what it looks at and the fix, and the symptoms in the order they appear |
-| [`recovery.md`](recovery.md) | what a start does, the last known good revision, safe mode and the way out, a change that locks out, `teardown`, a forgotten password, an update that went wrong, backup |
+| [`recovery.md`](recovery.md) | what a start does, the last known good revision, safe mode and the way out, a change that locks out, `teardown`, a forgotten password, an update that went wrong, going back to an older release (`chaosgw schema-restore`), backup |
 | [`release-notes/v1.0.0.md`](release-notes/v1.0.0.md) | the contents of 1.0.0, what is not validated on ARM64, what was not reviewed from outside, the behavior to know; `image.yml` publishes it as the notes of the release |
+| [`release-notes/v1.1.0.md`](release-notes/v1.1.0.md) | a draft until the tag: the upgrade from 1.0.0 (the migration to schema version 2, what an existing configuration does differently, the way back and the trap of exit 5); what is new is completed before the tag |
 
 ### How the examples are tested
 

@@ -76,3 +76,12 @@ func (e *ErrConfirmExpired) Error() string {
 // secrets store and must be moved there before the revision is created: a revision file never
 // holds a private key, and dropping them silently would lose them.
 var ErrSecretsPresent = errors.New("store: the configuration contains secrets; move them to the secrets store first")
+
+// ErrRestoreInterrupted means a `chaosgw schema-restore` (RestoreBackup) began to put the backups of an older schema version
+// back and did not finish: some files are at the older version and some still at this one. This build does not open such a
+// store, because it would migrate a half-restored store again; running the restore again finishes it.
+type ErrRestoreInterrupted struct{ Dir string }
+
+func (e *ErrRestoreInterrupted) Error() string {
+	return fmt.Sprintf("store: a schema-restore of %s was interrupted: finish it with chaosgw schema-restore before starting this version", e.Dir)
+}

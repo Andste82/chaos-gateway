@@ -411,3 +411,68 @@ func ImportSecrets(sec *secrets.Store, in *model.ConfigurationSecrets) (created 
 // PeerKeyID is the id of the secret record of a client or a link peer with the given key settings
 // (its UUID and key generation).
 func PeerKeyID(id string, ks *model.WireGuardKeySettings) string { return KeyID(id, generationOf(ks)) }
+
+// MissingKeys lists, by name, the keys cfg needs that the store does not have: the private key of each network's interface,
+// and the record of the key generation of each client and link peer whose keys the gateway holds (a generated key pair, or a
+// preshared key). The executor cannot set up an interface without its key or a peer without its preshared key, so a revision
+// with a missing key is not applied; a generated client without its record has no private key to export. A revision is
+// provisioned when it is made and its keys are pruned once no kept revision names them (PruneKeeping), so a revision that
+// comes back from elsewhere (`chaosgw schema-restore`, which puts back the revisions of an older release) may name keys that
+// are gone.
+func MissingKeys(cfg *model.Configuration, sec *secrets.Store) ([]string, error) {
+	var missing []string
+	type wgNet struct {
+		id string
+		wg model.WireGuardNetwork
+	}
+	var nets []wgNet
+	forEachWireGuard(cfg, func(id string, wg model.WireGuardNetwork) { nets = append(nets, wgNet{id, wg}) })
+	sort.Slice(nets, func(i, j int) bool {
+		return nets[i].wg.Name < nets[j].wg.Name || nets[i].wg.Name == nets[j].wg.Name && nets[i].id < nets[j].id
+	})
+	// peer reports the record of a peer's key generation when the gateway holds a key of it and the record is gone or lacks it
+	peer := func(what, id string, ks *model.WireGuardKeySettings) error {
+		provided := ks != nil && ks.Mode != nil && *ks.Mode == model.Provided
+		psk := ks != nil && ks.PresharedKey != nil && *ks.PresharedKey
+		if provided && !psk {
+			return nil // the peer's own key pair, and no preshared key: the gateway holds nothing of it
+		}
+		gen := generationOf(ks)
+		rec, err := sec.WireGuard(KeyID(id, gen))
+		switch {
+		case errors.Is(err, secrets.ErrNotFound):
+			missing = append(missing, fmt.Sprintf("the key of %s (generation %d)", what, gen))
+		case err != nil:
+			return err
+		case psk && rec.PresharedKey == "":
+			missing = append(missing, fmt.Sprintf("the preshared key of %s (generation %d)", what, gen))
+		}
+		return nil
+	}
+	for _, n := range nets {
+		k, err := sec.WireGuard(n.id)
+		switch {
+		case errors.Is(err, secrets.ErrNotFound) || err == nil && k.PrivateKey == "":
+			missing = append(missing, fmt.Sprintf("the interface key of WireGuard network %q", n.wg.Name))
+		case err != nil:
+			return nil, err
+		}
+		clients := derefMap(n.wg.Clients)
+		cids := make([]string, 0, len(clients))
+		for cid := range clients {
+			cids = append(cids, cid)
+		}
+		sort.Slice(cids, func(i, j int) bool { return clients[cids[i]].Name < clients[cids[j]].Name })
+		for _, cid := range cids {
+			if err := peer(fmt.Sprintf("client %q of %q", clients[cid].Name, n.wg.Name), cid, clients[cid].Key); err != nil {
+				return nil, err
+			}
+		}
+		if n.wg.Peer != nil {
+			if err := peer(fmt.Sprintf("the peer of link %q", n.wg.Name), LinkPeerKeyID(n.id), n.wg.Peer.Key); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return missing, nil
+}

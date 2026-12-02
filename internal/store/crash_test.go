@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -278,7 +279,7 @@ func TestAFailedOpenReleasesTheLock(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	// repair the file; the lock of the failed attempt must not linger
-	rewrite(t, filepath.Join(dir, "config.json"), func(string) string { return `{"schema_version":1,"active":1,"next_id":3}` })
+	rewrite(t, filepath.Join(dir, "config.json"), func(string) string { return fmt.Sprintf(`{"schema_version":%d,"active":1,"next_id":3}`, SchemaVersion) })
 	s, err := Open(dir)
 	if err != nil {
 		t.Fatalf("the lock was not released: %v", err)

@@ -44,6 +44,8 @@ import (
 //     gets the same lease again; forwarding, the modules and the sysctls are those of the host setup;
 //   - the holder of the service namespace: its PID file naming another real container process is refused by the executor, which does not
 //     attach that process's namespace (M6b-10); the next holder heals it;
+//   - the interception proxy (issue #174): the profile `interception` in .env starts it with the others, without privileges, and it
+//     is healthy once the setup has attached the service namespace, after the reboot and after every update;
 //   - the update (deploy/update.sh): during an idle gateway it replaces every container and the device gets its gateway and its lease
 //     back; a configuration of a newer schema is refused before anything stops; during an active run it waits and then refuses, and with
 //     --force it proceeds, and the run ends `aborted` and its fault is gone (D35: the update stops the executor, which removes the test
@@ -278,6 +280,9 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 		t.Errorf("the host setup is not idempotent:\n%s", out)
 	}
 
+	// the optional interception proxy, as docs/install.md enables it (issue #174)
+	must("echo COMPOSE_PROFILES=interception | sudo tee -a /opt/chaosgw/.env >/dev/null")
+
 	// ---- up, in the order of plan §3.8
 	compose := "cd /opt/chaosgw && sudo docker compose"
 	must(compose + " config -q")
@@ -285,7 +290,7 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 	for _, s := range []string{"exec", "api", "svcns", "kea", "bird"} {
 		waitHealthy(t, ctx, vm, compose, s)
 	}
-	for _, s := range []string{"dns", "tls", "ntp"} {
+	for _, s := range []string{"dns", "tls", "ntp", "tls-proxy"} {
 		waitRunning(t, ctx, vm, compose, s)
 	}
 	started := func(service string) string {
@@ -296,6 +301,15 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 			t.Errorf("%s started (%s) before the executor (%s)", s, started(s), started("exec"))
 		}
 	}
+	// the proxy joins the namespace of the holder and fetches its rules from the API: it starts after both
+	for _, s := range []string{"svcns", "api"} {
+		if started(s) > started("tls-proxy") {
+			t.Errorf("the interception proxy started (%s) before %s (%s)", started("tls-proxy"), s, started(s))
+		}
+	}
+	if user := strings.TrimSpace(must("sudo docker inspect -f '{{.Config.User}}' $(" + compose + " ps -a -q tls-proxy)")); user != "65532:65532" {
+		t.Errorf("the interception proxy runs as %q, want 65532:65532", user)
+	}
 
 	// the containers other than the executor run without privileges, from the container runtime
 	// the executor is privileged: its bounding set is the host's own, whatever the kernel's last capability is
@@ -304,7 +318,7 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 		t.Fatal("the host's bounding set of capabilities cannot be read")
 	}
 	for service, want := range map[string]string{
-		"exec": hostBnd[1], "api": "0000000000000000", "svcns": "0000000000000000", "tls": "0000000000000000",
+		"exec": hostBnd[1], "api": "0000000000000000", "svcns": "0000000000000000", "tls": "0000000000000000", "tls-proxy": "0000000000000000",
 		"dns": "0000000000000400", "ntp": "0000000000000400", "kea": "000000000000240b", "bird": "0000000000003400",
 	} {
 		id := strings.TrimSpace(must(compose + " ps -a -q " + service))
@@ -398,6 +412,8 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 		t.Fatal(err)
 	}
 	waitBridge(t, ctx, vm, "br-iot")
+	// the configuration attached the service namespace: the interception proxy is healthy in it (issue #174)
+	waitHealthy(t, ctx, vm, compose, "tls-proxy")
 
 	// ---- the device: a lease from the Kea container, the lease event of its hook, DNS from the service namespace, the server
 	lease := newDevice(t, ctx, h, names, dir)
@@ -582,6 +598,7 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 		waitHealthy(t, ctx, vm, compose, s)
 	}
 	waitBridge(t, ctx, vm, "br-iot")
+	waitHealthy(t, ctx, vm, compose, "tls-proxy")
 	// the lease and the gateway are back: the same address, from the lease file the Kea container keeps below /var/lib/chaosgw/kea
 	ip2, router2, _ := lease.get()
 	if ip2 != ip || router2 != appliance.GatewayLAN {
@@ -614,7 +631,7 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 	// gateway and its DHCP back (the same lease) and reaches the server
 	settled := func(version, what string) {
 		t.Helper()
-		for _, s := range []string{"exec", "api", "svcns", "kea", "bird", "dns", "tls", "ntp"} {
+		for _, s := range []string{"exec", "api", "svcns", "kea", "bird", "dns", "tls", "ntp", "tls-proxy"} {
 			if image(s) != "chaos-gateway:"+version {
 				t.Errorf("%s: %s runs %s", what, s, image(s))
 			}
@@ -624,6 +641,7 @@ func deployment(t *testing.T, rel appliance.Release, two bool, imageTar string) 
 			waitHealthy(t, ctx, vm, compose, s)
 		}
 		waitBridge(t, ctx, vm, "br-iot")
+		waitHealthy(t, ctx, vm, compose, "tls-proxy")
 		ip3, router3, _ := lease.get()
 		if ip3 != ip || router3 != appliance.GatewayLAN {
 			t.Errorf("%s: the device got %s via %s, want %s via %s", what, ip3, router3, ip, appliance.GatewayLAN)
@@ -762,6 +780,9 @@ func holderPIDFileReusedByAnotherProcess(t *testing.T, ctx context.Context, vm *
 		pid := strings.Fields(output("sudo docker run --rm --user 0:0 --entrypoint cat -v chaosgw_chaosgw-svcns:/p:ro " + tag + " /p/pid"))
 		return len(pid) == 2 && nsInode("/run/netns/cgsvc") == pid[1] && strings.Contains(output("sudo ip -o link show svc0"), "svc0")
 	})
+	// the interception proxy, which depends on the holder with `restart: true`, joins the new namespace and is healthy in it again
+	// (issue #174): one left in the old namespace exits (code 3) and its restart brings it in
+	waitHealthy(t, ctx, vm, compose, "tls-proxy")
 	// "running" is also what a container is between two restarts of a loop (`chaosgw ntp` exits with code 3 when its namespace is
 	// not the holder's), and one that kept serving in the old namespace is running, too: the server in the new namespace answers
 	// the device's query, and says what the VM's own clock says (the kernel's state that systemd reports, which the server reads

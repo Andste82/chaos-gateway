@@ -13,7 +13,8 @@ const installScript = "../../deploy/install.sh"
 
 // installDockerStub stands for the docker install.sh calls. What it answers is in files of $STUB: compose (the exit status of
 // `docker compose version`), pull, up and wait (the exit statuses of the pull, of `compose up -d` and of the wait for the health
-// checks, default 0), hostsetup.empty (the image holds no host setup); every call is appended to calls. The host setup it hands out
+// checks, default 0), proxywait (the exit status of the wait for the interception proxy), hostsetup.empty (the image holds no host
+// setup); every call is appended to calls. The host setup it hands out
 // is $STUB/host-setup.sh.
 const installDockerStub = `#!/bin/sh
 echo "$*" >>"$STUB/calls"
@@ -24,12 +25,13 @@ case "$*" in
 "run --rm --entrypoint cat "*" /usr/local/share/chaosgw/host-setup.sh") [ -f "$STUB/hostsetup.empty" ] || cat "$STUB/host-setup.sh" ;;
 "compose up -d --remove-orphans") exit "$(status up)" ;;
 "compose up -d --wait --wait-timeout "*" exec api svcns kea bird") exit "$(status wait)" ;;
+"compose up -d --wait --wait-timeout "*" tls-proxy") exit "$(status proxywait)" ;;
 *) echo "docker stub: unexpected: $*" >&2; exit 99 ;;
 esac
 `
 
-// hostSetupStub is the host setup of the image: it records its arguments, makes the compose.yaml of the installation directory and
-// exits with the status in $STUB/hostsetup.
+// hostSetupStub is the host setup of the image: it records its arguments, makes the compose.yaml of the installation directory and,
+// as the real one, a .env when there is none, and exits with the status in $STUB/hostsetup.
 const hostSetupStub = `#!/bin/sh
 echo "$*" >>"$STUB/hostsetup.args"
 dir=""
@@ -40,6 +42,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ -z "$dir" ] || { mkdir -p "$dir" && echo "services: {}" >"$dir/compose.yaml"; }
+[ -z "$dir" ] || [ -e "$dir/.env" ] || printf 'CHAOSGW_IMAGE=ghcr.io/andste82/chaos-gateway\nCHAOSGW_VERSION=latest\n' >"$dir/.env"
 if [ -f "$STUB/hostsetup" ]; then exit "$(cat "$STUB/hostsetup")"; fi
 `
 
@@ -331,5 +334,99 @@ func TestTheHelpIsTheHeaderOfTheScript(t *testing.T) {
 	out, code := i.run("--help")
 	if code != 0 || !strings.Contains(out, "--test-interface IF") || !strings.Contains(out, "Exit status:") || strings.Contains(out, "set -eu") {
 		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// setUp makes the curl of install.sh answer GET /setup as a gateway that is set up (completed) or not, and records its arguments.
+func (i *installation) setUp(completed bool) {
+	i.put(filepath.Join(i.bin, "curl"), "#!/bin/sh\necho \"$*\" >>\"$STUB/curl\"\necho '{\"completed\": "+map[bool]string{true: "true", false: "false"}[completed]+"}'\n", 0o755)
+}
+
+func (i *installation) env() string {
+	raw, err := os.ReadFile(filepath.Join(i.dir, ".env"))
+	if err != nil {
+		i.t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// issue #174: --interception enables the proxy in .env, next to profiles the installation has, once; a gateway that is not set up yet
+// is not waited for (the proxy is healthy only in the namespace the first configuration attaches), and the closing text says when it
+// comes up
+func TestInterceptionEnablesTheProxyInTheEnvOnceAndSaysItComesUpWithTheFirstConfiguration(t *testing.T) {
+	i := newInstallation(t)
+	i.setUp(false)
+	out, code := i.run("--interception")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if env := i.env(); strings.Count(env, "COMPOSE_PROFILES=") != 1 || !strings.Contains(env, "\nCOMPOSE_PROFILES=interception\n") || !strings.Contains(env, "CHAOSGW_VERSION=latest") {
+		t.Errorf(".env after --interception:\n%s", env)
+	}
+	if up, profile := i.index("compose up -d --remove-orphans"), i.index("tls-proxy"); up < 0 || profile >= 0 {
+		t.Errorf("the containers are started (%d) and the proxy is not waited for on a gateway that is not set up (%d):\n%s", up, profile, strings.Join(i.calls(), "\n"))
+	}
+	if !strings.Contains(out, "enabled the interception proxy") || !strings.Contains(out, "comes up with the first configuration") {
+		t.Errorf("the output does not say what happened to the proxy:\n%s", out)
+	}
+
+	// a second run (and a run without the flag) keeps the one line
+	for _, args := range [][]string{{"--interception"}, nil} {
+		if out, code := i.run(args...); code != 0 || !strings.Contains(out, "comes up with the first configuration") {
+			t.Fatalf("run %v: exit %d\n%s", args, code, out)
+		}
+		if env := i.env(); strings.Count(env, "COMPOSE_PROFILES=") != 1 || !strings.Contains(env, "COMPOSE_PROFILES=interception\n") {
+			t.Errorf(".env after the run %v:\n%s", args, env)
+		}
+	}
+}
+
+func TestInterceptionIsAddedToTheProfilesTheInstallationHas(t *testing.T) {
+	i := newInstallation(t)
+	i.setUp(false)
+	i.put(filepath.Join(i.dir, ".env"), "CHAOSGW_VERSION=1.0.0\nCOMPOSE_PROFILES=debug\n", 0o644)
+	if out, code := i.run("--interception"); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if env := i.env(); env != "CHAOSGW_VERSION=1.0.0\nCOMPOSE_PROFILES=debug,interception\n" {
+		t.Errorf(".env:\n%s", env)
+	}
+	j := newInstallation(t)
+	j.put(filepath.Join(j.dir, ".env"), "COMPOSE_PROFILES=$(reboot)\n", 0o644)
+	if out, code := j.run("--interception"); code != 1 || !strings.Contains(out, "not a list of profiles") || j.index("compose up") >= 0 {
+		t.Errorf("a COMPOSE_PROFILES that is no list: exit %d, calls %v\n%s", code, j.calls(), out)
+	}
+}
+
+// issue #174: on a gateway that is set up (install.sh run again), the proxy is waited for like the other containers, and one that
+// does not become healthy is exit 5
+func TestOnAGatewayThatIsSetUpTheInstallationWaitsForTheInterceptionProxy(t *testing.T) {
+	i := newInstallation(t)
+	i.setUp(true)
+	out, code := i.run("--interception")
+	if code != 0 || !strings.Contains(out, "The interception proxy is running") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	if core, proxy := i.index("exec api svcns kea bird"), i.index("compose up -d --wait --wait-timeout 7 tls-proxy"); proxy < 0 || proxy < core {
+		t.Errorf("the proxy is not waited for after the other containers:\n%s", strings.Join(i.calls(), "\n"))
+	}
+	raw, _ := os.ReadFile(filepath.Join(i.stub, "curl"))
+	if !strings.Contains(string(raw), "https://127.0.0.1:8443/api/v1/setup") {
+		t.Errorf("curl was asked %q, want GET /setup on the port of the UI", raw)
+	}
+
+	i.set("proxywait", "1")
+	out, code = i.run()
+	if code != 5 || !strings.Contains(out, "the interception proxy is not healthy") || !strings.Contains(out, "docker compose logs tls-proxy") {
+		t.Errorf("a proxy that does not become healthy: exit %d\n%s", code, out)
+	}
+}
+
+func TestWithoutTheInterceptionProfileTheProxyIsNotWaitedFor(t *testing.T) {
+	i := newInstallation(t)
+	i.setUp(true)
+	out, code := i.run()
+	if code != 0 || i.index("tls-proxy") >= 0 || strings.Contains(out, "interception") || strings.Contains(i.env(), "COMPOSE_PROFILES") {
+		t.Errorf("exit %d, calls %v, .env %q\n%s", code, i.calls(), i.env(), out)
 	}
 }

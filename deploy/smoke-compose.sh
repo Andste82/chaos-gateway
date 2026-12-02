@@ -7,6 +7,10 @@
 # and assigns no interface, so it can run on a hosted CI runner without touching the runner's own connection (the anti-lockout of plan
 # §3.4 is not exercised; the level 2 test is). Nothing is made in the kernel without a configuration, so what the stop removes from the
 # kernel (plan §3.8) is not checked here: the recovery test of level 2 (internal/appliance/recovery_test.go, nothingLeft) does.
+# The optional interception proxy runs too (the profile `interception`, issue #174): it starts after the holder and the API, without
+# privileges, as the user 65532. Like the DNS proxy and the TLS responder it is healthy only in the service namespace that the first
+# configuration attaches, which this test does not make: that it is healthy there, after a reboot and after an update is the level 2
+# test's (internal/appliance/deployment_test.go).
 #
 # Needs root (the executor is privileged, the host setup makes /var/lib/chaosgw) and Docker with the compose plugin:
 #
@@ -21,7 +25,7 @@ api=https://127.0.0.1:8443/api/v1
 # the containers that stay up, in the order of the plan's start order; dns, tls and ntp report healthy only once the executor has attached
 # the service namespace, which needs a configuration
 healthy="exec api svcns kea bird"
-running="dns tls ntp"
+running="dns tls ntp tls-proxy"
 
 fail() {
 	echo "smoke test failed: $*" >&2
@@ -65,6 +69,8 @@ sh "$here/host-setup.sh" --data-only >/dev/null
 $compose config -q || fail "compose.yaml does not render"
 COMPOSE_PROFILES=interception $compose config -q || fail "compose.yaml does not render with the interception proxy"
 $compose --profile teardown config -q || fail "compose.yaml does not render with the teardown service"
+# from here on the gateway runs with the interception proxy, as an installation that enabled it in .env
+export COMPOSE_PROFILES=interception
 for d in state secrets api service tlsca captures exec kea; do
 	[ -d "/var/lib/chaosgw/$d" ] || fail "the host setup did not make /var/lib/chaosgw/$d"
 done
@@ -88,6 +94,15 @@ for s in api svcns kea bird; do
 	[ "$(printf '%s\n%s\n' "$exec_started" "$other" | sort | head -n 1)" = "$exec_started" ] || fail "$s started ($other) before the executor ($exec_started)"
 done
 echo "ok   the executor started first"
+# the interception proxy joins the namespace of the holder and fetches its rules from the API: it starts after both
+proxy_started=$(docker inspect -f '{{.State.StartedAt}}' "$($compose ps -a -q tls-proxy)")
+for s in svcns api; do
+	other=$(docker inspect -f '{{.State.StartedAt}}' "$($compose ps -a -q "$s")")
+	[ "$(printf '%s\n%s\n' "$other" "$proxy_started" | sort | head -n 1)" = "$other" ] || fail "the interception proxy started ($proxy_started) before $s ($other)"
+done
+user=$(docker inspect -f '{{.Config.User}}' "$($compose ps -a -q tls-proxy)")
+[ "$user" = "65532:65532" ] || fail "the interception proxy runs as \"$user\", want 65532:65532"
+echo "ok   the interception proxy started after the holder and the API, as the user 65532"
 
 # ---- privileges, from the container runtime
 # caps prints a list of capabilities from docker inspect ("[NET_RAW CHOWN]") as sorted names without the CAP_ prefix, on one line

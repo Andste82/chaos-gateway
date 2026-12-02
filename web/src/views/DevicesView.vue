@@ -122,6 +122,9 @@ const networkName = (id: string | undefined) => (id ? (names.value.network?.(id)
 const cols =
   'grid-cols-[minmax(150px,1.3fr)_130px_minmax(80px,0.7fr)_minmax(140px,1.2fr)_90px_136px] min-[1480px]:grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170px_minmax(140px,1.2fr)_90px_136px]';
 const wide = 'hidden min-[1480px]:block';
+// where the six columns do not fit either (below about 1100 px), the actions stay at the right edge of the page, with an
+// edge of their own; not on a phone, whose page is narrower than the actions themselves (they would cover the whole row)
+const pinned = 'min-[600px]:max-[1099px]:sticky min-[600px]:max-[1099px]:right-0 min-[600px]:max-[1099px]:border-l min-[600px]:max-[1099px]:border-border min-[600px]:max-[1099px]:pl-3';
 </script>
 
 <template>
@@ -170,9 +173,10 @@ const wide = 'hidden min-[1480px]:block';
         <span role="columnheader" :class="wide">Traffic ↑ / ↓</span>
         <span role="columnheader">Faults</span>
         <span role="columnheader">Status</span>
-        <span role="columnheader" class="sticky right-0 self-stretch bg-surface"><span class="sr-only">Actions</span></span>
+        <span role="columnheader" class="self-stretch bg-surface" :class="pinned"><span class="sr-only">Actions</span></span>
       </div>
-      <div class="[&_a]:scroll-mt-12 [&_button]:scroll-mt-12">
+      <!-- a link of a row that gets the focus scrolls into view beside the pinned actions, not under them -->
+      <div class="[&_a]:scroll-mt-12 [&_a]:scroll-mr-40 [&_button]:scroll-mt-12">
         <div
           v-for="d in rows"
           :key="d.id"
@@ -229,8 +233,7 @@ const wide = 'hidden min-[1480px]:block';
             <FaultChip v-for="f in deviceFaults(d, bodies)" :key="f" :text="f" />
           </span>
           <span role="cell"><StatusDot v-bind="deviceStatus(d)" /></span>
-          <!-- the actions stay in view where the list is still wider than the page (a phone): sticky at the right edge -->
-          <span role="cell" class="sticky right-0 flex justify-end gap-1.5 bg-surface group-hover:bg-surface-2" data-focus-group>
+          <span role="cell" class="flex justify-end gap-1.5 self-stretch items-center bg-surface group-hover:bg-surface-2" :class="pinned" data-focus-group>
             <template v-if="isConfigured(d)">
               <button
                 v-if="removed(d)"

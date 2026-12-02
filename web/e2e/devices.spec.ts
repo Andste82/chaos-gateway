@@ -46,9 +46,9 @@ test('the rows show identity, traffic, faults and status, and open the device', 
 
   const esp = page.getByTestId('device-row').filter({ hasText: 'ESP32-42' });
   await expect(esp).toContainText('10.10.0.42');
-  await expect(esp).toContainText('02:00:00:00:00:2a');
+  await expect(esp).toContainText('02:00:00:00:00:2a', { useInnerText: true });
   await expect(esp.getByRole('link', { name: 'IoT' })).toHaveAttribute('href', '/networks/0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21');
-  await expect(esp).toContainText('3.1 KB/s / 2.4 KB/s');
+  await expect(esp).toContainText('3.1 KB/s / 2.4 KB/s', { useInnerText: true });
   await expect(esp.getByTestId('device-faults').locator('[title]')).toHaveText(['↑↓ 200 ms ±50', '5 % loss']);
   await expect(page.getByTestId('device-row').filter({ hasText: 'Sensor-07' }).getByTestId('device-faults')).toHaveText('↓ 64 kbit/s');
   await expect(esp).toContainText('Online');

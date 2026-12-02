@@ -94,7 +94,8 @@ The **Devices** screen lists every device with its name, address, MAC, network, 
 the host name of its DHCP lease. **Adopt** it to make it a configured device, optionally keeping the address of its current lease as a
 fixed address (a DHCP reservation). **Edit** changes a configured device (name, identifiers, network, fixed IP, whether it trusts the
 gateway's test CA, labels); **Remove** takes it out of the configuration and lists what refers to it (rules, faults, groups, port
-forwards, scenarios), which go with it in the same change.
+forwards, scenarios), which go with it in the same change. MAC and traffic are listed only in a window wide enough for all the
+columns (about 1480 px); a narrower one leaves them out, so the list fits a laptop screen, and the device page has both.
 
 A device is **online** while it gives signs of life: its traffic, a DHCP lease or renewal, a confirmed entry in the gateway's ARP table,
 for a WireGuard client a recent handshake. A device that has been quiet for the **probe interval** of its network (45 s by default,
@@ -113,8 +114,6 @@ It also shows the device's **DNS name** (`kamera-flur-1.lab.internal → 10.10.0
 configured device is reachable by name in the domain of its network ([Device names and domains](#device-names-and-domains)). While a
 change not applied yet gives the device another name (a DNS name, a rename that derives another one, a move to another network), the
 row marks the name it will have. The device list's search finds a device by that name too.
-The device list shows the MAC address and the traffic of each device only in a window wide enough for all its columns (about 1480 px);
-a narrower one leaves them out, so the list fits a laptop screen, and the device page has both.
 
 ## Faults and profiles
 

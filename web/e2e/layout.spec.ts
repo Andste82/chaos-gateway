@@ -90,17 +90,20 @@ for (const [width, height] of [
     await expect.poll(async () => (await link.boundingBox())!.y).toBeGreaterThanOrEqual(headBottom);
 
     // issue #172: on a laptop window the list fits the page, with its actions in view; MAC and Traffic wait for a
-    // wider window (they are on the device's page), and on a phone the list still scrolls sideways with its actions
-    // kept at the right edge
+    // wider window (they are on the device's page). On a phone the list scrolls sideways as a whole: its actions are
+    // not pinned, which would cover every row of a page narrower than they are
     await main.evaluate((el) => el.scrollTo(0, 0));
-    const edit = page.getByRole('button', { name: 'Edit ESP32-42', exact: true });
+    const esp = page.getByTestId('device-row').filter({ hasText: 'ESP32-42' });
     if (width >= 1280) {
       expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth), 'sideways scroll of the page').toBeLessThanOrEqual(1);
       await expect(page.getByRole('columnheader', { name: 'MAC' })).toBeHidden();
-      await expect(edit).toBeInViewport({ ratio: 1 });
+      await expect(esp.getByRole('button', { name: 'Edit ESP32-42', exact: true })).toBeInViewport({ ratio: 1 });
+      await expect(esp.getByRole('button', { name: 'Remove ESP32-42 from the configuration' })).toBeInViewport({ ratio: 1 });
     } else {
-      const box = (await edit.boundingBox())!;
-      expect(box.x + box.width, 'Edit at the right edge of the window').toBeLessThanOrEqual(width);
+      // the page above the list is tall on a phone: the row is scrolled to, and nothing pinned covers its name
+      await esp.getByTestId('device-name').scrollIntoViewIfNeeded();
+      await expect(esp.getByTestId('device-name')).toBeInViewport();
+      expect(await esp.getByRole('cell').last().evaluate((el) => getComputedStyle(el).position), 'actions on a phone').toBe('static');
     }
 
     // the offline banner too takes height from the page, not from the window
@@ -110,3 +113,48 @@ for (const [width, height] of [
     await expectOneScrollbar(page, 'Devices offline');
   });
 }
+
+// issue #172: MAC and Traffic are listed from a window of 1480 px, where all eight columns fit, and left out below it
+test('the device list shows MAC and Traffic from a window of 1480 px on, and fits the page on both sides of it (issue #172)', async ({ page }) => {
+  const gw = MockGateway.sample();
+  await gw.install(page);
+  const main = page.getByTestId('page');
+  for (const [width, shown] of [
+    [1479, false],
+    [1480, true],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/devices');
+    await expect(page.getByTestId('device-row').first()).toBeVisible();
+    for (const name of ['MAC', 'Traffic ↑ / ↓']) {
+      await expect(page.getByRole('columnheader', { name }), `${name} at ${width}`).toBeVisible({ visible: shown });
+    }
+    expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth), `sideways scroll at ${width}`).toBeLessThanOrEqual(1);
+  }
+});
+
+// issue #172: where even the six columns do not fit (a narrow desktop window), the page scrolls sideways and the
+// actions stay at its right edge, beside the other columns and not over them
+test('on a narrow window the actions of the device list stay at the right edge of the page, beside the name (issue #172)', async ({ page }) => {
+  const gw = MockGateway.sample();
+  await gw.install(page);
+  await page.setViewportSize({ width: 800, height: 900 });
+  await page.goto('/devices');
+  const main = page.getByTestId('page');
+  const esp = page.getByTestId('device-row').filter({ hasText: 'ESP32-42' });
+  const edit = esp.getByRole('button', { name: 'Edit ESP32-42', exact: true });
+  const remove = esp.getByRole('button', { name: 'Remove ESP32-42 from the configuration' });
+  expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth), 'the list is wider than the page').toBeGreaterThan(0);
+  for (const left of [0, 10_000]) {
+    await main.evaluate((el, x) => el.scrollTo(x, 0), left);
+    const box = (await main.boundingBox())!;
+    for (const button of [edit, remove]) {
+      const b = (await button.boundingBox())!;
+      expect(b.x + b.width, `right edge of a button, scrolled to ${left}`).toBeLessThanOrEqual(box.x + box.width);
+    }
+  }
+  await main.evaluate((el) => el.scrollTo(0, 0));
+  const name = (await esp.getByTestId('device-name').boundingBox())!;
+  const actions = (await esp.getByRole('cell').last().boundingBox())!;
+  expect(name.x + name.width, 'the name is not under the actions').toBeLessThanOrEqual(actions.x);
+});

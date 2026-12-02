@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -329,11 +330,30 @@ func TestChaosctlTokenListMarksTheTokenItRunsWithAndRevokeWarnsWhenItRevokesItsO
 }
 
 // buildChaosctl builds the chaosctl binary, as examples_test.go does. Without VCS stamping: in the privileged container
-// of the level 1 jobs the checkout belongs to another user, and git refuses its status (CI run of PR #176).
+// of the level 1 jobs the checkout belongs to another user, and git refuses its status (CI run of PR #176). Where Go has
+// no cache it can write, it builds with one of the test's own. The guest of the VM job (level 1b) runs test binaries that
+// the host built (`go test -c`) and has no Go to build with, not even then (CI run 46863170698): there the test is skipped,
+// as the level 0 job runs it. A build that fails for any other reason, a compile error of chaosctl, fails the test.
 func buildChaosctl(t *testing.T) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "chaosctl")
-	if out, err := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "../../cmd/chaosctl").CombinedOutput(); err != nil {
+	build := func(env ...string) ([]byte, error) {
+		cmd := exec.Command("go", "build", "-buildvcs=false", "-o", bin, "../../cmd/chaosctl")
+		cmd.Env = append(os.Environ(), env...)
+		return cmd.CombinedOutput()
+	}
+	out, err := build()
+	if errors.Is(err, exec.ErrNotFound) {
+		t.Skip("there is no go to build chaosctl with; the level 0 job runs this test")
+	}
+	if err != nil && strings.Contains(string(out), "failed to initialize build cache") {
+		var again []byte
+		if again, err = build("GOCACHE=" + t.TempDir()); err != nil {
+			t.Skipf("go cannot build chaosctl here (no writable build cache, then: %s); the level 0 job runs this test", strings.TrimSpace(string(again)))
+		}
+		out = again
+	}
+	if err != nil {
 		t.Fatalf("go build chaosctl: %v\n%s", err, out)
 	}
 	return bin

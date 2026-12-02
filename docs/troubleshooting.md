@@ -111,7 +111,7 @@ told by its IP address, not by MAC.
   device with a configured network this is refused before it can happen; a device without one is placed by where it is seen.
 - `shadowed`: a static DNS entry with the same name wins and gives its own address.
 - `resolves`, and the device still cannot resolve it: the device does not ask the gateway. Its DHCP hands out other DNS servers (the
-  preview warned with `dns_domain_bypassed`) and *redirect hardcoded DNS* is off, or it uses DNS over HTTPS or TLS. `GET /dns/queries`
+  preview warned with `dns_domain_bypassed`) and *Redirect DNS to other resolvers* (the network's settings) is off, or it uses DNS over HTTPS or TLS. `GET /dns/queries`
   shows whether its queries arrive. A DNS fault on the name (`GET /overlays`) is the other cause. The short name without the domain
   needs the search domain: DHCP option 15 is the DNS domain unless the network sets another, and a WireGuard client gets it from its
   exported configuration only when the hub has a domain and the client uses the gateway's DNS. A client that validates DNSSEC (a
@@ -130,7 +130,8 @@ zone as missing, the gateway's own PTR records included, until its negative cach
    win, and parameters are never merged. A fault matches the connections the device **initiates**; traffic towards a device (a
    port forward, a lab host) is judged by who started it.
 2. The counters of the overlay: packets 0 means nothing matched. The destination may be a hostname the device does not resolve through
-   the gateway's DNS (hardcoded DNS, DNS over HTTPS) or an address that changed.
+   the gateway's DNS (hardcoded DNS, DNS over HTTPS) or an address that changed, or the old DNS name of a device or WireGuard
+   client whose DNS name changed since (a rename does not change the faults and rules that name it).
 3. `GET /system/preflight`: a failed `host.modules` check (no `sch_netem`) means no fault can be applied; the apply would have failed
    with `apply_failed`.
 4. The traffic is not the device's: the gateway's own traffic (management, updates, the WireGuard underlay) is never impaired, and
@@ -144,14 +145,15 @@ network; groups overlap, so a run on a device blocks a run on its group). `GET /
 `?queue=false` to get the error at once.
 
 **A run ends as `error` with `precondition target_online failed`.** The device was not online when the run started: check the cable,
-DHCP, the device list.
-
-**A device goes offline and online again and again.** A device that is quiet for the probe interval of its network gets an ARP
-request from the gateway and is offline when it does not answer it. A device that sleeps between its messages and does not answer
-ARP meanwhile needs a longer probe interval (the network's *Device presence*), or `0s`, which only counts its own signs of life and
-waits 60 s. The other preconditions are `uses_gateway_dns` (the device does not query the gateway's DNS, needed when the
+DHCP, the device list. The other preconditions are `uses_gateway_dns` (the device does not query the gateway's DNS, needed when the
 scenario has DNS or hostname steps) and `no_foreign_overlays` (an overlay of another owner is active on the target); a scenario can
 skip a precondition with `preconditions.skip`.
+
+**A device goes offline and online again and again.** A device that is quiet for the probe interval of its network (45 s by default)
+gets an ARP request from the gateway and is offline when it does not answer it. A device that sleeps between its messages and does
+not answer ARP meanwhile needs a longer probe interval (*Device presence: probe interval* in the network's settings), or `0s`, which
+only counts its own signs of life and waits 60 s. A device the gateway cannot ask (one behind a router of the network, known by its
+address only) is offline after the probe interval and 30 s more, or after 60 s when that is longer.
 
 **A run passes, but with `zero_hit` warnings.** A fault or rule of the run matched no packet, so the run proves nothing about it. Is the
 device talking to that destination and port during the step? Use `zero_hit: error` in the scenario to make this a failure.
@@ -188,9 +190,12 @@ device talking to that destination and port during the step? Use `zero_hit: erro
 (`GET /captures/storage`: `quota_bytes`, `used_bytes`, `free_percent`, `disk_low`), or eight captures already run. Delete old captures; the
 oldest stopped ones are removed first when the quota is reached.
 
-**Interception answers 502 or 503.** The interception proxy is an optional container (`compose.tlsproxy.yaml`); its health is the
-component `tls_proxy` of the system health. A case with a CA file for the upstream servers that cannot be read is refused
-([install.md](install.md#3-start-the-containers)). The proxy is not validated on ARM64 hardware
+**Interception answers 502 or 503, or resets the connections.** The interception proxy is an optional container that starts with the
+profile `interception` (`COMPOSE_PROFILES=interception` in `.env`, which `install.sh --interception` writes;
+[install.md](install.md#3-start-the-containers)); its health is the component `tls_proxy` of the system health: `disabled` when the
+proxy is not deployed, `degraded` when it has not polled for its configuration, and while an interception case is in force the
+connections of the case are then reset. A server that the proxy refuses (its certificate does not verify, or a CA file for the
+upstream servers that cannot be read) answers the device with a 502 page. The proxy is not validated on ARM64 hardware
 ([release notes](release-notes/v1.0.0.md#not-validated-on-arm64-until-the-hardware-lab-has-run)).
 
 **A WireGuard client does not connect.** `GET /networks/{id}/clients`: the last handshake of the peer. No handshake means the packets do
@@ -201,6 +206,12 @@ the gateway's `listen_port`, UDP), and the key pair matches (`key_mismatch` and 
 **Locked out by a rule or a fault.** A global fault never touches the gateway's own traffic, and the anti-lockout rule keeps the
 control plane (UI, API, SSH) open from the management network, so a test cannot lock you out. A change of the management
 configuration that does is rolled back by itself after 60 seconds ([recovery](recovery.md#a-change-locked-me-out)).
+
+**chaosctl or a script gets `401 unauthorized` or `403 forbidden`.** `401` with *the token is invalid, expired or revoked*: the API
+tokens page of the web app (or `chaosctl token list` with a token of the scope `full`) shows the token's expiry; make a new one there or
+with `chaosctl token create`, as a value cannot be shown again. A `--token` or `--token-file` on the command line wins over both
+`CHAOSGW_TOKEN` and `CHAOSGW_TOKEN_FILE`. `403` with *this operation needs the scope …*: the token's scope is too small (`read` for
+dashboards, `overlays` for tests, `full` for the configuration, `wg export`, `device set` and the tokens themselves).
 
 **Too many failed logins (`429 rate_limited`).** The wait doubles with each failure up to 15 minutes, per client address. Wait, or
 restart the API container.

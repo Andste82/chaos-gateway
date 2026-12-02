@@ -51,10 +51,10 @@ keeps only the value's hash; once the dialog is closed, the value cannot be show
 anew. The [user guide](user-guide.md#api-tokens) describes the page.
 
 A token with the scope `full` manages the tokens from the command line as well: `chaosctl token create <name> --scope read|overlays|full
-[--expires-in 90d] [--out FILE]` prints the value once (or writes it to the file, readable only by its owner; a file it cannot
+[--expires-in 90d] [--out FILE]` prints the value once (without `--expires-in` the token never expires; `--out` writes the value to the file instead, readable only by its owner; a file it cannot
 write is refused before the token is made, and a token whose file cannot be finished is revoked again), `chaosctl token list`
 lists the tokens and marks the one the command uses with `*`, and `chaosctl token revoke <id|name>` revokes one. A token given
-with `--token-file` or `--token` wins over the variable `CHAOSGW_TOKEN`, so a script can switch tokens per command. A token with
+with `--token-file` or `--token` wins over the variables `CHAOSGW_TOKEN` and `CHAOSGW_TOKEN_FILE`, so a script can switch tokens per command. A token with
 the scope `read` reads, is refused where it needs more, and gets `401` once it is revoked:
 
 ```sh run
@@ -199,6 +199,11 @@ curl -sS -H "Authorization: Bearer $CHAOSGW_TOKEN" "$CHAOSGW_URL/api/v1/devices/
   "online": true,
 ```
 
+`observed.online` turns `true` at a sign of life of the device and `false` when it stays quiet: a device that has been quiet for the
+probe interval of its network (`presence.probe_interval`, 45 s by default, `0s` turns it off) gets an ARP request from the gateway
+and is offline a few seconds later when it does not answer; the spec (`DeviceObserved`) has the details. The events `device_online`
+and `device_offline` announce the changes.
+
 A configured device and a WireGuard client also have `dns`: their name in the gateway's DNS when their network has a DNS domain
 (`dns.domain`, #166), the address the DNS proxy answers for it and a `status` (`resolves`, or why it does not: `no_domain`, `no_label`,
 `no_address`, `outside_network`, `taken`, `shadowed`). A configured device gets a name of its own with `dns_name` in a revision, or with
@@ -206,7 +211,8 @@ A configured device and a WireGuard client also have `dns`: their name in the ga
 
 `GET /explain` says what the gateway does with one kind of traffic and why, without sending a packet: the verdict of the access rules,
 the fault that wins in each family (and the faults it overrides), and the route. Ask it before a test to see what a profile will do,
-and during a test to find out why a connection is refused:
+and during a test to find out why a connection is refused. `dst` is an address or a host name; a name in a DNS domain of the
+gateway is resolved as the DNS proxy answers it, and `source.device` and `destination.device` carry their `dns`:
 
 ```sh run
 curl -sS -H "Authorization: Bearer $CHAOSGW_TOKEN" \
@@ -345,7 +351,9 @@ post '{"target": {"device": "esp32-42"}, "dhcp": {"action": "short_lease", "leas
 
 Three of the certificate cases (`expired`, `not_yet_valid`, `hostname_mismatch`) are signed by the gateway's test CA, so only a device
 that trusts it (`trusts_test_ca: true`, with the CA from `GET /tls/ca` installed in a development firmware) can tell them from an
-unknown issuer. The cookbook has [a test with each](cookbook.md#a-device-that-must-reject-a-bad-certificate).
+unknown issuer. The cookbook has [a test with each](cookbook.md#a-device-that-must-reject-a-bad-certificate). The case
+`intercept` needs the optional interception proxy (`install.sh --interception`, [install guide](install.md#3-start-the-containers));
+without it a connection that the case selects is reset.
 
 ## Time faults and the NTP server
 
@@ -672,8 +680,9 @@ from: {probe: probe-iot}
 
 - **`chaosctl`** is a single Go binary for CI jobs: `chaosctl fault set`, `overlay create`, `run -f scenario.yaml --wait --junit
   report.xml`, `wait device`, `wait ntp`, `time set`, `with … -- command` (runs a command under a fault and always cleans up), `explain`,
-  `device show` (a device with its addresses and its DNS name), `reset`, and with the scope `full` `device set --dns-name`. It reads
-  `CHAOSGW_URL` and `CHAOSGW_TOKEN` (or `--token-file`) and trusts a self-signed gateway through `CHAOSGW_CA_CERT`,
+  `device show` (a device with its addresses and its DNS name), `reset`, and with the scope `full` `device set --dns-name` and
+  `token list|create|revoke`. It reads `CHAOSGW_URL` and `CHAOSGW_TOKEN` (or `CHAOSGW_TOKEN_FILE`; the flags `--token` and
+  `--token-file` win over both) and trusts a self-signed gateway through `CHAOSGW_CA_CERT`,
   `CHAOSGW_FINGERPRINT` or `CHAOSGW_INSECURE`. Standard output is data and standard error is talk, so `id=$(chaosctl fault set …)`
   works. Exit codes: `0` it holds or the run passed, `1` a check failed, `2` the run ended as error or aborted or the command failed,
   and `with` returns the exit code of its command (125 when `chaosctl` itself failed, 126 and 127 as `env(1)`). Cookbook: [a CI

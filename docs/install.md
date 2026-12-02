@@ -90,8 +90,8 @@ docker run --rm --entrypoint cat "$IMAGE" /usr/local/share/chaosgw/host-setup.sh
 It installs Docker if missing, loads the kernel modules now and at boot
 (`/etc/modules-load.d/chaos-gateway.conf`), enables IPv4 forwarding and the unprivileged ICMP socket of the ping of the diagnostics
 (`net.ipv4.ping_group_range`, M24) in `/etc/sysctl.d/90-chaos-gateway.conf`, makes the directories of the gateway's data (below), copies
-`compose.yaml`, `update.sh`, `host-setup.sh` and `env.example` out of the image into `/opt/chaosgw` (`--install-dir` changes it) and writes
-`/opt/chaosgw/.env`, which names the image and its version (an existing `.env` is kept, and the setup warns when it names another version than
+`compose.yaml`, `install.sh`, `update.sh`, `uninstall.sh`, `host-setup.sh` and `env.example`
+out of the image into `/opt/chaosgw` (`--install-dir` changes it) and writes `/opt/chaosgw/.env`, which names the image and its version (an existing `.env` is kept, and the setup warns when it names another version than
 `--image` does; a `compose.yaml` it replaces with other content is kept as `compose.yaml.bak`), keeps systemd-networkd off each test interface
 (below), prints the netplan changes the test interfaces need and ends with the check of each test interface. It never touches the uplink
 or the management configuration, or any netplan file, and it refuses, before it changes anything, a `--test-interface` that has the
@@ -166,7 +166,7 @@ docker compose ps
 ```
 
 `compose.yaml` holds all the containers (made from the files of `deploy/` by `tools/composegen`): the executor (the only privileged one),
-the API, Kea, BIRD, the holder of the service namespace and the DNS proxy, the TLS responder and the NTP server (UDP 123 on the gateway address, container `ntp`) that join it, and, under the profile
+the API, Kea, BIRD, the holder of the service namespace and the DNS proxy, the TLS responder and the NTP server (container `ntp`; it answers UDP 123 on the gateway address of each test network) that join it, and, under the profile
 `interception`, the interception proxy. They start in the order of plan §3.8: the executor first (the others wait for its health check),
 then the API, the holder and Kea, then the services that join the service namespace once the API is healthy. Every container restarts
 after a reboot (`restart: unless-stopped`, Docker starts at boot). The name of the project is `chaosgw`, whatever the directory is called.
@@ -324,8 +324,8 @@ goes through preview and apply like every other change. Things to know:
 
 `chaosctl` is in the image next to `chaosgw` (`/usr/local/bin/chaosctl`). It talks to the API with a token, so it runs
 anywhere that reaches the management network: copy the binary out of the image
-(`docker create --name tmp chaos-gateway && docker cp tmp:/usr/local/bin/chaosctl . && docker rm tmp`), or build it with
-`go build ./cmd/chaosctl`. Create a token once, with the scope `overlays` (faults, profiles, runs, captures; enough for a CI job; `chaosctl probe add`, `probe remove`, `device set`, `wg export` and `token` change the configuration, hand out a key or manage tokens and need the scope `full`).
+(`docker create --name tmp "$IMAGE" && docker cp tmp:/usr/local/bin/chaosctl . && docker rm tmp`), or build it with
+`go build ./cmd/chaosctl`. Create a token once, with the scope `overlays` (faults, profiles, runs, captures; enough for a CI job; `chaosctl probe add`, `probe remove`, `device set`, `wg export`, `certificate install`, `certificate reset` and `token` change the configuration, hand out a key or manage tokens and need the scope `full`).
 The easiest way is the web app: **API tokens** at the bottom of the navigation, **New token**, then copy the value and the
 `export` line the dialog shows once ([user guide](user-guide.md#api-tokens)). On a host that already has a token with the scope
 `full`, `chaosctl token create ci --scope overlays --out token` writes a new one to a file readable only by you (to use that file in
@@ -365,7 +365,7 @@ chaosctl device show esp32-42                          # network, addresses and 
 chaosctl device set esp32-42 --dns-name sensor-1      # reachable as sensor-1.<the network's domain> (scope full)
 ```
 
-`chaosctl intercept set` needs the interception proxy of `compose.tlsproxy.yaml` (section 3) and a device that trusts the test CA;
+`chaosctl intercept set` needs the interception proxy (the profile `interception`, section 3) and a device that trusts the test CA;
 `chaosctl tls ca regenerate --yes` replaces the test CA and needs a token with the scope `full`. The Interception screen of the web app does the same
 (the cases, the table of the exchanges, the CA buttons). `chaosctl help` lists the commands. A run that is waited for has a lease of 30 s that the client renews, and the overlays of
 `chaosctl with` have one too, so a CI job that is killed leaves no fault on the lab: the gateway removes it. The exit codes
@@ -482,8 +482,8 @@ it published in `/var/lib/chaosgw/service/api.pem`, never to whatever else liste
 listens and does not answer in time, or a running API container that nothing answers for on `CHAOSGW_UI_PORT` (its port is
 `management.ui_port` of the configuration when that is set: name it with `CHAOSGW_UI_PORT=PORT ./update.sh`), may have one, so the update stops (`--force` goes on). Then all containers are replaced together (the executor protocol
 version rejects a set of two versions), and the script waits for their health checks and for the API's own health (exit 5 with the way
-back when they do not come; the DNS proxy and the TLS responder cannot be healthy before the first configuration, so a gateway that is not
-set up yet is not waited for with them). The flags, mounts, capabilities and health checks of the containers belong to the version, so the
+back when they do not come; the DNS proxy, the TLS responder, the NTP server and the interception proxy cannot be healthy before the first
+configuration, so a gateway that is not set up yet is not waited for with them). The flags, mounts, capabilities and health checks of the containers belong to the version, so the
 script also reads `compose.yaml`, `env.example` and `update.sh` out of the new image, checks that compose file with your `.env`, and
 replaces the installed one just before the restart (the old one stays as `compose.yaml.bak`; `.env` is not touched, except that `--version V` writes `CHAOSGW_VERSION` into it after a healthy start). The update script
 the image carries is used from the next update on. A signal (Ctrl-C) during the wait ends the script without a restart. **The update stops the executor like any stop** (plan §3.8, D35): it removes the test networks, so the
@@ -506,7 +506,7 @@ failed check is a thing to fix, the others go on working.
 
 | Check | What it looks at | Fix |
 |---|---|---|
-| `host.tools` | `ip`, `tc`, `nft`, `ethtool`, `conntrack`, `iptables`, `wg`, `bird` are in the image | pull the image again |
+| `host.tools` | `ip`, `tc`, `nft`, `ethtool`, `conntrack`, `iptables`, `wg`, `bird`, `birdc` are in the image | pull the image again |
 | `host.iptables` | the nf_tables backend of `iptables` (Docker's `DOCKER-USER` chain is there) | `update-alternatives --set iptables /usr/sbin/iptables-nft` on the host, restart Docker |
 | `host.modules` | the required kernel modules; those that exist and are not loaded are loaded | `linux-modules-extra-$(uname -r)` for a kernel without them; the host setup loads them at boot |
 | `host.ip_forward` | `net.ipv4.ip_forward` (the first apply switches it on) | the host setup makes it permanent |
@@ -515,6 +515,7 @@ failed check is a thing to fix, the others go on working.
 | `host.proc_sys` | `/proc/sys` is writable in the executor's container | the executor container is privileged (`compose.yaml`) |
 | `host.netns` | a network namespace can be made, and `/run/netns` is shared with the host (`rshared`) | the mounts of the executor in `compose.yaml` |
 | `host.firewall` | no other firewall (`ufw`, `firewalld`, an `nft` table of your own) whose drop verdicts would hit test traffic | allow the traffic of the test networks there, or stop it |
+| `host.docker_pools` | no range of Docker's bridges or of its `default-address-pools` overlaps an address of the uplink, the management interface or a test network | other ranges in `/etc/docker/daemon.json` ([Docker's own networks](#dockers-own-networks)) |
 | `host.data.<dir>` | the directories below `/var/lib/chaosgw` exist, belong to the API's user (the secrets: mode 0700) | `sudo sh /opt/chaosgw/host-setup.sh --data-only` |
 
 ## Moving from named volumes (an installation before M28)

@@ -183,7 +183,17 @@ profiles `.env` has already) when you want to inspect and change the HTTP(S) tra
 a device that trusts the test CA. Like the DNS proxy and the TLS responder it is healthy only in the service namespace that the
 first configuration attaches: `install.sh` waits for it on a gateway that is set up (exit 5 when it does not become healthy) and
 says that it comes up with the first configuration otherwise, and `update.sh` keeps the profile and waits for it with the other
-containers. Without it the other cases work, and a connection that an interception case selects is
+containers. On an installation that runs already, enable it in `.env` and start it; the other containers stay as they are:
+
+```sh host
+cd /opt/chaosgw
+echo COMPOSE_PROFILES=interception | sudo tee -a .env   # or add interception to a COMPOSE_PROFILES line .env has
+sudo docker compose up -d
+```
+
+`update.sh` has no switch for it: what `.env` says is what an update keeps. To turn the proxy off again, take `interception`
+out of `COMPOSE_PROFILES` and remove its container with `sudo docker compose rm -sf tls-proxy` (a service of a profile that is
+not enabled is no orphan to Compose: `up -d` leaves it running). Without it the other cases work, and a connection that an interception case selects is
 reset (the health check lists the component `tls_proxy` as degraded while such a case is in force). The proxy checks the
 certificates of the servers it connects to against the bundle of mitmproxy: set `CHAOSGW_UPSTREAM_CA_FILE` (a CA file that you
 mount into the container, below) for servers with a private CA, or `CHAOSGW_UPSTREAM_INSECURE=1` to verify nothing. These

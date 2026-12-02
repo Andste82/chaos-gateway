@@ -35,7 +35,8 @@ The script can be run again whenever it stopped: every step checks what is there
 step missing, most often a test interface that the operating system still configures (a netplan entry); do what it says and run it again.
 When it is done it prints where the setup wizard is (`https://<management address of this host>:8443`) and the command that shows the
 one-time setup token. `sh install.sh --help` lists the options: `--test-interface` (repeatable), `--version`, `--image` (a full reference,
-for a local build or a mirror), `--dir` (default `/opt/chaosgw`), `--no-pull` and `--no-start`.
+for a local build or a mirror), `--dir` (default `/opt/chaosgw`), `--no-pull`, `--no-start` and `--interception` (the optional
+interception proxy, [section 3](#3-start-the-containers)).
 
 The two other scripts are in `/opt/chaosgw` afterwards:
 
@@ -177,8 +178,12 @@ start; the certificate to install on a development firmware is `GET /api/v1/tls/
 
 The **interception proxy** is the optional container for the TLS case `intercept` (plan §2.8, M22): mitmproxy with the
 gateway's addon, in the service namespace behind the TLS responder. It starts with the profile `interception`
-(`COMPOSE_PROFILES=interception` in `.env`, then `docker compose up -d`) when you want to inspect and change the HTTP(S) traffic of
-a device that trusts the test CA. Without it the other cases work, and a connection that an interception case selects is
+(`COMPOSE_PROFILES=interception` in `.env`, then `docker compose up -d`; `install.sh --interception` writes that line, next to
+profiles `.env` has already) when you want to inspect and change the HTTP(S) traffic of
+a device that trusts the test CA. Like the DNS proxy and the TLS responder it is healthy only in the service namespace that the
+first configuration attaches: `install.sh` waits for it on a gateway that is set up (exit 5 when it does not become healthy) and
+says that it comes up with the first configuration otherwise, and `update.sh` keeps the profile and waits for it with the other
+containers. Without it the other cases work, and a connection that an interception case selects is
 reset (the health check lists the component `tls_proxy` as degraded while such a case is in force). The proxy checks the
 certificates of the servers it connects to against the bundle of mitmproxy: set `CHAOSGW_UPSTREAM_CA_FILE` (a CA file that you
 mount into the container, below) for servers with a private CA, or `CHAOSGW_UPSTREAM_INSECURE=1` to verify nothing. These

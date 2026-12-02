@@ -89,6 +89,20 @@ for (const [width, height] of [
     const headBottom = (await head.boundingBox())!.y + (await head.boundingBox())!.height;
     await expect.poll(async () => (await link.boundingBox())!.y).toBeGreaterThanOrEqual(headBottom);
 
+    // issue #172: on a laptop window the list fits the page, with its actions in view; MAC and Traffic wait for a
+    // wider window (they are on the device's page), and on a phone the list still scrolls sideways with its actions
+    // kept at the right edge
+    await main.evaluate((el) => el.scrollTo(0, 0));
+    const edit = page.getByRole('button', { name: 'Edit ESP32-42', exact: true });
+    if (width >= 1280) {
+      expect(await main.evaluate((el) => el.scrollWidth - el.clientWidth), 'sideways scroll of the page').toBeLessThanOrEqual(1);
+      await expect(page.getByRole('columnheader', { name: 'MAC' })).toBeHidden();
+      await expect(edit).toBeInViewport({ ratio: 1 });
+    } else {
+      const box = (await edit.boundingBox())!;
+      expect(box.x + box.width, 'Edit at the right edge of the window').toBeLessThanOrEqual(width);
+    }
+
     // the offline banner too takes height from the page, not from the window
     gw.unreachable = true;
     await page.evaluate(() => (window as unknown as { __sse: { fail: () => void } }).__sse.fail());

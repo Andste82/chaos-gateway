@@ -40,6 +40,8 @@ test('many devices: all pages are listed, search and filter chips narrow them', 
 test('the rows show identity, traffic, faults and status, and open the device', async ({ page }) => {
   const gw = MockGateway.sample();
   await gw.install(page);
+  // a window wide enough for MAC and Traffic (issue #172: a narrower one leaves them out)
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/devices');
 
   const esp = page.getByTestId('device-row').filter({ hasText: 'ESP32-42' });

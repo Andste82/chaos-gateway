@@ -113,6 +113,8 @@ It also shows the device's **DNS name** (`kamera-flur-1.lab.internal → 10.10.0
 configured device is reachable by name in the domain of its network ([Device names and domains](#device-names-and-domains)). While a
 change not applied yet gives the device another name (a DNS name, a rename that derives another one, a move to another network), the
 row marks the name it will have. The device list's search finds a device by that name too.
+The device list shows the MAC address and the traffic of each device only in a window wide enough for all its columns (about 1480 px);
+a narrower one leaves them out, so the list fits a laptop screen, and the device page has both.
 
 ## Faults and profiles
 

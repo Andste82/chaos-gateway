@@ -117,7 +117,11 @@ async function remove(d: DeviceView) {
 const blocked = computed(() => !!state.data.value?.pending_confirm || connection.offline);
 
 const networkName = (id: string | undefined) => (id ? (names.value.network?.(id) ?? '—') : '—');
-const cols = 'grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170px_minmax(140px,1.2fr)_90px_136px]';
+// MAC and Traffic only where the window has room for all eight columns (about 1170 px of list next to the sidebar);
+// below that the list leaves them out (both are on the device's page) and fits a laptop window (issue #172)
+const cols =
+  'grid-cols-[minmax(150px,1.3fr)_130px_minmax(80px,0.7fr)_minmax(140px,1.2fr)_90px_136px] min-[1480px]:grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170px_minmax(140px,1.2fr)_90px_136px]';
+const wide = 'hidden min-[1480px]:block';
 </script>
 
 <template>
@@ -161,19 +165,19 @@ const cols = 'grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170p
       <div role="row" class="data-head sticky -top-6 z-10 grid h-10 items-center gap-3 bg-surface px-4" :class="cols">
         <span role="columnheader">Name</span>
         <span role="columnheader">IP</span>
-        <span role="columnheader">MAC</span>
+        <span role="columnheader" :class="wide">MAC</span>
         <span role="columnheader">Network</span>
-        <span role="columnheader">Traffic ↑ / ↓</span>
+        <span role="columnheader" :class="wide">Traffic ↑ / ↓</span>
         <span role="columnheader">Faults</span>
         <span role="columnheader">Status</span>
-        <span role="columnheader"><span class="sr-only">Actions</span></span>
+        <span role="columnheader" class="sticky right-0 self-stretch bg-surface"><span class="sr-only">Actions</span></span>
       </div>
       <div class="[&_a]:scroll-mt-12 [&_button]:scroll-mt-12">
         <div
           v-for="d in rows"
           :key="d.id"
           role="row"
-          class="data-row grid cursor-pointer items-center gap-3 px-4 py-2 text-sm"
+          class="data-row group grid cursor-pointer items-center gap-3 px-4 py-2 text-sm"
           :class="cols"
           data-testid="device-row"
           @click="router.push(`/devices/${d.id}`)"
@@ -211,21 +215,22 @@ const cols = 'grid-cols-[minmax(150px,1.3fr)_130px_160px_minmax(80px,0.7fr)_170p
             >
           </span>
           <span role="cell" class="mono truncate text-[13px]">{{ d.observed.addresses?.join(', ') || '—' }}</span>
-          <span role="cell" class="mono truncate text-[13px] text-text-2">{{ d.observed.macs?.join(', ') || '—' }}</span>
+          <span role="cell" class="mono truncate text-[13px] text-text-2" :class="wide">{{ d.observed.macs?.join(', ') || '—' }}</span>
           <span role="cell" class="truncate text-text-2">
             <RouterLink v-if="d.network && networkName(d.network) !== '—'" :to="`/networks/${d.network}`" class="text-text-2" @click.stop>{{
               networkName(d.network)
             }}</RouterLink>
             <template v-else>—</template>
           </span>
-          <span role="cell" class="mono text-[13px] text-text-2"
+          <span role="cell" class="mono text-[13px] text-text-2" :class="wide"
             >{{ formatByteRate(d.observed.upload_bps) }} / {{ formatByteRate(d.observed.download_bps) }}</span
           >
           <span role="cell" class="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="device-faults">
             <FaultChip v-for="f in deviceFaults(d, bodies)" :key="f" :text="f" />
           </span>
           <span role="cell"><StatusDot v-bind="deviceStatus(d)" /></span>
-          <span role="cell" class="flex justify-end gap-1.5" data-focus-group>
+          <!-- the actions stay in view where the list is still wider than the page (a phone): sticky at the right edge -->
+          <span role="cell" class="sticky right-0 flex justify-end gap-1.5 bg-surface group-hover:bg-surface-2" data-focus-group>
             <template v-if="isConfigured(d)">
               <button
                 v-if="removed(d)"

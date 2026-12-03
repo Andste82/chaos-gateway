@@ -771,7 +771,10 @@ func holderPIDFileReusedByAnotherProcess(t *testing.T, ctx context.Context, vm *
 	}
 	// the next holder writes its own PID file and heals the namespace
 	must("sudo docker rm -f chaosgw-pidreuse >/dev/null")
-	must(compose + " up -d --force-recreate svcns dns tls ntp")
+	// the interception proxy is a member of the namespace like dns, tls and ntp: recreated with them, it names the new holder (a
+	// container that is only restarted keeps the network of the removed one, and Docker cannot start it after the reboot below:
+	// nightly run 47003969000)
+	must(compose + " up -d --force-recreate svcns dns tls ntp tls-proxy")
 	for _, s := range []string{"svcns"} {
 		waitHealthy(t, ctx, vm, compose, s)
 	}

@@ -334,7 +334,7 @@ func upgradeFromThePreviousRelease(t *testing.T, rel appliance.Release, previous
 		t.Fatalf("the active revision before the update is %d, want %d", activeBefore.id, rev2)
 	}
 	caBefore := upgradeCA(t, must, readToken)
-	certBefore := must("sudo sha256sum < /var/lib/chaosgw/secrets/tls/cert.pem")
+	certBefore := must("sudo cat /var/lib/chaosgw/secrets/tls/cert.pem | sha256sum")
 	execBefore := execInterfaces(t, must)
 	if !slices.Contains(execBefore, "lan0") {
 		t.Fatalf("the executor's state file does not name lan0: %v", execBefore)
@@ -351,7 +351,7 @@ func upgradeFromThePreviousRelease(t *testing.T, rel appliance.Release, previous
 	scriptOf := func(image string) string {
 		return must("sudo docker run --rm --entrypoint cat " + image + " /usr/local/share/chaosgw/update.sh | sha256sum")
 	}
-	installedScript := func() string { return must("sudo sha256sum < /opt/chaosgw/update.sh") }
+	installedScript := func() string { return must("sudo cat /opt/chaosgw/update.sh | sha256sum") }
 	if installedScript() != scriptOf(installed) {
 		t.Fatalf("/opt/chaosgw/update.sh is not the one of %s: the update would not be made with the script of the previous release", installed)
 	}
@@ -419,7 +419,7 @@ func upgradeFromThePreviousRelease(t *testing.T, rel appliance.Release, previous
 	if got := upgradeCA(t, must, readToken); got != caBefore {
 		t.Error("the test CA is another one after the update")
 	}
-	if got := must("sudo sha256sum < /var/lib/chaosgw/secrets/tls/cert.pem"); got != certBefore {
+	if got := must("sudo cat /var/lib/chaosgw/secrets/tls/cert.pem | sha256sum"); got != certBefore {
 		t.Error("the HTTPS certificate is another one after the update")
 	}
 	reaches("after the update")

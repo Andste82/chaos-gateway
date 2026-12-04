@@ -1,0 +1,531 @@
+{
+  "admin_password": "release data password v1.1.0",
+  "api_clock": {
+    "end": "2026-12-04T18:48:05.7Z",
+    "start": "2026-12-04T18:47:43Z"
+  },
+  "audit_last_id": "55",
+  "captures": [
+    "ac8f85eb-17da-4611-8756-24165d275d57"
+  ],
+  "commit": "6d15b95a59f8ed2e80161aab11f936daa32cfc90",
+  "configuration_schema_version": 1,
+  "export_once_exported": [
+    "7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1"
+  ],
+  "files": {
+    "data/api/generation": "40510175845988f13f6162ed8526f0b09f73384467fa855e1e79b44a56562a58",
+    "data/api/idempotency.json": "ad514e0cb51db65b4e29598de4aa0d299e5355dc76bd752112a39a80ff33756b",
+    "data/api/runs/17867bbb-2774-41df-92cb-c7959c854285/events.jsonl": "27cda7f6b7f6268b2161aaa86af48049527b1fe5db4dc1593bb7596cb0ad3d4d",
+    "data/api/runs/17867bbb-2774-41df-92cb-c7959c854285/run.json": "d3fbe15e9c5efa56e9b0a6ace5ba4b14f9f96d2947bed74c0bdea1e8d3ae8367",
+    "data/api/runs/7ae4a9bf-0554-485c-9916-700249e3d11a/events.jsonl": "025e114f827c1e55810cc1d38a232c5fdd7be485cb2fadcc8086a001d14ef7c1",
+    "data/api/runs/7ae4a9bf-0554-485c-9916-700249e3d11a/run.json": "e200a2262cebf7a529d9c1706a6810fbf2c17edae0a0fc70281cb2e087055a16",
+    "data/audit/audit.jsonl": "8f50274f3e8b70431650c18ddcb249d32f49ae129117bbf495d2cff2f57a0e10",
+    "data/captures/ac8f85eb-17da-4611-8756-24165d275d57/capture.json": "4bd3854df43322a02cf8311ce3879fe04788e5e11c609c4e040b9c474223adc4",
+    "data/captures/ac8f85eb-17da-4611-8756-24165d275d57/capture.pcapng": "12dade88305ed01105f9a63a3b2cce8d7c1dc4597fa89727adffc796c4670ec2",
+    "data/revisions/config.json": "e278104a8c0006c376ae6a2b1c54005ea5426a7a08f6f0004fe4c48f1b703e21",
+    "data/revisions/revisions/000001.json": "040942a879a4f007f1a90c0cc459007ba5129aaa7ecb5472e9df264e30f2a1b2",
+    "data/revisions/revisions/000001.status.json": "4bb53242bcc36169494753586d587285a07e50f26bb157b0a28891ed7d6f4c2c",
+    "data/revisions/revisions/000002.json": "81b707d1d7ca0dc3cbfd861929bdeca7d79bd8d9857b8d32373d4cc7af21f6cc",
+    "data/revisions/revisions/000002.status.json": "a6ab43fbd25e383d963b51e15444a464de3b81004018cc92ac44f0f94849f45a",
+    "data/revisions/revisions/000003.json": "e9b4af457ef0f09e1a7a2d5365f3ad742e74d7b13d2af3b7f26e376304a9af52",
+    "data/revisions/revisions/000003.status.json": "aa71e4af298bcac55720efed71b1a5889163680d4a973683914907b535f49b99",
+    "data/revisions/revisions/000004.json": "e8cd194c55293b385cc2de544cbefd7f529b5c28f52892c54cb9b413aa7b90a5",
+    "data/revisions/revisions/000004.status.json": "8ee2ef2c977be6c4b195a71a9fd9254ed21087c06b132985decff8bba97a7b19",
+    "data/revisions/revisions/000005.json": "23e6558fac2d8cbabb9596b528a82b881b3a97691fbb07eaf14b18b83f4ff9f3",
+    "data/revisions/revisions/000005.status.json": "440c15ca856e9401f79bf749f852488d73ac5284a266c40ffd29dbcb2a94a936",
+    "data/revisions/revisions/000006.json": "36e12e50a2bcd1ece151f6195f28b1f70bad372a2c06d5bf2aeb42aeb213ec10",
+    "data/revisions/revisions/000006.status.json": "71144021bb6882db2f53f159a119673274f4816fe274786d61ce2f27b0de99d3",
+    "data/revisions/revisions/000008.json": "b99b48dc5a80d42f9fa5e722cd8c691ae03c68c6b8fd65a553e2be92596b2b27",
+    "data/revisions/revisions/000008.status.json": "5dcc5a35308f50a1144eaf51be706817b8601e942f2ac89cfe838b94bd221bda",
+    "data/secrets/auth/auth.json": "a7ad1d11db9b919f8c1aa434193418d85ab90a039619b138c5c483214b143827",
+    "data/secrets/tls/cert.pem": "cfc7b5371d881a9848687ee5b26cb93013663383d33f01029a59605c69e8104d",
+    "data/secrets/tls/key.pem": "ff10cd8d8616287a947f05c5217c4a6cf5a88993d63541f751d1df061531eb05",
+    "data/secrets/tls/ui.pem": "bb1dd162c4164c3852543fc9847ec287013833f722c6e47eaeb5ab24f6cbf3ed",
+    "data/secrets/wireguard/4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54.json": "0c3f972bed33f63d4afbabb3137b2e205b43eb8b12bc81df638abfe3fcbeb95b",
+    "data/secrets/wireguard/5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f.json": "f4379d6c0ef1918a2eec25c63fcbf71ff8955f7df748c0ae228020f191c33993",
+    "data/secrets/wireguard/7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d.json": "07550aaf49d51572508c97f99f21eb52ca6080fbf8ea17e5b5df876c50f785fe",
+    "data/secrets/wireguard/7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1.json": "6284f789bfe6b19342df5feac85cf37684462053ea223ce820d95357ac925547",
+    "data/secrets/wireguard/8091a2b3-cd4e-4f50-9162-7d8e9fa0b1c2.json": "ef578f2368290da7cd1a61751a28168329869e6ee8aa77af1f8601506ddc67f3",
+    "data/secrets/wireguard/9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.json": "7776f78f0805c6b97ed8e60c4264a38aed9572c163a62197725e6a66d33d2098",
+    "data/secrets/wireguard/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d.json": "017c128d0b8e3b895664858fabdb50d08a1e511225fed92807ef02f7be5a4384",
+    "data/secrets/wireguard/c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f.json": "3e279d7ad0befc35bad15623b70e92f465b083f081d64879a7c2b90ee05e52c8",
+    "data/service/token": "969ede43d36dfd50d4f5fa0ad732114d0e374d3a294f56c0be4e207529cefe60",
+    "data/tlsca/test-ca.key": "13bb7296a756a0b16e68d1c7cd48c77de737c64923a468863c92472e513f30f5",
+    "data/tlsca/test-ca.pem": "6e989a08550d64401b15cadc94c963f69a5c6e62e4b81ad7bc6862dd99bc7609",
+    "data/tlsca/unknown-ca.key": "0195c6c30e5ba9fb83637f6351c375f11bc9893b2e2da39599dc56592e9fa9a7",
+    "data/tlsca/unknown-ca.pem": "2a64df3cc1cdcf32f455e40a7c3cb1eafc7c47468fbd3696251d9861c0e03768",
+    "expected/active-secrets.json": "4cc9d821cf251ff8a5499a52b6d4ba6fd26ab6135a434e1517af6f33e7b98c49",
+    "expected/active.yaml": "12d293d3c886985b03dc2bdf0119ed10cf4ec765c018a2cea5a0360ab61c9aa2",
+    "expected/captures/ac8f85eb-17da-4611-8756-24165d275d57.json": "ba4702f63f7fa9f617bc4b4be63e53f6796a8b9be529f88bc24c109e8733f768",
+    "expected/certificate.json": "ce27109bb40c94a1807f570006cdb1363e1b34f5335607b0357c5fc229d96df3",
+    "expected/idempotency/body.json": "8a36c2d8e4323a09c69cd0d0a3bfb895aca109a2f19f7d5560efe6c57b9f78b1",
+    "expected/idempotency/response.json": "feeec6627d1fe9e5ed0b3207b7759ce8e73ccf91436609ce7db07167f5a0314c",
+    "expected/linux.json": "1ddb41e977e5cd7f2be3b2255745d796c91b9bad6c8f2d14a73f8dffaf3d691b",
+    "expected/networks/0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21.json": "e08bfabffacd484e8f1f81fef2570a635d373b7574bcc72abb28eb05bc579887",
+    "expected/networks/1c8d7b4f-2a3e-4d6c-8b9f-8e7d6c5b4a32.json": "36d987dd7523f330d3c3352ab7fb987d18e024ecf97c568299dac5364da897be",
+    "expected/networks/4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54.json": "103af1c0f48dbf6d7e581e979f4ef1d177e7d39f30d16b7e378fa197a89bef6b",
+    "expected/networks/7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d.json": "1069d5d468dbe87980c71b328b078680b1a5e9bff14543a1b460d7491864fd9a",
+    "expected/networks/c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f.json": "ad65a8d0f159f95243638cc366c406d7a80e9435abf0d574e32510902cd6b86c",
+    "expected/ntp-config.json": "397616719dd5d1f5048a4381e62ced4798a3936da134117bb1e9de59716b0ea0",
+    "expected/overlays/linux.json": "d9ad5d6d3370f70a3471f93d6ef986ce04a34f09396d56ed8c376be500aacea5",
+    "expected/overlays/ntp-config.json": "958534872be5a6455ae96b7517a2203e4810f57d652fb615e717c3e7bbd66375",
+    "expected/overlays/target.json": "cf140de651b0503334167e4399fca61ade5aba93522b35922fd1920722f2756a",
+    "expected/overlays/tls-config.json": "75d21a909bfb285b5dd507fdbe536241428020c90224d19ee792f2d48b87383c",
+    "expected/revisions.json": "3db2932e7dcd17e69911d8dba64d7fa6abe88891000d33f6f21200fede556ed4",
+    "expected/revisions/1.json": "92aeea63a6d4afe8eb8a29b8ad15bf5c863a086c7d5211ecba2b95d57ec521b1",
+    "expected/revisions/2.json": "02e93ab3ab1be4514a2c0f32696085fb8d2fd570894b4cf9942548d74a43c616",
+    "expected/revisions/3.json": "03d181e5f11d2fd9e17515a4b169212c033943d0580d492c1a52faa0b0fa27e1",
+    "expected/revisions/4.json": "1c3cde2f78b8ad5031fcb33b1afc98f357e325b5cdab6a698acfdc1c4a8b3717",
+    "expected/revisions/5.json": "8192b2485c9bc0c9b8d21fbd98b6b94fba807c2d812edc9ed95a8b9511ed8c52",
+    "expected/revisions/6.json": "529cb0222b9398cb888e190eb8421294639aa952cfa6729da04ca6b807c881b5",
+    "expected/revisions/8.json": "5f207e68c601f9c23042d76a9e564b3c38ecc129d87b79fc52ac36dc1c201597",
+    "expected/runs.json": "742583d3fdde580f92050fc4551e9eb8db2fac3f97282ef7070b246a825c46e5",
+    "expected/runs/17867bbb-2774-41df-92cb-c7959c854285/events": "27cda7f6b7f6268b2161aaa86af48049527b1fe5db4dc1593bb7596cb0ad3d4d",
+    "expected/runs/17867bbb-2774-41df-92cb-c7959c854285/report.json": "3f86fcd572058f8c3df8ab2cfb813f95c013b0e66429716ad1a32ec25a985775",
+    "expected/runs/17867bbb-2774-41df-92cb-c7959c854285/report.xml": "de39e6b5c650ffa2296e7be50eeb896e89bdccd76325e56d3e960867039e063e",
+    "expected/runs/7ae4a9bf-0554-485c-9916-700249e3d11a/events": "025e114f827c1e55810cc1d38a232c5fdd7be485cb2fadcc8086a001d14ef7c1",
+    "expected/runs/7ae4a9bf-0554-485c-9916-700249e3d11a/report.json": "bd6ee300ad34358b461c770b762ce6d4f82ab6c363fc64b43339ce6806079a17",
+    "expected/runs/7ae4a9bf-0554-485c-9916-700249e3d11a/report.xml": "692e63a97ebe21a5af2c8824f7248ab0044d63502b3f72dccbaf26cc0ea01264",
+    "expected/state.json": "3578c8177a7233fe725017927ad0f45e5107b549c97dc080c6466939427aae39",
+    "expected/target.json": "b5bc7a53a9bb542b0cbe9f8bf582c43191f535e61927579b6376a6117e7efe69",
+    "expected/tls-ca.pem": "6e989a08550d64401b15cadc94c963f69a5c6e62e4b81ad7bc6862dd99bc7609",
+    "expected/tls-config.json": "c41b9cea4116b4b920816f5df9ef44c80d79873f8801769d3072885ee6754e73",
+    "expected/views/devices.json": "5e3c5d1222c3296c1371b77ba34005755ef6e10b13378b3ccbb648e18a593877",
+    "expected/views/faults.json": "1b4772ae57877f649d77ddee75b3c169bd90d6b551def2296529df84cee99d69",
+    "expected/views/groups.json": "5529bbf80cfd710d0c8cbbff510e7b5b95da2f766ce5684e888e257ef5f4caa9",
+    "expected/views/networks.json": "e856fbd5d9f821f28214511004a58f08e07c73ab967e40225efb4758c84b9e8d",
+    "expected/views/port-forwards.json": "e19b1152a98802913487f347b19ead2f4b7b17f7fbbd62d888030876e8703f7a",
+    "expected/views/probes.json": "d435129ea662ce7f404dc014c5271431acec8c9700b42c66846c09a730b7119a",
+    "expected/views/profiles.json": "0b669ddd1725d3dc24629278749fcc894bc69a98b98e18099e3f399190ed2508",
+    "expected/views/rules.json": "62dec01b38fca69643904e6b920fc1e2b7091f66fa7664351143e452ff21a278",
+    "expected/views/scenarios.json": "f8254251fbda60ecf351d408860e4ab3118e8363d0992267a3338f50ac4a1011",
+    "expected/wireguard/admin-laptop.conf": "a4b84349969278528866fb535ff4f6ddd173e870d705d2b040cc08d06b5981d4",
+    "expected/wireguard/lab-hub-rA.conf": "e5d99bbbc9f64782b8ed2802841e84aa34f6c7d3fa59d4f2c822687a6e940e2b",
+    "expected/wireguard/lab-hub-rD.conf": "0643e10f10d91f3683bb59a3f39a7603241fe7b5b31751de56992310effaa7be",
+    "expected/wireguard/lab-hub-rD.second.conf": "87c77ba0a12cd7112a0248e0ef88016c056fa4b9804f6f604e0f774742921a03",
+    "expected/wireguard/site-b.bird": "071d5e07ea5f1e712752166f3b02e1bdfe36f9406c01a255b4b2168aa72f1c56",
+    "expected/wireguard/site-b.conf": "6d6e7f83d0af11224e54751e8aa53dda548c06edea8d6562c1f076f96bbd934c"
+  },
+  "generated_at": "2026-12-04T18:47:43Z",
+  "generation": "1000",
+  "host": {
+    "defaults": [
+      {
+        "dev": "mgmt0",
+        "gateway": "192.168.56.254",
+        "metric": 0
+      }
+    ],
+    "links": [
+      {
+        "kind": "veth",
+        "mac": "02:00:00:00:00:01",
+        "name": "lan0"
+      },
+      {
+        "kind": "veth",
+        "mac": "02:00:00:00:01:01",
+        "name": "lan1"
+      },
+      {
+        "kind": "",
+        "mac": "00:00:00:00:00:00",
+        "name": "lo"
+      },
+      {
+        "addrs": [
+          "192.168.56.1/24"
+        ],
+        "kind": "veth",
+        "mac": "02:00:00:00:03:01",
+        "name": "mgmt0"
+      },
+      {
+        "addrs": [
+          "203.0.113.1/24"
+        ],
+        "kind": "veth",
+        "mac": "02:00:00:00:02:01",
+        "name": "wan0"
+      }
+    ],
+    "service_ns": "cgsvc",
+    "tls_names": [
+      "localhost",
+      "gateway.test"
+    ]
+  },
+  "https_certificate_sha256": "beacc58466847b48bf02f06dd6bbb5559d6cb381b85eb11e9ba6415c1a369bf9",
+  "idempotency": {
+    "body_file": "idempotency/body.json",
+    "body_sha256": "8a36c2d8e4323a09c69cd0d0a3bfb895aca109a2f19f7d5560efe6c57b9f78b1",
+    "if_match": "\"3\"",
+    "key": "rd-idem-4",
+    "path": "/revisions?message=rd%3A+a+stored+scenario+and+the+settings",
+    "revision": 4,
+    "token": "rd-full"
+  },
+  "networks": {
+    "Bench": "1c8d7b4f-2a3e-4d6c-8b9f-8e7d6c5b4a32",
+    "IoT": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21",
+    "admin": "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
+    "lab-hub": "4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54",
+    "site-b": "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f"
+  },
+  "object_ids": {
+    "devices": [
+      "2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d",
+      "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
+      "1d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a",
+      "2e3f4a5b-6c7d-4e8f-9a0b-1c2d3e4f5a6b",
+      "8091a2b3-cd4e-4f50-9162-7d8e9fa0b1c2",
+      "5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e",
+      "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f",
+      "6e7f8091-ab2c-4d3e-9f40-5b6c7d8e9fa0",
+      "7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1",
+      "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+    ],
+    "faults": [
+      "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5f",
+      "8e9f0a1b-2c3d-4e4f-9a6b-7c8d9e0f1a2b",
+      "7d8e9f0a-1b2c-4d3e-8f5a-6b7c8d9e0f1a",
+      "9f0a1b2c-3d4e-4f5a-8b7c-8d9e0f1a2b3c",
+      "0a1b2c3d-4e5f-4a6b-9c8d-9e0f1a2b3c4e"
+    ],
+    "groups": [
+      "4a5b6c7d-8e9f-4a0b-9c2d-3e4f5a6b7c8d",
+      "3f4a5b6c-7d8e-4f9a-8b1c-2d3e4f5a6b7c"
+    ],
+    "networks": [
+      "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d",
+      "1c8d7b4f-2a3e-4d6c-8b9f-8e7d6c5b4a32",
+      "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21",
+      "4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54",
+      "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f"
+    ],
+    "port-forwards": [
+      "6d7e8f9a-0b1c-4d2e-8f3a-4b5c6d7e8f9a"
+    ],
+    "probes": [
+      "5b6c7d8e-9f0a-4b1c-8d3e-4f5a6b7c8d9e"
+    ],
+    "profiles": [
+      "b9b6e3e5-b89a-5b25-b7af-b1ac017bda16",
+      "4f5a6b7c-8d9e-4f0a-9b1c-2d3e4f5a6b72",
+      "6a7b8c9d-0e1f-4a2b-8c3d-4e5f6a7b8c9e",
+      "2edb0767-5e4b-5ae3-a8be-e066ce5f5afe",
+      "06f8da2c-f8a8-5d89-ad2b-e5b795d7a48a",
+      "0aba41c3-7349-5244-8c84-b7490b805960",
+      "ad24af2d-f184-5d04-b8c4-01f24c86ddcf",
+      "5b455ed0-e2bf-5910-8dc6-7a0af428025c",
+      "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c84",
+      "63bd31e5-b657-50bf-b7cf-843916104518",
+      "39c3e0cb-b84a-5104-8954-c629612acf8e",
+      "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e60",
+      "1a1ebde7-54eb-5d9f-b768-12fa8fc1df67",
+      "35e4fa1e-2dba-5356-8169-2ce5b7c65c62",
+      "68a521c8-2dea-5d0f-b6b2-3a83d601537c",
+      "f564dfd6-68af-5ad9-ade8-acc59e527c90",
+      "0d6f4221-e214-5920-87b5-8b61736318ce",
+      "13ccac50-8353-53f0-9c89-bb44be9021ca",
+      "c1dab135-4a46-5b42-8f31-ac40cff25a7b",
+      "866d37d3-4e54-56eb-87b0-834f697eb522",
+      "16ee6339-08ca-5c47-a34b-f89f32070b14"
+    ],
+    "rules": [
+      "c4d5e6f7-0179-4a8b-9c0d-1e2f3a4b5c6e",
+      "6c7d8e9f-0a1b-4c2d-8e4f-5a6b7c8d9e0f"
+    ],
+    "scenarios": [
+      "4e5f6a7b-8c9d-4e0f-9a2b-3c4d5e6f7a82",
+      "3d4e5f6a-7b8c-4d9e-8f1a-2b3c4d5e6f71",
+      "5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c83"
+    ]
+  },
+  "overlay_leases": [
+    {
+      "hostname": "esp32-42",
+      "ip": "10.10.0.42",
+      "mac": "24:0a:c4:00:00:42",
+      "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+    },
+    {
+      "hostname": "bench-pc",
+      "ip": "10.20.0.150",
+      "mac": "3c:52:82:00:00:07",
+      "network": "1c8d7b4f-2a3e-4d6c-8b9f-8e7d6c5b4a32"
+    },
+    {
+      "hostname": "Camera_Hall",
+      "ip": "10.10.0.43",
+      "mac": "9c:8e:cd:00:00:43",
+      "network": "0b7c6a3e-1f2d-4c5b-9a8e-7d6c5b4a3f21"
+    }
+  ],
+  "overlays": [
+    {
+      "body": {
+        "profile": "cloud-broken",
+        "target": {
+          "device": "esp32-42"
+        }
+      },
+      "id": "01a24262-4720-778a-82a6-eb19b2a68df2",
+      "name": "the profile cloud-broken on esp32-42"
+    },
+    {
+      "body": {
+        "dns": {
+          "action": "wrong_answer",
+          "answers": [
+            "10.10.0.9"
+          ],
+          "names": [
+            "time.example.com"
+          ]
+        },
+        "target": {
+          "network": "IoT"
+        }
+      },
+      "id": "01a24262-47b9-7a11-89c7-4dbe805072cd",
+      "name": "a DNS fault of IoT"
+    },
+    {
+      "body": {
+        "target": {
+          "device": "bench-pc"
+        },
+        "tls": {
+          "case": "expired",
+          "ports": [
+            443
+          ]
+        }
+      },
+      "id": "01a24262-480f-7498-85fe-f8cc4ccb8e82",
+      "name": "a TLS case of bench-pc"
+    },
+    {
+      "body": {
+        "dhcp": {
+          "action": "set_options",
+          "options": {
+            "domain": "other.test"
+          }
+        },
+        "target": {
+          "network": "Bench"
+        }
+      },
+      "id": "01a24262-486b-7da8-9c46-fba9e6f50e55",
+      "name": "the DHCP options of Bench"
+    },
+    {
+      "body": {
+        "dhcp": {
+          "action": "short_lease",
+          "lease_time": "30s"
+        },
+        "target": {
+          "device": "bench-pc"
+        }
+      },
+      "id": "01a24262-48d5-7378-8375-f70348a9a88e",
+      "name": "a short lease of bench-pc"
+    },
+    {
+      "body": {
+        "profile": "clock-in-2038",
+        "target": {
+          "device": "Camera_Hall"
+        }
+      },
+      "id": "01a24262-4936-7194-9064-798e62875cbd",
+      "name": "the profile clock-in-2038 on Camera_Hall"
+    },
+    {
+      "body": {
+        "target": {
+          "device": "esp32-42"
+        },
+        "time": {
+          "offset": "-2h",
+          "skew_ppm": 500
+        }
+      },
+      "id": "01a24262-49ab-7690-9b15-5a99f119d1b2",
+      "name": "a time fault of esp32-42"
+    },
+    {
+      "body": {
+        "target": {
+          "device": "bench-pc"
+        },
+        "time": {
+          "destination": {
+            "cidr": "203.0.113.123/32"
+          },
+          "leap": "insert"
+        }
+      },
+      "id": "01a24262-4a15-7db2-85dc-62d8eb124f04",
+      "name": "a time fault of bench-pc for one server"
+    }
+  ],
+  "previous_admin_password": "correct horse battery staple",
+  "problems": [],
+  "release": "v1.1.0",
+  "revisions": {
+    "active": 5,
+    "discarded": [
+      7
+    ],
+    "history": [
+      {
+        "id": 8,
+        "status": "candidate"
+      },
+      {
+        "id": 6,
+        "status": "rolled_back"
+      },
+      {
+        "id": 5,
+        "status": "active"
+      },
+      {
+        "id": 4,
+        "status": "superseded"
+      },
+      {
+        "id": 3,
+        "status": "superseded"
+      },
+      {
+        "id": 2,
+        "status": "superseded"
+      },
+      {
+        "id": 1,
+        "status": "superseded"
+      }
+    ],
+    "last_known_good": 5,
+    "next_id": 9
+  },
+  "runs": [
+    {
+      "id": "17867bbb-2774-41df-92cb-c7959c854285",
+      "scenario": "lab-outage",
+      "status": "passed"
+    },
+    {
+      "id": "7ae4a9bf-0554-485c-9916-700249e3d11a",
+      "scenario": "stale-clock",
+      "status": "passed"
+    }
+  ],
+  "service_token_file": "service/token",
+  "store_schema_version": 2,
+  "test_ca_sha256": "7c3ac4d01a804e846f939cfbe993a4b181bdb96bfe77ef6df97264296f547dae",
+  "tokens": [
+    {
+      "id": "44778622-b2c2-43b2-95c3-6ae326fd6a5d",
+      "name": "test-full",
+      "revoked": false,
+      "scope": "full",
+      "value": "cgw_GhVLoaQvR6_7Sfnnn12gibhi-yqb4Wb1rESHCpOzpeU"
+    },
+    {
+      "id": "34e65838-bbff-4adc-a9f6-d6e790faca1f",
+      "name": "rd-read",
+      "revoked": false,
+      "scope": "read",
+      "value": "cgw_uu1ZMfDlWpp2ETiPF7NRF2b2XzxkFxvMmGdlyslloWg"
+    },
+    {
+      "id": "fb1ae23a-df83-4be7-97df-e3fa6a0cece8",
+      "name": "rd-overlays",
+      "revoked": false,
+      "scope": "overlays",
+      "value": "cgw_O2NIT51F464f2n4kCAAsL7qgEBSsNUzrmxbmwaafCvY"
+    },
+    {
+      "id": "fb721879-feec-40da-99da-dd9e136d6c02",
+      "name": "rd-full",
+      "revoked": false,
+      "scope": "full",
+      "value": "cgw_NJQXp7NMgHRJ1_WGIZJVg_-Udp3LNd5UCfnoHj1c_KY"
+    },
+    {
+      "expires_at": "2036-12-01T18:47:44.319117687Z",
+      "id": "b7b4f7db-1325-40e7-ba35-6276ea2d2bee",
+      "name": "rd-expiring",
+      "revoked": false,
+      "scope": "read",
+      "value": "cgw_Wbh3svMhO5CEnjVLXY5xGrsQjpanbo1d4h4VbAIF_BE"
+    },
+    {
+      "expires_at": "2031-12-03T18:47:44.327848017Z",
+      "id": "4356795e-a5ae-44d8-b32a-3746f3e05fa2",
+      "name": "rd-expiring-overlays",
+      "revoked": false,
+      "scope": "overlays",
+      "value": "cgw_vxeckSSM3BgDvrBDnTTCp8ENApkclxpBaAn7Apy--ds"
+    },
+    {
+      "id": "ed367fec-0b32-4568-85b8-eee87fc6e343",
+      "name": "rd-revoked",
+      "revoked": true,
+      "scope": "read",
+      "value": "cgw_70Qv48PgfwIdR9u7deBmf7BXI0gN6pdykREEEtj1xwA"
+    }
+  ],
+  "unknown_ca_sha256": "2c486faa818ab9345d8ffc6dbd0a7ed3fa29c73a58a01448d49dd39c6e8f4aa0",
+  "wireguard": {
+    "4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54": "zikfj+7JPKp84khYkOGNtKKeTYyCyYeJDnBq/2axJGQ=",
+    "5d6e7f80-9a1b-4c2d-8e3f-4a5b6c7d8e9f": "FHQNDwQocDIBvHWRCNqB4itfFryYORwJaqSuvgYzoUo=",
+    "6e7f8091-ab2c-4d3e-9f40-5b6c7d8e9fa0": "cFTvlxJ49hG8zsQ91QN8ATdE5+4QELIulw1yJEvpdGY=",
+    "7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d": "d2cwSnhj4NB59Epzu61j9QijMgc9y+/9Xm/MjoVLJVM=",
+    "7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1": "EL5n0HJgs2QDpa8XDm3zCY0/xlrmRZlWbD4xHbGn0hY=",
+    "8091a2b3-cd4e-4f50-9162-7d8e9fa0b1c2": "zpxy6WVnPlzhGoBklXbRSODFzjIizKpKhhlSOcnYpQ8=",
+    "9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d": "NyiEeln4bFiqtOtTZPOSG7pThcsugoDJLuOQEkRXUnA=",
+    "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d": "W8hK09faR3R07R2/nVTrA+9Ori9erf4BuNAnJH578QI=",
+    "c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f": "qNBcWCQBE8FTUd7Fe3OV44I1uodavf9Zi6bKEWK1GxQ="
+  },
+  "wireguard_exports": [
+    {
+      "file": "wireguard/lab-hub-rA.conf",
+      "path": "/networks/4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54/clients/9a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d/export",
+      "status": 200
+    },
+    {
+      "file": "wireguard/admin-laptop.conf",
+      "path": "/networks/7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d/clients/8091a2b3-cd4e-4f50-9162-7d8e9fa0b1c2/export",
+      "status": 200
+    },
+    {
+      "file": "wireguard/lab-hub-rD.conf",
+      "path": "/networks/4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54/clients/7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1/export",
+      "status": 200
+    },
+    {
+      "file": "wireguard/lab-hub-rD.second.conf",
+      "path": "/networks/4e2f9d1c-8b3a-4f6e-a1d7-2c9b8e7f6a54/clients/7f8091a2-bc3d-4e4f-8051-6c7d8e9fa0b1/export",
+      "status": 200
+    },
+    {
+      "file": "wireguard/site-b.conf",
+      "path": "/networks/c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f/export?format=conf",
+      "status": 200
+    },
+    {
+      "file": "wireguard/site-b.bird",
+      "path": "/networks/c3d4e5f6-a7b8-4c9d-8e0f-1a2b3c4d5e6f/export?format=bird",
+      "status": 200
+    }
+  ]
+}

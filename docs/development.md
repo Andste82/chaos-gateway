@@ -7892,7 +7892,7 @@ outside the API's data directory; the update test of level 2 below covers both.
 The reopen (`internal/api/releasedata_test.go`) opens a copy of every set with this build and checks, in this order: the migration and its
 backups, no safe mode and the same active revision applied, the compiled output against what the release applied, the revision history,
 every revision field by field, the object views, the CA and the certificate, the WireGuard keys and exports, the old runs and captures, the
-audit log, the idempotency keys, what the faults v1.0.0 keeps only as overlays compile to, every token with its scope and the admin
+audit log, the idempotency keys, what the faults the release keeps only as overlays compile to, every token with its scope and the admin
 password. **A difference is never ignored**: a difference of the compiled output (`GET /state/linux` and a projection of the engine's
 target, `releasedata_projection_test.go`) must be an entry of `upgradeDifferences`, and a difference of what the API serves an entry of
 `releaseDataDifferences`, each with its reason and issue; an entry that matches nothing fails as stale. A compiler change that alters what
@@ -7908,9 +7908,15 @@ TLS case and two DHCP actions, with leases for the devices they act on, and reco
 (`expected/overlays/`); `checkOverlaysCompile` makes the same with this build and compares what they change in the compiled output with
 what they changed in the release (the change, so that a difference of the active revision is not counted twice; the overlays' ids and the
 numerals of the identity map, which are the order a process came to know the devices, are not compared). Its differences are
-`overlayDifferences`. The admin password of the data is hashed with v1.0.0's own cost (`auth.DefaultHashParams`, as `chaosgw admin
+`overlayDifferences`. From v1.1.0 on the time faults are overlays too (M34): its generator also activates the profile `clock-in-2038`
+(a time and an impairment part) and makes two time faults, one with a destination selector on a network whose time service is off, and the
+compiled output has the NTP server's configuration (`expected/ntp-config.json`), compared like the TLS responder's. The instant a time
+fault took effect (`since`, the overlay's `updated_at`) and the counter names of an overlay's impairment fault (a hash of its key, which
+holds the overlay's id) are not compared. The admin password of the data is hashed with the release's own cost (`auth.DefaultHashParams`, as `chaosgw admin
 reset-password` sets it), while the harness hashes with a test cost: the login after the reopen proves that a hash is checked with the
-parameters it carries. The changed defaults the maintainer named
+parameters it carries. The data is of a gateway that has not observed its devices (an observation gives a device with a fixed address that
+address): the harness observes only when asked, and both sides move the API's clock past the wait of the DNS service's configuration for
+the first observation (`dnsHoldBack`) instead. The changed defaults the maintainer named
 are asserted by name on top (option 15 of a network without a domain, the DNS names, the WireGuard `DNS =` line, option 42). An entry names
 how many differences it matches (`Count`), so a regression that looks like an accepted change (the NTP redirect on one interface more, a
 second set) is one too many. The kernel state is compared as lines, and the rules of each nft chain also in their order
@@ -7918,6 +7924,20 @@ second set) is one too many. The kernel state is compared as lines, and the rule
 with what `POST /revisions` runs (`domain.NewCandidate`: the schema, Normalize and Validate of this build), because a stored revision is
 applied without being validated again, and what this build writes to the audit log after the release's entries must have higher ids, each
 once.
+
+The sets are v1.0.0 and v1.1.0. The lab of v1.1.0 is v1.0.0's with what 1.1.0 added: DNS names (a network's and a WireGuard hub's
+`dns.domain`, a device's `dns_name`, names derived from a device's and a client's name, a client renamed after it was applied), the
+presence settings (`presence.probe_interval`), the time service per network (`ntp.enabled`, `ntp.redirect_hardcoded`), two stored
+profiles with a time part, a stored scenario never run with every other field of a time fault (`answer` and `kiss_code`, `leap`, a host
+name, `ports`, `port_ranges`; the generator fails if a field of the release's `TimeFault` is in no stored time part, as overlays are
+not stored), a stored scenario with a time step, the wait `ntp_query_seen` and the check `ntp_queried` that ran to its end (the
+generator posts the device's queries as the NTP server does), a token of the scope `overlays` that expires and a second `export_once`
+client that was never exported (the reopen checks that it keeps its private key and that its one export has it, the next one not);
+its store is at schema version 2, so the reopen checks that this build leaves it as it is, and `check-downgrade.sh v1.1.0` has nothing
+to go back from until the store's schema version goes up. The nightly job `release-data` runs the newest set only, so from now on it
+does nothing, and the way back to 1.0.0 with v1.0.0's own code (the migration 1 to 2, its backups, `schema-restore`, the refusal and
+the reopen) is no longer run by any job: run `tools/releasedata/check-downgrade.sh v1.0.0` by hand after a change to the migration,
+`store.RestoreBackup` or `schema-restore`.
 
 ### The check of the stored schemas
 

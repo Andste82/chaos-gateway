@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="chaos-gateway" tests="1" failures="0" errors="0" skipped="0" time="5.000">
+  <testsuite name="lab-outage" id="17867bbb-2774-41df-92cb-c7959c854285" tests="1" failures="0" errors="0" skipped="0" time="5.000" timestamp="2026-12-04T18:47:54Z">
+    <properties>
+      <property name="run" value="17867bbb-2774-41df-92cb-c7959c854285"></property>
+      <property name="status" value="passed"></property>
+      <property name="revision" value="4"></property>
+      <property name="inline" value="false"></property>
+      <property name="owner" value="token:fb721879-feec-40da-99da-dd9e136d6c02"></property>
+    </properties>
+    <testcase name="run" classname="lab-outage" time="5.000"></testcase>
+    <system-out>warning zero_hit: the fault of step slow matched no packet, so the run proves nothing about it&#xA;step slow (fault): applied at +5000 ms (scheduled 0s), queue wait 15 ms, generation 5&#xA;step restore (restore): applied at +5000 ms (scheduled 5s), queue wait 0 ms, generation 6&#xA;counters of step slow: 0 packets, 0 bytes&#xA;</system-out>
+  </testsuite>
+</testsuites>

@@ -1,0 +1,29 @@
+{
+  "cases": [
+    {
+      "case": "untrusted_ca",
+      "expected": "reject",
+      "overlay": "01a24262-4720-778a-82a6-eb19b2a68df2",
+      "ports": [
+        8883
+      ],
+      "sni": [
+        "broker.example.com"
+      ],
+      "sources": [
+        "10.10.0.42/32"
+      ]
+    },
+    {
+      "case": "expired",
+      "expected": "reject",
+      "overlay": "01a24262-480f-7498-85fe-f8cc4ccb8e82",
+      "ports": [
+        443
+      ],
+      "sources": [
+        "10.20.0.150/32"
+      ]
+    }
+  ]
+}

@@ -310,6 +310,11 @@ func openReleaseSetWith(t *testing.T, s releaseSet, auditClock clock.Clock) (*gw
 	if _, err := g.e.Barrier(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	// the DNS service's configuration of a network with a domain (from v1.1.0 on) waits for the first observation of the
+	// devices after the start, at most dnsHoldBack (10 s). The release data is of a gateway that had not observed its
+	// devices (an observation gives a device with a fixed address that address, which the release's compile did not have),
+	// and the harness observes only when asked: the API's clock moves past the wait instead
+	apiClock.Advance(11 * time.Second)
 	g.token = s.token(t, "rd-full")
 	return g, root, apiClock
 }
@@ -332,6 +337,13 @@ func (s releaseSet) expected(t *testing.T, rel string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// hasExpected reports whether the release wrote expected/<rel>: what a later release's generator records, an earlier one
+// has not (ntp-config.json, from v1.1.0 on).
+func (s releaseSet) hasExpected(rel string) bool {
+	_, ok := s.m.Files["expected/"+rel]
+	return ok
 }
 
 func (s releaseSet) expectedJSON(t *testing.T, rel string) any {
@@ -824,6 +836,12 @@ func TestTheDataOfEveryEarlierReleaseOpensWithThisBuild(t *testing.T) {
 						t.Errorf("the private key of %s (export_once, exported) is back: %v %s", id, err, raw)
 					}
 				}
+				// an export_once client the release never exported still has its private key: its one export is to come
+				for _, c := range unexportedExportOnceClients(t, s) {
+					if storedPrivateKey(t, root, c.id) == "" {
+						t.Errorf("the private key of %s (export_once, never exported) is gone: its one export cannot be made", c.id)
+					}
+				}
 			})
 
 			t.Run("the old runs and captures are readable", func(t *testing.T) {
@@ -897,6 +915,24 @@ func TestTheDataOfEveryEarlierReleaseOpensWithThisBuild(t *testing.T) {
 
 			t.Run("the faults the release keeps as overlays compile as they did, but for the listed differences", func(t *testing.T) {
 				checkOverlaysCompile(t, g, s, root)
+			})
+
+			t.Run("an export_once client the release never exported is exported once", func(t *testing.T) {
+				for _, c := range unexportedExportOnceClients(t, s) {
+					key := storedPrivateKey(t, root, c.id)
+					path := "/networks/" + c.network + "/clients/" + c.id + "/export"
+					first := g.do("GET", path, nil, nil, nil)
+					if first.Status != 200 || key == "" || !strings.Contains(string(first.Body), "PrivateKey = "+key+"\n") {
+						t.Errorf("the first export of %s does not have the private key the release generated: %d\n%s", c.id, first.Status, first.Body)
+					}
+					second := g.do("GET", path, nil, nil, nil)
+					if second.Status != 200 || !strings.Contains(string(second.Body), "PrivateKey = <") {
+						t.Errorf("the second export of %s (export_once) still has a private key: %d\n%s", c.id, second.Status, second.Body)
+					}
+					if storedPrivateKey(t, root, c.id) != "" {
+						t.Errorf("the private key of %s (export_once) is kept after its export", c.id)
+					}
+				}
 			})
 
 			t.Run("every token authenticates with its scope", func(t *testing.T) {
@@ -1084,6 +1120,10 @@ func checkCompiledOutput(t *testing.T, g *gw, s releaseSet, root string) {
 	delete(tlsCfg, "generation")
 	tlsJSON, _ := json.Marshal(tlsCfg)
 	diffs = append(diffs, rdJSONDiff("tls", "", s.expectedJSON(t, "tls-config.json"), decodeAny(t, tlsJSON))...)
+	if s.hasExpected("ntp-config.json") {
+		ntpJSON, _ := json.Marshal(rdProjectNTP(serviceGet(t, g, filepath.Join(root, s.m.ServiceTokenFile), "/internal/ntp/config")))
+		diffs = append(diffs, rdJSONDiff("ntp", "", s.expectedJSON(t, "ntp-config.json"), decodeAny(t, ntpJSON))...)
+	}
 	checkDifferences(t, "upgradeDifferences["+s.name+"]", diffs, upgradeDifferences[s.name])
 
 	// the defaults that changed since v1.0.0, by name (D38, issue #166): a network that names its domain in the DHCP
@@ -1117,19 +1157,25 @@ func checkCompiledOutput(t *testing.T, g *gw, s releaseSet, root string) {
 }
 
 // compiledOutput is what checkOverlaysCompile compares: the kernel's text (GET /state/linux), the projection of the
-// target and the TLS responder's configuration, as decoded JSON, with the id of every overlay replaced by its name in the
-// manifest (the release and this build give the same overlay another id).
+// target, the TLS responder's configuration and the NTP server's (rdProjectNTP; nil for a release whose generator did not
+// record it), as decoded JSON, with the id of every overlay replaced by its name in the manifest (the release and this
+// build give the same overlay another id), also where a name is derived from it.
 type compiledOutput struct {
 	linux  map[string]string
 	target any
 	tls    any
+	ntp    any
 }
 
-func compiledOutputOf(t *testing.T, linux map[string]any, target, tls []byte, ids map[string]string) compiledOutput {
+func compiledOutputOf(t *testing.T, linux map[string]any, target, tls, ntp []byte, ids map[string]string) compiledOutput {
 	t.Helper()
 	norm := func(b []byte) []byte {
 		for id, name := range ids {
 			b = bytes.ReplaceAll(b, []byte(id), []byte("<"+name+">"))
+			// the counters of an impairment fault are named after a hash of its key (faultCounterName of the compiler),
+			// which holds the overlay's id: an overlay that impairs (the part of a profile) has other counter names
+			h := sha256.Sum256([]byte("overlay:" + id + ":impairment"))
+			b = bytes.ReplaceAll(b, []byte("fault_"+hex.EncodeToString(h[:5])+"_"), []byte("fault_<"+name+">_"))
 		}
 		return b
 	}
@@ -1146,6 +1192,9 @@ func compiledOutputOf(t *testing.T, linux map[string]any, target, tls []byte, id
 	})
 	out.target = decodeAny(t, norm(target))
 	out.tls = decodeAny(t, norm(tls))
+	if ntp != nil {
+		out.ntp = decodeAny(t, norm(ntp))
+	}
 	return out
 }
 
@@ -1189,7 +1238,11 @@ func compiledNow(t *testing.T, g *gw, s releaseSet, root string, ids map[string]
 	tlsCfg := serviceGet(t, g, filepath.Join(root, s.m.ServiceTokenFile), "/internal/tls/config")
 	delete(tlsCfg, "generation")
 	tlsJSON, _ := json.Marshal(tlsCfg)
-	return compiledOutputOf(t, linux.json(t), projJSON, tlsJSON, ids)
+	var ntpJSON []byte
+	if s.hasExpected("ntp-config.json") {
+		ntpJSON, _ = json.Marshal(rdProjectNTP(serviceGet(t, g, filepath.Join(root, s.m.ServiceTokenFile), "/internal/ntp/config")))
+	}
+	return compiledOutputOf(t, linux.json(t), projJSON, tlsJSON, ntpJSON, ids)
 }
 
 // compiledChange lists what the overlays (and the leases they act on) change in the compiled output: the differences
@@ -1201,6 +1254,7 @@ func compiledChange(without, with compiledOutput) []string {
 	}
 	diffs = append(diffs, rdJSONDiff("target", "", without.target, with.target)...)
 	diffs = append(diffs, rdJSONDiff("tls", "", without.tls, with.tls)...)
+	diffs = append(diffs, rdJSONDiff("ntp", "", without.ntp, with.ntp)...)
 	out := make([]string, len(diffs))
 	for i, d := range diffs {
 		out[i] = d.String()
@@ -1209,10 +1263,11 @@ func compiledChange(without, with compiledOutput) []string {
 }
 
 // checkOverlaysCompile: v1.0.0 keeps DNS faults, TLS cases, DHCP actions and profile activations only as overlays (D31),
-// which a restart drops, so no upgrade carries one; but the stored profiles and scenarios that make them do, and a user
-// makes them again after the update. The test makes the overlays the generator made (the stored profile with a DNS and
-// a TLS part on the device that trusts the test CA, a DNS fault, a TLS case, two DHCP actions), with the devices' leases
-// the generator gave the harness, and compares what they change in the compiled output with what they changed in the
+// v1.1.0 time faults too (M34), which a restart drops, so no upgrade carries one; but the stored profiles and scenarios
+// that make them do, and a user makes them again after the update. The test makes the overlays the generator made (the
+// stored profile with a DNS and a TLS part on the device that trusts the test CA, a DNS fault, a TLS case, two DHCP
+// actions; from v1.1.0 on the profile with a time part and two time faults), with the devices' leases the generator gave
+// the harness, and compares what they change in the compiled output with what they changed in the
 // release: the change, not the whole output, so that a difference of the active revision itself (upgradeDifferences)
 // is not counted twice. The differences must be exactly overlayDifferences[release].
 func checkOverlaysCompile(t *testing.T, g *gw, s releaseSet, root string) {
@@ -1264,8 +1319,12 @@ func checkOverlaysCompile(t *testing.T, g *gw, s releaseSet, root string) {
 	}
 	with := compiledNow(t, g, s, root, ids)
 
-	oldWithout := compiledOutputOf(t, s.expectedJSON(t, "linux.json").(map[string]any), s.expected(t, "target.json"), s.expected(t, "tls-config.json"), oldIDs)
-	oldWith := compiledOutputOf(t, s.expectedJSON(t, "overlays/linux.json").(map[string]any), s.expected(t, "overlays/target.json"), s.expected(t, "overlays/tls-config.json"), oldIDs)
+	var ntpWithout, ntpWith []byte
+	if s.hasExpected("ntp-config.json") {
+		ntpWithout, ntpWith = s.expected(t, "ntp-config.json"), s.expected(t, "overlays/ntp-config.json")
+	}
+	oldWithout := compiledOutputOf(t, s.expectedJSON(t, "linux.json").(map[string]any), s.expected(t, "target.json"), s.expected(t, "tls-config.json"), ntpWithout, oldIDs)
+	oldWith := compiledOutputOf(t, s.expectedJSON(t, "overlays/linux.json").(map[string]any), s.expected(t, "overlays/target.json"), s.expected(t, "overlays/tls-config.json"), ntpWith, oldIDs)
 	count := map[string]int{}
 	for _, d := range compiledChange(oldWithout, oldWith) {
 		count[d]--
@@ -1360,6 +1419,52 @@ func wireGuardPublicKey(t *testing.T, g *gw, s releaseSet, id string) string {
 		}
 	}
 	return ""
+}
+
+// exportOnceClient is a WireGuard client of a hub, by the ids of the hub and the client.
+type exportOnceClient struct{ network, id string }
+
+// unexportedExportOnceClients returns the clients of the release's active revision with a generated key and export_once
+// that the release never exported (not in export_once_exported): the gateway still holds their private key for the one
+// export. The release data of v1.0.0 has none; that of v1.1.0 has rE.
+func unexportedExportOnceClients(t *testing.T, s releaseSet) []exportOnceClient {
+	t.Helper()
+	exported := map[string]bool{}
+	for _, id := range s.m.ExportOnceExported {
+		exported[id] = true
+	}
+	rev, _ := s.expectedJSON(t, "revisions/"+itoa(s.m.Revisions.Active)+".json").(map[string]any)
+	cfg, _ := rev["configuration"].(map[string]any)
+	networks, _ := cfg["networks"].(map[string]any)
+	var out []exportOnceClient
+	for nid, n := range networks {
+		clients, _ := n.(map[string]any)["clients"].(map[string]any)
+		for id, c := range clients {
+			key, _ := c.(map[string]any)["key"].(map[string]any)
+			if key["mode"] == "generated" && key["export_once"] == true && !exported[id] {
+				out = append(out, exportOnceClient{network: nid, id: id})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
+}
+
+// storedPrivateKey returns the private key the store holds for a WireGuard client or link, or "" when it holds none.
+func storedPrivateKey(t *testing.T, root, id string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(root, "secrets", "wireguard", id+".json"))
+	if err != nil {
+		t.Errorf("the WireGuard secrets of %s: %v", id, err)
+		return ""
+	}
+	var sec struct {
+		PrivateKey string `json:"private_key"`
+	}
+	if err := json.Unmarshal(raw, &sec); err != nil {
+		t.Errorf("the WireGuard secrets of %s: %v", id, err)
+	}
+	return sec.PrivateKey
 }
 
 // auditServed returns every entry GET /audit serves, page by page.

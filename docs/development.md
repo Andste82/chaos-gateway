@@ -7934,10 +7934,9 @@ not stored), a stored scenario with a time step, the wait `ntp_query_seen` and t
 generator posts the device's queries as the NTP server does), a token of the scope `overlays` that expires and a second `export_once`
 client that was never exported (the reopen checks that it keeps its private key and that its one export has it, the next one not);
 its store is at schema version 2, so the reopen checks that this build leaves it as it is, and `check-downgrade.sh v1.1.0` has nothing
-to go back from until the store's schema version goes up. The nightly job `release-data` runs the newest set only, so from now on it
-does nothing, and the way back to 1.0.0 with v1.0.0's own code (the migration 1 to 2, its backups, `schema-restore`, the refusal and
-the reopen) is no longer run by any job: run `tools/releasedata/check-downgrade.sh v1.0.0` by hand after a change to the migration,
-`store.RestoreBackup` or `schema-restore`.
+to go back from until the store's schema version goes up. The nightly job `release-data` runs every set, so the way back to 1.0.0 with
+v1.0.0's own code (the migration 1 to 2, its backups, `schema-restore`, the refusal and the reopen) still runs every night
+(`TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags`).
 
 ### The check of the stored schemas
 

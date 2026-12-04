@@ -72,11 +72,15 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: The last release refuses the data of this build and reads it again after schema-restore
+      # every release with release data, not only the newest: a release of the store's schema version of this build has nothing to go
+      # back from (check-downgrade.sh says so and succeeds), and the way back to an older one would otherwise not run any more
+      - name: Every release refuses the data of this build and reads it again after schema-restore
         run: |
-          tag=$(ls internal/api/testdata/releases | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
-          [ -n "$tag" ] || { echo "::error title=No release data::internal/api/testdata/releases has no release"; exit 1; }
-          tools/releasedata/check-downgrade.sh "$tag"
+          tags=$(ls internal/api/testdata/releases | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          [ -n "$tags" ] || { echo "::error title=No release data::internal/api/testdata/releases has no release"; exit 1; }
+          for tag in $tags; do
+            tools/releasedata/check-downgrade.sh "$tag"
+          done
 
   # Level 2 (plan §4.5, M5b): the gateway in a QEMU VM from the Ubuntu cloud image, host setup, Docker
   # and the executor container inside, traffic from a client namespace through the VM, and a port forward

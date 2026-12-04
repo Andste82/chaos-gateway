@@ -288,8 +288,9 @@ func TestTheCIRunsTheExamplesOfTheDocumentation(t *testing.T) {
 	}
 }
 
-// The nightly job release-data runs the downgrade check of the newest release data with the release's own code (issue #179): it
-// needs the tags, so the checkout fetches the whole history, and a run that did not check fails.
+// The nightly job release-data runs the downgrade check of every release data with the release's own code (issue #179), not only
+// of the newest, whose release may write the schema version of this build and have nothing to go back from: it needs the tags, so
+// the checkout fetches the whole history, and a run that did not check fails.
 func TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags(t *testing.T) {
 	nightly := read(t, ".github", "workflows", "nightly.yml")
 	i := strings.Index(nightly, "\n  release-data:\n")
@@ -300,7 +301,7 @@ func TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags(t *testing.T) 
 	if j := strings.Index(job[1:], "\n  # "); j >= 0 {
 		job = job[:j+1]
 	}
-	for _, want := range []string{"fetch-depth: 0", "actions/setup-go", "tools/releasedata/check-downgrade.sh \"$tag\"", "internal/api/testdata/releases", "sort -V | tail -n 1"} {
+	for _, want := range []string{"fetch-depth: 0", "actions/setup-go", "tools/releasedata/check-downgrade.sh \"$tag\"", "internal/api/testdata/releases", "| sort -V)", "for tag in $tags; do"} {
 		if !strings.Contains(job, want) {
 			t.Errorf("the job release-data lacks %q:\n%s", want, job)
 		}

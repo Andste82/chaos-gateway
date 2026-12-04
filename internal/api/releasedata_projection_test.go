@@ -89,7 +89,8 @@ var rdTargetDrops = map[string]bool{
 //     each subnet's option-data keyed by the option's name, so that a subnet's options, pools and reservations are
 //     compared as the server is given them;
 //   - "dns": the DNS service's configuration;
-//   - "target": every other member of the target, minus rdTargetDrops; the faults without their mark ids.
+//   - "target": every other member of the target, minus rdTargetDrops; the faults without their mark ids, the time faults
+//     (from v1.1.0 on) without the instant they took effect (rdWithoutSince).
 func rdProjectTarget(targetJSON []byte, keaDocument map[string]any, dns map[string]any) (map[string]any, error) {
 	var t map[string]any
 	if err := json.Unmarshal(targetJSON, &t); err != nil {
@@ -113,6 +114,7 @@ func rdProjectTarget(targetJSON []byte, keaDocument map[string]any, dns map[stri
 			}
 		}
 	}
+	rdWithoutSince(target["ntp_faults"])
 	out := map[string]any{"target": target, "dns": dns}
 	if keaDocument != nil {
 		raw, err := json.Marshal(keaDocument)
@@ -155,6 +157,32 @@ func rdProjectTarget(targetJSON []byte, keaDocument map[string]any, dns map[stri
 		out["kea"] = doc
 	}
 	return out, nil
+}
+
+// rdProjectNTP projects the NTP server's configuration as GET /internal/ntp/config served it (from v1.1.0 on): without its
+// generation, and its faults without the instant each took effect (rdWithoutSince). It is the content of
+// expected/ntp-config.json.
+func rdProjectNTP(cfg map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range cfg {
+		if k != "generation" {
+			out[k] = v
+		}
+	}
+	rdWithoutSince(out["faults"])
+	return out
+}
+
+// rdWithoutSince drops the "since" of each time fault of a list: the updated_at of the overlay that made it, which is the
+// clock of the gateway when the overlay was made. A reopen makes the overlays again at another time, so the instant is no
+// difference of the data; that the served time runs from it is the NTP server's matter.
+func rdWithoutSince(faults any) {
+	list, _ := faults.([]any)
+	for _, f := range list {
+		if m, ok := f.(map[string]any); ok {
+			delete(m, "since")
+		}
+	}
 }
 
 // rdDifference is one difference between what the release compiled and what this build compiles: the kind

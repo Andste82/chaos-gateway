@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="chaos-gateway" tests="2" failures="0" errors="0" skipped="0" time="6.650">
+  <testsuite name="stale-clock" id="7ae4a9bf-0554-485c-9916-700249e3d11a" tests="2" failures="0" errors="0" skipped="0" time="6.650" timestamp="2026-12-04T18:47:59Z">
+    <properties>
+      <property name="run" value="7ae4a9bf-0554-485c-9916-700249e3d11a"></property>
+      <property name="status" value="passed"></property>
+      <property name="revision" value="5"></property>
+      <property name="inline" value="false"></property>
+      <property name="owner" value="token:fb721879-feec-40da-99da-dd9e136d6c02"></property>
+    </properties>
+    <testcase name="run" classname="stale-clock" time="6.650"></testcase>
+    <testcase name="asks-ntp" classname="stale-clock" time="0.000"></testcase>
+    <system-out>step ntp-up (wait): applied at +250 ms (scheduled 0s)&#xA;step ahead (time): applied at +1250 ms (scheduled 1s), queue wait 13 ms, generation 27&#xA;step polled (wait): applied at +2500 ms (scheduled 2s)&#xA;step back (remove): applied at +3550 ms (scheduled 3s), queue wait 0 ms, generation 28&#xA;step y2038 (profile): applied at +4500 ms (scheduled 4s), queue wait 11 ms, generation 29&#xA;step restore (restore): applied at +6650 ms (scheduled 6s), queue wait 0 ms, generation 30&#xA;counters of step ahead: 8 packets, 0 bytes&#xA;counters of step y2038: 7 packets, 0 bytes&#xA;</system-out>
+  </testsuite>
+</testsuites>

@@ -14,8 +14,9 @@ current build, as an update does, and checks that the gateway comes up with ever
                   (revisions/), the secrets (WireGuard keys, auth, the HTTPS certificates), the audit log, the runs and the
                   idempotency keys (api/), the test CAs (tlsca/), the captures and the service token (service/token)
   expected/       what the release's API served from that data: the revisions, the exports, the object views, the run
-                  report, the certificate, the CA, the kernel state (linux.json) and the projection of what the engine
-                  compiled for the active revision (target.json, see releasedata_projection_test.go)
+                  reports, the certificate, the CA, the kernel state (linux.json), the projection of what the engine
+                  compiled for the active revision (target.json, see releasedata_projection_test.go) and what the TLS
+                  responder and, from v1.1.0 on, the NTP server were given (tls-config.json, ntp-config.json)
 ```
 
 The lab of each release is `tools/releasedata/<tag>/lab.yaml` and the generator that set it up through the release's own
@@ -31,6 +32,16 @@ harness's test cost) and eight revisions: superseded ones, the active one (5, co
 one (6), a discarded id (7) and a candidate (8). For a while the generator also gives two devices a lease and makes the
 faults v1.0.0 keeps only as overlays (the profile with the DNS and TLS part, a DNS fault, a TLS case, two DHCP actions):
 what the release compiled with them is in `expected/overlays/`, and they are gone again before the data is closed.
+
+For v1.1.0 it is the lab of v1.0.0 with what 1.1.0 added: IoT and the WireGuard test hub have a DNS domain (`dns.domain`), esp32-42
+has a `dns_name` of its own, a camera has a name derived from its name, the hub's client rA was renamed after it was applied, a
+second `export_once` client is never exported (the reopen checks that it keeps its private key and is exported once); IoT has the time service with the redirect of hardcoded NTP servers and a probe interval
+of its own, Bench has the time service and the probe requests off; a third profile has a time part and a fourth answers with a kiss-o'-death for one server name, the
+stored scenario that is never run also has time steps with the other fields of a time fault (an answer and its kiss code, a leap, a
+host name, ports and a port range: the generator fails if a field of the release's `TimeFault` is in no stored time part), a third
+stored scenario has a time step, the waits `ntp_query_seen` and the check `ntp_queried` and ran to its end (the generator posted the device's NTP queries as the
+NTP server does), a second token expires (of the scope overlays). Among the overlays made for a while are the profile with the time part
+and two time faults (one for one server, on Bench, whose time service is off). The store is at schema version 2, as v1.1.0 writes it.
 
 ## Test secrets
 
@@ -68,7 +79,10 @@ whose private key is public in this repository. A secret scanner that reports th
   same (`since`, `schema`, `fingerprint`, `reason`): each entry is reviewed, and it is stale once the next record is made.
 - `tools/releasedata/check-downgrade.sh <tag>` (the nightly job `release-data`) upgrades the data of a release with this build
   and goes back with `chaosgw schema-restore`: the release's own code must refuse the migrated data and read the restored
-  data (the old side is in `tools/releasedata/<tag>/releasedata_test.go`).
+  data (the old side is in `tools/releasedata/<tag>/releasedata_test.go`). The job runs the newest set only: from v1.1.0 on, whose
+  store is at this build's schema version, it has nothing to go back from, and the way back to v1.0.0 (the migration 1 to 2, its
+  backups, `schema-restore`) is checked with v1.0.0's code only by hand, `tools/releasedata/check-downgrade.sh v1.0.0`, until the
+  schema version goes up again.
 
 ## What is not covered here
 

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"entries\":[{\"ACtion\":\"replace\",\"Args\":[\"000\",\"0000000\",\"00\"],\"dev\":\"0000000000\",\"hAndle\":\"0:\",\"oBjeCt\":\"filter\",\"pArent\":\"1:\"}],\"type\":\"tc\"}")

@@ -611,7 +611,9 @@ func (e TCEntry) validate() error {
 	if e.Object == "class" && e.ClassID == "" {
 		return errors.New("a class needs a classid")
 	}
-	if e.Handle != "" && !tcHandl.MatchString(e.Handle) && !validFilterHandle(e.Handle) {
+	// a filter's handle is a filter handle (a number, with a mask, 800::801), never a qdisc's major:minor
+	// (the nightly fuzzer found `filter replace parent 1: handle 0:`); everything else has a major:minor
+	if e.Handle != "" && (e.Object == "filter" && !validFilterHandle(e.Handle) || e.Object != "filter" && !tcHandl.MatchString(e.Handle)) {
 		return fmt.Errorf("invalid handle %q", e.Handle)
 	}
 	if len(e.Args) > maxTCArgs {

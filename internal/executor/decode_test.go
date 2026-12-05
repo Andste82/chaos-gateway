@@ -223,6 +223,7 @@ func TestDecodeRejects(t *testing.T) {
 		{"tc ingress with args", tc(`{"object":"qdisc","action":"add","dev":"wan0","parent":"ingress","args":["netem"]}`)},
 		{"tc ingress as filter", tc(`{"object":"filter","action":"add","dev":"wan0","parent":"ingress"}`)},
 		{"tc bad handle", tc(`{"object":"qdisc","action":"add","dev":"wan0","parent":"root","handle":"1:; ls","args":["netem"]}`)},
+		{"tc qdisc handle on a filter", tc(`{"object":"filter","action":"replace","dev":"0000000000","parent":"1:","handle":"0:","args":["000","0000000","00"]}`)},
 		{"tc too many args", tc(`{"object":"filter","action":"add","dev":"wan0","parent":"1:","args":[` + strings.TrimSuffix(strings.Repeat(`"a",`, 65), ",") + `]}`)},
 		{"tc no entries", tc(``)},
 

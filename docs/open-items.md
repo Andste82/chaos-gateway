@@ -74,7 +74,7 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
   I169-01 to I169-04; each records the option that was implemented so the work was not blocked.
 - **Issue #180** (the Activity screen: the audit log with the gateway's filters and its export, the live events, the scope `full`
   for the audit log, and `chaosctl audit`, branch `feat/180-activity-screen`; decisions of 2026-12-22, plan D42): what the issue left
-  open is under [Issue #180 open items](#issue-180-open-items) at the end of the file, I180-01 and I180-02.
+  open is under [Issue #180 open items](#issue-180-open-items) at the end of the file, I180-01 (I180-02 is decided).
 - **Release 1.1.0** (prepared 2026-12-03 on `main`; it contains M34 and the issues #164 to #179, its notes are
   `docs/release-notes/v1.1.0.md`): the open items that stay open with it are P34-11 (M34), I166-01 to I166-04, I167-01 to I167-03 and
   I169-01 to I169-04 above, H1 on ARM64 hardware (issue #151) and the Activity screen (issue #180); none blocks the release.
@@ -3881,7 +3881,7 @@ branch `feat/180-activity-screen`.
 
 ### I180-02 No browser test of the Activity screen against the real stack
 
-- Status: open
+- Status: closed (2026-12-22): decided — option (a).
 - Severity: minor
 - Reason: needs-decision. The screen is tested with the mocked API (`web/e2e/activity.spec.ts`) and the API with the simulated
   kernel; no `web/e2e-testbed` flow opens the page on the gateway the testbed runs (as `tokens.spec.ts` does for #169), so a mismatch
@@ -3891,5 +3891,7 @@ branch `feat/180-activity-screen`.
 - Options: (a) as implemented: mocked API and API tests only; (b) a step in the testbed browser flow: make a change, find it on the
   page with a filter, download the export.
 - Recommendation: (b), next to the token flow, which already runs in the `testbed-ui` job.
-- Needs maintainer: yes
+- Decision: (a). The screen is tested with the mocked API and the API with the simulated kernel, as most screens are; the
+  testbed browser flows stay for first start, faults, WireGuard and tokens.
+- Needs maintainer: no (decided 2026-12-22 by the maintainer)
 - Effort: S

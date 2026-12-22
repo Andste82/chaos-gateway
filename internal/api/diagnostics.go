@@ -27,6 +27,16 @@ const MaxDiagnostics = 8
 // (P6-AUDIT-15).
 const ActionDiagnosticRun = "diagnostic.run"
 
+// ActionOverlayRenew and ActionRunRenew are the audit actions of a renew: a client that keeps an overlay or a run alive
+// sends one every few seconds, so they are bulk actions as well (issue #180).
+const (
+	ActionOverlayRenew = "overlay.renew"
+	ActionRunRenew     = "run.renew"
+)
+
+// BulkActions are the actions the audit log drops first when it is full (audit.WithBulkActions).
+var BulkActions = []string{ActionDiagnosticRun, ActionOverlayRenew, ActionRunRenew}
+
 // The rate at which one principal may start diagnostics.
 const (
 	DiagnosticRate  = 5

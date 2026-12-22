@@ -2985,6 +2985,150 @@ func (e WireGuardNetworkType) Valid() bool {
 	}
 }
 
+// Defines values for AuditActorType.
+const (
+	AuditActorTypeRun    AuditActorType = "run"
+	AuditActorTypeSystem AuditActorType = "system"
+	AuditActorTypeToken  AuditActorType = "token"
+	AuditActorTypeUser   AuditActorType = "user"
+)
+
+// Valid indicates whether the value is a known member of the AuditActorType enum.
+func (e AuditActorType) Valid() bool {
+	switch e {
+	case AuditActorTypeRun:
+		return true
+	case AuditActorTypeSystem:
+		return true
+	case AuditActorTypeToken:
+		return true
+	case AuditActorTypeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuditVia.
+const (
+	AuditViaApi    AuditVia = "api"
+	AuditViaCli    AuditVia = "cli"
+	AuditViaSystem AuditVia = "system"
+	AuditViaUi     AuditVia = "ui"
+)
+
+// Valid indicates whether the value is a known member of the AuditVia enum.
+func (e AuditVia) Valid() bool {
+	switch e {
+	case AuditViaApi:
+		return true
+	case AuditViaCli:
+		return true
+	case AuditViaSystem:
+		return true
+	case AuditViaUi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListAuditParamsActorType.
+const (
+	ListAuditParamsActorTypeRun    ListAuditParamsActorType = "run"
+	ListAuditParamsActorTypeSystem ListAuditParamsActorType = "system"
+	ListAuditParamsActorTypeToken  ListAuditParamsActorType = "token"
+	ListAuditParamsActorTypeUser   ListAuditParamsActorType = "user"
+)
+
+// Valid indicates whether the value is a known member of the ListAuditParamsActorType enum.
+func (e ListAuditParamsActorType) Valid() bool {
+	switch e {
+	case ListAuditParamsActorTypeRun:
+		return true
+	case ListAuditParamsActorTypeSystem:
+		return true
+	case ListAuditParamsActorTypeToken:
+		return true
+	case ListAuditParamsActorTypeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListAuditParamsVia.
+const (
+	ListAuditParamsViaApi    ListAuditParamsVia = "api"
+	ListAuditParamsViaCli    ListAuditParamsVia = "cli"
+	ListAuditParamsViaSystem ListAuditParamsVia = "system"
+	ListAuditParamsViaUi     ListAuditParamsVia = "ui"
+)
+
+// Valid indicates whether the value is a known member of the ListAuditParamsVia enum.
+func (e ListAuditParamsVia) Valid() bool {
+	switch e {
+	case ListAuditParamsViaApi:
+		return true
+	case ListAuditParamsViaCli:
+		return true
+	case ListAuditParamsViaSystem:
+		return true
+	case ListAuditParamsViaUi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportAuditParamsActorType.
+const (
+	ExportAuditParamsActorTypeRun    ExportAuditParamsActorType = "run"
+	ExportAuditParamsActorTypeSystem ExportAuditParamsActorType = "system"
+	ExportAuditParamsActorTypeToken  ExportAuditParamsActorType = "token"
+	ExportAuditParamsActorTypeUser   ExportAuditParamsActorType = "user"
+)
+
+// Valid indicates whether the value is a known member of the ExportAuditParamsActorType enum.
+func (e ExportAuditParamsActorType) Valid() bool {
+	switch e {
+	case ExportAuditParamsActorTypeRun:
+		return true
+	case ExportAuditParamsActorTypeSystem:
+		return true
+	case ExportAuditParamsActorTypeToken:
+		return true
+	case ExportAuditParamsActorTypeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ExportAuditParamsVia.
+const (
+	ExportAuditParamsViaApi    ExportAuditParamsVia = "api"
+	ExportAuditParamsViaCli    ExportAuditParamsVia = "cli"
+	ExportAuditParamsViaSystem ExportAuditParamsVia = "system"
+	ExportAuditParamsViaUi     ExportAuditParamsVia = "ui"
+)
+
+// Valid indicates whether the value is a known member of the ExportAuditParamsVia enum.
+func (e ExportAuditParamsVia) Valid() bool {
+	switch e {
+	case ExportAuditParamsViaApi:
+		return true
+	case ExportAuditParamsViaCli:
+		return true
+	case ExportAuditParamsViaSystem:
+		return true
+	case ExportAuditParamsViaUi:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DownloadCaptureParamsPart.
 const (
 	DownloadCaptureParamsPartCapture DownloadCaptureParamsPart = "capture"
@@ -8545,6 +8689,33 @@ type WireGuardPeerStatus struct {
 	TxBytes *int64 `json:"tx_bytes,omitempty"`
 }
 
+// AuditAction defines model for AuditAction.
+type AuditAction = string
+
+// AuditActor defines model for AuditActor.
+type AuditActor = string
+
+// AuditActorType defines model for AuditActorType.
+type AuditActorType string
+
+// AuditObjectId defines model for AuditObjectId.
+type AuditObjectId = string
+
+// AuditObjectKind defines model for AuditObjectKind.
+type AuditObjectKind = string
+
+// AuditRevision defines model for AuditRevision.
+type AuditRevision = int64
+
+// AuditSince defines model for AuditSince.
+type AuditSince = time.Time
+
+// AuditUntil defines model for AuditUntil.
+type AuditUntil = time.Time
+
+// AuditVia defines model for AuditVia.
+type AuditVia string
+
 // CaptureId defines model for CaptureId.
 type CaptureId = openapi_types.UUID
 
@@ -8583,10 +8754,70 @@ type RunId = openapi_types.UUID
 
 // ListAuditParams defines parameters for ListAudit.
 type ListAuditParams struct {
-	Cursor *Cursor    `form:"cursor,omitempty" json:"cursor,omitempty"`
-	Limit  *Limit     `form:"limit,omitempty" json:"limit,omitempty"`
-	Since  *time.Time `form:"since,omitempty" json:"since,omitempty"`
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Since Entries at or after this time.
+	Since *AuditSince `form:"since,omitempty" json:"since,omitempty"`
+
+	// Until Entries before this time.
+	Until *AuditUntil `form:"until,omitempty" json:"until,omitempty"`
+
+	// Actor The actor's id or name, exactly (`admin`, a token's UUID or name, a run's UUID, `system`).
+	Actor     *AuditActor               `form:"actor,omitempty" json:"actor,omitempty"`
+	ActorType *ListAuditParamsActorType `form:"actor_type,omitempty" json:"actor_type,omitempty"`
+	Via       *ListAuditParamsVia       `form:"via,omitempty" json:"via,omitempty"`
+
+	// Action An action (`revision.apply`), or a family without a dot (`revision`) that matches every action of it.
+	Action *AuditAction `form:"action,omitempty" json:"action,omitempty"`
+
+	// ObjectKind The kind of the object (`device`, `revision`, `overlay`, ...).
+	ObjectKind *AuditObjectKind `form:"object_kind,omitempty" json:"object_kind,omitempty"`
+
+	// ObjectId The id of the object, exactly.
+	ObjectId *AuditObjectId `form:"object_id,omitempty" json:"object_id,omitempty"`
+
+	// Revision Entries about this revision.
+	Revision *AuditRevision `form:"revision,omitempty" json:"revision,omitempty"`
 }
+
+// ListAuditParamsActorType defines parameters for ListAudit.
+type ListAuditParamsActorType string
+
+// ListAuditParamsVia defines parameters for ListAudit.
+type ListAuditParamsVia string
+
+// ExportAuditParams defines parameters for ExportAudit.
+type ExportAuditParams struct {
+	// Since Entries at or after this time.
+	Since *AuditSince `form:"since,omitempty" json:"since,omitempty"`
+
+	// Until Entries before this time.
+	Until *AuditUntil `form:"until,omitempty" json:"until,omitempty"`
+
+	// Actor The actor's id or name, exactly (`admin`, a token's UUID or name, a run's UUID, `system`).
+	Actor     *AuditActor                 `form:"actor,omitempty" json:"actor,omitempty"`
+	ActorType *ExportAuditParamsActorType `form:"actor_type,omitempty" json:"actor_type,omitempty"`
+	Via       *ExportAuditParamsVia       `form:"via,omitempty" json:"via,omitempty"`
+
+	// Action An action (`revision.apply`), or a family without a dot (`revision`) that matches every action of it.
+	Action *AuditAction `form:"action,omitempty" json:"action,omitempty"`
+
+	// ObjectKind The kind of the object (`device`, `revision`, `overlay`, ...).
+	ObjectKind *AuditObjectKind `form:"object_kind,omitempty" json:"object_kind,omitempty"`
+
+	// ObjectId The id of the object, exactly.
+	ObjectId *AuditObjectId `form:"object_id,omitempty" json:"object_id,omitempty"`
+
+	// Revision Entries about this revision.
+	Revision *AuditRevision `form:"revision,omitempty" json:"revision,omitempty"`
+}
+
+// ExportAuditParamsActorType defines parameters for ExportAudit.
+type ExportAuditParamsActorType string
+
+// ExportAuditParamsVia defines parameters for ExportAudit.
+type ExportAuditParamsVia string
 
 // ListTokensParams defines parameters for ListTokens.
 type ListTokensParams struct {

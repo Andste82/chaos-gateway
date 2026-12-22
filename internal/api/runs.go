@@ -462,6 +462,7 @@ func (s *Server) RenewRun(c *gin.Context, runId model.RunId) {
 		s.fail(c, err)
 		return
 	}
+	s.record(c, ActionRunRenew, &audit.Object{Kind: "run", ID: runId.String(), Name: r.Scenario.Name}, 0, string(r.Status))
 	c.JSON(200, r)
 }
 

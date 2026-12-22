@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -282,17 +283,51 @@ func (l *Log) Err() error {
 	return l.err
 }
 
-// Filter selects entries.
+// Filter selects entries. Every field that is set must match.
 type Filter struct {
+	// Action is an action ("revision.apply") or, without a dot, a family ("revision") that matches every action of it.
 	Action string
-	Actor  string
-	Since  time.Time
-	Until  time.Time
+	// Actor is the actor's id or name.
+	Actor     string
+	ActorType string
+	Via       string
+	// ObjectKind and ObjectID are the object's kind and id.
+	ObjectKind string
+	ObjectID   string
+	Revision   int64
+	Since      time.Time
+	Until      time.Time
 }
 
 func (f Filter) match(e Entry) bool {
-	return (f.Action == "" || e.Action == f.Action) && (f.Actor == "" || e.Actor.ID == f.Actor || e.Actor.Name == f.Actor) &&
-		(f.Since.IsZero() || !e.Time.Before(f.Since)) && (f.Until.IsZero() || e.Time.Before(f.Until))
+	if f.Action != "" && e.Action != f.Action && (strings.Contains(f.Action, ".") || !strings.HasPrefix(e.Action, f.Action+".")) {
+		return false
+	}
+	if f.Actor != "" && e.Actor.ID != f.Actor && e.Actor.Name != f.Actor {
+		return false
+	}
+	if (f.ActorType != "" && e.Actor.Type != f.ActorType) || (f.Via != "" && e.Via != f.Via) || (f.Revision != 0 && e.Revision != f.Revision) {
+		return false
+	}
+	if f.ObjectKind != "" || f.ObjectID != "" {
+		if e.Object == nil || (f.ObjectKind != "" && e.Object.Kind != f.ObjectKind) || (f.ObjectID != "" && e.Object.ID != f.ObjectID) {
+			return false
+		}
+	}
+	return (f.Since.IsZero() || !e.Time.Before(f.Since)) && (f.Until.IsZero() || e.Time.Before(f.Until))
+}
+
+// All returns every entry that matches f, oldest first (the export of the log).
+func (l *Log) All(f Filter) []Entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []Entry
+	for _, e := range l.entries {
+		if f.match(e) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // List returns up to limit entries, newest first. cursor is the id of the last entry of the

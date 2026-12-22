@@ -52,9 +52,9 @@ info:
 
     | Scope | Allows |
     |---|---|
-    | `read` | all `GET` operations except secret downloads |
+    | `read` | all `GET` operations except secret downloads, the token list and the audit log |
     | `overlays` | `read` plus overlays, runs, captures, diagnostics (which may reach every destination of the gateway, audited as `diagnostic.run`), probe calibration, own `reset` |
-    | `full` | everything: revisions, `reset?owner=all`, tokens, secret downloads (WireGuard exports, revision exports with secrets, capture key logs), test CA regeneration, HTTPS certificate |
+    | `full` | everything: revisions, `reset?owner=all`, tokens, secret downloads (WireGuard exports, revision exports with secrets, capture key logs), test CA regeneration, HTTPS certificate, the audit log and its export (it names the logins with their client addresses and the tokens) |
     | `service` | only `/internal` paths; tokens are generated at start for the service containers, never by users |
 
     The admin session has `full`. Overlay owner is the token, the run, or — for UI
@@ -2531,20 +2531,63 @@ paths:
       tags: [observability]
       operationId: listAudit
       summary: Audit log, newest first
+      description: |
+        Who changed what, when and through which channel. The filters combine (all of them must match). The log keeps
+        an entry for one year and at most 100,000 entries; past that bound the oldest half goes, bulk actions such as
+        `diagnostic.run` first. It names logins, failed logins with their client address and the tokens, so it needs
+        the scope `full` (issue #180).
       x-milestone: M5
-      x-required-scope: read
+      x-required-scope: full
       parameters:
         - $ref: '#/components/parameters/Cursor'
         - $ref: '#/components/parameters/Limit'
-        - name: since
-          in: query
-          schema: {type: string, format: date-time}
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditActorType'
+        - $ref: '#/components/parameters/AuditVia'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditObjectKind'
+        - $ref: '#/components/parameters/AuditObjectId'
+        - $ref: '#/components/parameters/AuditRevision'
       responses:
         '200':
           description: Audit entries
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AuditPage'}
+        default: {$ref: '#/components/responses/Problem'}
+  /audit/export:
+    get:
+      tags: [observability]
+      operationId: exportAudit
+      summary: The audit log as JSON Lines, oldest first
+      description: |
+        Every entry that matches the filters of `GET /audit`, one `AuditEntry` per line, oldest first, as a download.
+        The export is itself recorded (`audit.export`, the filters in `detail`) before it is sent; it is not in the
+        file it writes.
+      x-milestone: I180
+      x-required-scope: full
+      parameters:
+        - $ref: '#/components/parameters/AuditSince'
+        - $ref: '#/components/parameters/AuditUntil'
+        - $ref: '#/components/parameters/AuditActor'
+        - $ref: '#/components/parameters/AuditActorType'
+        - $ref: '#/components/parameters/AuditVia'
+        - $ref: '#/components/parameters/AuditAction'
+        - $ref: '#/components/parameters/AuditObjectKind'
+        - $ref: '#/components/parameters/AuditObjectId'
+        - $ref: '#/components/parameters/AuditRevision'
+      responses:
+        '200':
+          description: One `AuditEntry` per line
+          headers:
+            Content-Disposition:
+              description: '`attachment; filename="chaosgw-audit-<time>.jsonl"`'
+              schema: {type: string}
+          content:
+            application/jsonl:
+              schema: {type: string}
         default: {$ref: '#/components/responses/Problem'}
 
 components:
@@ -2623,6 +2666,53 @@ components:
       in: path
       required: true
       schema: {type: string, format: uuid}
+    AuditSince:
+      name: since
+      in: query
+      description: Entries at or after this time.
+      schema: {type: string, format: date-time}
+    AuditUntil:
+      name: until
+      in: query
+      description: Entries before this time.
+      schema: {type: string, format: date-time}
+    AuditActor:
+      name: actor
+      in: query
+      description: The actor's id or name, exactly (`admin`, a token's UUID or name, a run's UUID, `system`).
+      schema: {type: string, maxLength: 128}
+    AuditActorType:
+      name: actor_type
+      in: query
+      schema:
+        type: string
+        enum: [user, token, run, system]
+    AuditVia:
+      name: via
+      in: query
+      schema:
+        type: string
+        enum: [ui, api, cli, system]
+    AuditAction:
+      name: action
+      in: query
+      description: An action (`revision.apply`), or a family without a dot (`revision`) that matches every action of it.
+      schema: {type: string, maxLength: 64, pattern: '^[a-z_]+(\.[a-z_]+)?$'}
+    AuditObjectKind:
+      name: object_kind
+      in: query
+      description: The kind of the object (`device`, `revision`, `overlay`, ...).
+      schema: {type: string, maxLength: 64}
+    AuditObjectId:
+      name: object_id
+      in: query
+      description: The id of the object, exactly.
+      schema: {type: string, maxLength: 128}
+    AuditRevision:
+      name: revision
+      in: query
+      description: Entries about this revision.
+      schema: {type: integer, format: int64, minimum: 1}
 
   headers:
     Chaos-Generation:

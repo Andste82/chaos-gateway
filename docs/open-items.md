@@ -72,6 +72,9 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
 - **Issue #169** (API tokens in the web UI: list, create with a one-time display, revoke, and `chaosctl token`, branch
   `feat/169-api-tokens`): what the issue left open is under [Issue #169 open items](#issue-169-open-items) at the end of the file,
   I169-01 to I169-04; each records the option that was implemented so the work was not blocked.
+- **Issue #180** (the Activity screen: the audit log with the gateway's filters and its export, the live events, the scope `full`
+  for the audit log, and `chaosctl audit`, branch `feat/180-activity-screen`; decisions of 2026-12-22, plan D42): what the issue left
+  open is under [Issue #180 open items](#issue-180-open-items) at the end of the file, I180-01 and I180-02.
 - **Release 1.1.0** (prepared 2026-12-03 on `main`; it contains M34 and the issues #164 to #179, its notes are
   `docs/release-notes/v1.1.0.md`): the open items that stay open with it are P34-11 (M34), I166-01 to I166-04, I167-01 to I167-03 and
   I169-01 to I169-04 above, H1 on ARM64 hardware (issue #151) and the Activity screen (issue #180); none blocks the release.
@@ -3851,3 +3854,42 @@ already does and the screen now shows.
 - Recommendation: (a); 15 seconds of events with no change allowed is little.
 - Needs maintainer: yes
 - Effort: S for (b)
+
+## Issue #180 open items
+
+Found while implementing issue #180 (the Activity screen, the filters and the export of the audit log, `chaosctl audit`) on the
+branch `feat/180-activity-screen`.
+
+### I180-01 `settings.retention.events` and `settings.retention.audit` are accepted but not applied
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The configuration has both settings (defaults `168h` and `8760h`) and the validation checks them (at
+  least an hour), but nothing reads them: the gateway keeps no events apart from those of each run (D42), and the audit log is opened
+  with its fixed year (`audit.DefaultRetention`; `cmd/chaosgw` passes no `WithRetention`). An administrator who sets a shorter
+  retention for the audit log, say for a privacy rule, gets no error and no effect. The plan (§3.6) and the screen say what is built.
+- Evidence: `api/openapi.yaml` (`RetentionSettings`), `internal/domain/validate_network.go`, `internal/audit/audit.go`,
+  `cmd/chaosgw/api.go` (`audit.Open`).
+- Task: decide what the two settings do.
+- Options: (a) as implemented: both ignored, said in the plan; (b) apply `audit` (read when the API starts and on every applied
+  revision, used by the daily compaction) and mark `events` as deprecated and without effect in the spec; (c) remove both from the
+  schema, which needs a migration of the store (D41) and refuses a configuration that still has them.
+- Recommendation: (b): the setting promises something an administrator may rely on; `events` stays readable so no stored revision
+  breaks.
+- Needs maintainer: yes
+- Effort: S for (b), M for (c)
+
+### I180-02 No browser test of the Activity screen against the real stack
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. The screen is tested with the mocked API (`web/e2e/activity.spec.ts`) and the API with the simulated
+  kernel; no `web/e2e-testbed` flow opens the page on the gateway the testbed runs (as `tokens.spec.ts` does for #169), so a mismatch
+  between the mock and the real `GET /audit/export` (its headers, the cookie on a plain link) would be found only by hand.
+- Evidence: `web/e2e-testbed/`, `internal/api/e2e_ui_test.go`.
+- Task: decide whether the testbed flow gets a step for the Activity screen.
+- Options: (a) as implemented: mocked API and API tests only; (b) a step in the testbed browser flow: make a change, find it on the
+  page with a filter, download the export.
+- Recommendation: (b), next to the token flow, which already runs in the `testbed-ui` job.
+- Needs maintainer: yes
+- Effort: S

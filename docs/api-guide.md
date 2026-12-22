@@ -22,6 +22,7 @@ self-signed certificate ([HTTPS certificate](install.md#https-certificate)).
 - [Time faults and the NTP server](#time-faults-and-the-ntp-server)
 - [Scenarios and runs](#scenarios-and-runs)
 - [Events](#events)
+- [The audit log](#the-audit-log)
 - [Changing the configuration](#changing-the-configuration)
 - [Captures and diagnostics](#captures-and-diagnostics)
 - [Clients](#clients)
@@ -33,9 +34,9 @@ CSRF token instead; a script never needs that. A token has one of three scopes:
 
 | Scope | Allows |
 |---|---|
-| `read` | every read, the event stream and `explain`, including the download of captures not marked sensitive; no change |
+| `read` | every read but the token list and the audit log, the event stream and `explain`, including the download of captures not marked sensitive; no change |
 | `overlays` | `read`, and: overlays, runs, captures, diagnostics, the calibration of probes, and `reset` of the caller's own overlays and runs |
-| `full` | everything: configuration (revisions), `reset?owner=all`, tokens, the HTTPS certificate, the export of WireGuard keys |
+| `full` | everything: configuration (revisions), `reset?owner=all`, tokens, the HTTPS certificate, the export of WireGuard keys, the audit log (`GET /audit`, which names the logins with their client addresses and the tokens) |
 
 Give a CI job the scope `overlays` for tests, not for configuration: it cannot change the configuration, but it is not tied to one
 device. It can impair any target (a device, a network or everything), aim diagnostics at any address the gateway reaches and record
@@ -525,6 +526,35 @@ grep -c '^event: overlay_created' events.txt
 1
 ```
 
+## The audit log
+
+Every change leaves an entry in the audit log: who (the admin user, a token, a run or the system), through what (`ui`, `api`,
+`cli`, `system`), the action (`revision.apply`, `overlay.create`, `auth.login_failed`, …), its object and revision, and a detail.
+`GET /api/v1/audit` lists the entries newest first, `limit` and `cursor` page; the filters combine and are the gateway's, so they
+search the whole log: `action` (an action, or a family without a dot: `revision` is every `revision.*`), `actor` (an id or a name),
+`actor_type` (`user`, `token`, `run`, `system`), `via`, `object_kind` and `object_id`, `revision`, `since` and `until`.
+`GET /api/v1/audit/export` takes the same filters and answers JSON Lines, oldest first, as a download; the export is itself
+recorded (`audit.export`). Both need the scope `full`: the log names the logins with their client addresses and the tokens.
+`chaosctl audit` prints the log as a table (`--since 24h --action revision`, `--json`); the Activity page of the web app shows it.
+The gateway keeps an entry for a year and at most 100,000 entries; past that the oldest half goes, the renewals of overlays and
+runs and the diagnostics first.
+
+```sh run
+admin="Authorization: Bearer $CHAOSGW_ADMIN_TOKEN"
+curl -sS -H "$admin" "$CHAOSGW_URL/api/v1/audit?action=overlay.create&limit=1" | jq -r '.items[0] | "\(.action) by a \(.actor.type)"'
+curl -sS -H "$admin" -o audit.jsonl "$CHAOSGW_URL/api/v1/audit/export?action=overlay.create"
+head -1 audit.jsonl | jq -r .action
+CHAOSGW_TOKEN=$CHAOSGW_ADMIN_TOKEN chaosctl audit --action audit --json | jq -r '.items[0].action'
+curl -sS -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $CHAOSGW_TOKEN" "$CHAOSGW_URL/api/v1/audit"
+```
+
+```text output
+overlay.create by a token
+overlay.create
+audit.export
+403
+```
+
 ## Changing the configuration
 
 The configuration (networks, devices, groups, access rules, persistent faults, custom profiles, scenarios, port forwards, probes)
@@ -680,8 +710,8 @@ from: {probe: probe-iot}
 
 - **`chaosctl`** is a single Go binary for CI jobs: `chaosctl fault set`, `overlay create`, `run -f scenario.yaml --wait --junit
   report.xml`, `wait device`, `wait ntp`, `time set`, `with … -- command` (runs a command under a fault and always cleans up), `explain`,
-  `device show` (a device with its addresses and its DNS name), `reset`, and with the scope `full` `device set --dns-name` and
-  `token list|create|revoke`. It reads `CHAOSGW_URL` and `CHAOSGW_TOKEN` (or `CHAOSGW_TOKEN_FILE`; the flags `--token` and
+  `device show` (a device with its addresses and its DNS name), `reset`, and with the scope `full` `device set --dns-name`,
+  `token list|create|revoke` and `audit`. It reads `CHAOSGW_URL` and `CHAOSGW_TOKEN` (or `CHAOSGW_TOKEN_FILE`; the flags `--token` and
   `--token-file` win over both) and trusts a self-signed gateway through `CHAOSGW_CA_CERT`,
   `CHAOSGW_FINGERPRINT` or `CHAOSGW_INSECURE`. Standard output is data and standard error is talk, so `id=$(chaosctl fault set …)`
   works. Exit codes: `0` it holds or the run passed, `1` a check failed, `2` the run ended as error or aborted or the command failed,

@@ -21,7 +21,7 @@ configuration at all, go to the [recovery instructions](recovery.md).
 | What happens to this traffic? | `GET /api/v1/explain` / `chaosctl explain` / the **Explain** buttons of the web app |
 | Is my fault hit by any packet? | the counters of the overlay (`GET /overlays/{id}`), and the `zero_hit` warning of a run |
 | Did the device ask the NTP server, and what did it get? | the *Time* panel of the device page, `GET /api/v1/devices/{id}/ntp`, `GET /api/v1/ntp/queries?device=`, `chaosctl wait ntp <device>` |
-| What happened? | the event stream (`GET /events`), the audit log (`GET /audit`: who changed what, via UI or API) |
+| What happened? | the Activity screen of the web app: the audit log (`GET /audit` or `chaosctl audit`: who changed what, via UI or API; scope `full`) and the live events (`GET /events`) |
 
 ```sh run
 curl -sS -H "Authorization: Bearer $CHAOSGW_TOKEN" "$CHAOSGW_URL/api/v1/system/preflight" | jq -c '.checks[] | {id, status}'

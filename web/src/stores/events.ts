@@ -9,14 +9,14 @@ import type { Event as GatewayEvent } from '../api/generated/model';
  */
 const quietTypes = new Set<string>(['ntp_query_seen', 'nts_seen']);
 
-/** The events the stream delivered since the page was opened, newest first (overview, recent events). */
+/** The events the stream delivered since the page was opened, newest first, the last 200 (overview, recent events; the live events of the Activity screen). */
 export const useEventStore = defineStore('events', () => {
   const recent = ref<GatewayEvent[]>([]);
 
   function add(ev: GatewayEvent) {
     if (quietTypes.has(ev.type)) return;
     if (recent.value.some((e) => e.id === ev.id)) return; // a replay after a reconnect
-    recent.value = [ev, ...recent.value].slice(0, 50);
+    recent.value = [ev, ...recent.value].slice(0, 200);
   }
 
   return { recent, add };

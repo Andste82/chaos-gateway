@@ -16,31 +16,33 @@ import { useToastStore } from '../stores/toasts';
 
 /** The cached data each event type changes (query key prefixes of the generated hooks). The kernel
  * state of the technical view (`['linux-state']`, outside the `state` prefix: reading it runs nft, tc,
- * ip and wg) is refetched only for events that change what the gateway applied, and polls otherwise. */
+ * ip and wg) is refetched only for events that change what the gateway applied, and polls otherwise. The audit log
+ * (`['audit']`, the Activity screen of #180) is read again for the events that come with a new entry of it; a login or
+ * a token has no event, so the screen also polls. */
 export const invalidates: Partial<Record<EventType, string[][]>> = {
   applied: [['explain'], ['state'], ['devices'], ['groups'], ['overlays'], ['faults'], ['networks'], ['uplink'], ['rules'], ['profiles'], ['routing'], ['port-forwards'], ['scenarios'], ['linux-state']],
-  apply_failed: [['state']],
+  apply_failed: [['state'], ['audit']],
   confirm_pending: [['state']],
-  revision_created: [['revisions']],
+  revision_created: [['revisions'], ['audit']],
   revision_applied: [['explain'], ['state'], ['revisions'], ['devices'], ['groups'], ['networks'], ['uplink'], ['faults'], ['rules'], ['profiles'], ['audit'], ['routing'], ['port-forwards'], ['scenarios'], ['linux-state']],
   // a confirmed revision becomes the active one: the views of the configuration change with it
   revision_confirmed: [['explain'], ['state'], ['revisions'], ['devices'], ['groups'], ['networks'], ['uplink'], ['faults'], ['rules'], ['profiles'], ['audit'], ['routing'], ['port-forwards'], ['scenarios'], ['linux-state']],
   revision_rolled_back: [['explain'], ['state'], ['revisions'], ['devices'], ['groups'], ['networks'], ['uplink'], ['faults'], ['rules'], ['profiles'], ['overlays'], ['audit'], ['routing'], ['port-forwards'], ['scenarios'], ['linux-state']],
-  overlay_created: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state']],
-  overlay_updated: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state']],
-  overlay_removed: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state']],
+  overlay_created: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state'], ['audit']],
+  overlay_updated: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state'], ['audit']],
+  overlay_removed: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state'], ['audit']],
   overlay_expired: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state']],
   overlay_orphaned: [['explain'], ['overlays'], ['devices'], ['faults'], ['profiles'], ['state'], ['linux-state']],
   // a run's progress: its steps, its checks, its end; the end also lets the overlays go
-  run_queued: [['runs']],
+  run_queued: [['runs'], ['audit']],
   run_started: [['runs']],
   run_step: [['runs']],
   run_check: [['runs']],
-  run_finished: [['runs'], ['overlays'], ['devices'], ['faults'], ['state']],
+  run_finished: [['runs'], ['overlays'], ['devices'], ['faults'], ['state'], ['audit']],
   // a capture of a run is one of the run's artifacts; the list of captures and the storage (the quota, the free
   // space) change with each start and end, and a low disk stops captures
-  capture_started: [['runs'], ['captures']],
-  capture_stopped: [['runs'], ['captures']],
+  capture_started: [['runs'], ['captures'], ['audit']],
+  capture_stopped: [['runs'], ['captures'], ['audit']],
   disk_low: [['captures']],
   // the log of the interception proxy: an exchange a rule acted on (announced at most every 10 s for a device and an overlay)
   http_fault_triggered: [['intercept']],
@@ -58,7 +60,7 @@ export const invalidates: Partial<Record<EventType, string[][]>> = {
   wireguard_peer_offline: [['devices'], ['networks']],
   routing_session_changed: [['routing']],
   routing_routes_changed: [['routing']],
-  safe_mode: [['state']],
+  safe_mode: [['state'], ['audit']],
   counter_epoch: [['state'], ['overlays'], ['faults']],
 };
 

@@ -1,17 +1,22 @@
 <script setup lang="ts">
 // Recent events (plan §2.17, Overview): what the event stream delivered since the page was opened,
-// newest first; before that, the last entries of the audit log. An event about a device, a network
-// or an overlay links to it (every item of the overview links to its detail).
+// newest first; before that, the last entries of the audit log, in the words of the Activity screen (#180), which
+// needs the scope full: a session without it sees the live events only. An event about a device, a network or an
+// overlay links to it (every item of the overview links to its detail).
 import { computed } from 'vue';
 import { useListAudit } from '../../api/generated/hooks/observability/observability';
+import { actionText, actionTone, actorText } from '../../lib/activity';
 import { formatClock } from '../../lib/format';
 import { eventLink, objectLink } from '../../lib/links';
 import { useEventStore } from '../../stores/events';
+import { useSessionStore } from '../../stores/session';
 import LoadError from '../ui/LoadError.vue';
 import SectionCard from '../ui/SectionCard.vue';
 
 const events = useEventStore();
-const audit = useListAudit({ limit: 8 });
+const session = useSessionStore();
+const full = computed(() => session.session?.scope === 'full');
+const audit = useListAudit({ limit: 8 }, { query: { enabled: full } });
 
 interface Line {
   key: string;
@@ -36,10 +41,8 @@ const lines = computed<Line[]>(() => {
   const past: Line[] = (audit.data.value?.items ?? []).map((a) => ({
     key: `audit-${a.id}`,
     time: formatClock(a.time),
-    text: [a.action.replace(/[._]/g, ' '), a.revision ? `revision ${a.revision}` : '', a.actor ? `by ${a.actor.name ?? a.actor.id}` : '']
-      .filter(Boolean)
-      .join(' · '),
-    tone: 'normal',
+    text: [actionText(a.action), a.revision ? `revision ${a.revision}` : '', a.actor ? `by ${actorText(a.actor)}` : ''].filter(Boolean).join(' · '),
+    tone: actionTone(a.action),
     link: objectLink(a.object?.kind, a.object?.id),
   }));
   return [...live, ...past].slice(0, 8);
@@ -61,8 +64,8 @@ const lines = computed<Line[]>(() => {
         <span v-else class="ml-2" :class="{ 'text-fault-text': l.tone === 'fault', 'text-block-text': l.tone === 'block' }">{{ l.text }}</span>
       </li>
     </ol>
-    <LoadError v-else-if="audit.error.value" :error="audit.error.value" what="The past events are not loaded" />
-    <p v-else-if="audit.isLoading.value" class="m-0 text-sm text-text-2" role="status">Loading the events…</p>
+    <LoadError v-else-if="full && audit.error.value" :error="audit.error.value" what="The past events are not loaded" />
+    <p v-else-if="full && audit.isLoading.value" class="m-0 text-sm text-text-2" role="status">Loading the events…</p>
     <p v-else class="m-0 text-sm text-text-2">Nothing happened yet.</p>
   </SectionCard>
 </template>

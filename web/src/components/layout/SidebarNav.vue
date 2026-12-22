@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// The navigation of plan §2.17. Screens of later milestones are listed, but not yet links, so the
-// structure is visible from the start and nothing leads to an empty page. The footer holds the host,
-// API tokens (#169) and Log out.
+// The navigation of plan §2.17. Activity (#180) is shown only to a session with the scope full: the audit log
+// names the logins with their addresses and the tokens. The footer holds the host, API tokens (#169) and Log out.
+import { computed } from 'vue';
 import { useRouter } from 'vue-router';
 import { useSystemInfo } from '../../composables/gateway';
 import { useSessionStore } from '../../stores/session';
@@ -10,11 +10,12 @@ import AppIcon from '../ui/AppIcon.vue';
 interface NavItem {
   label: string;
   icon: string;
-  to?: string;
-  later?: string;
+  to: string;
+  /** Shown only to a session with the scope full. */
+  full?: boolean;
 }
 
-const items: NavItem[] = [
+const all: NavItem[] = [
   { label: 'Overview', icon: 'overview', to: '/' },
   { label: 'Devices', icon: 'devices', to: '/devices' },
   { label: 'Flows', icon: 'flows', to: '/flows' },
@@ -26,12 +27,13 @@ const items: NavItem[] = [
   { label: 'Captures', icon: 'captures', to: '/captures' },
   { label: 'Interception', icon: 'interception', to: '/interception' },
   { label: 'Diagnostics', icon: 'diagnostics', to: '/diagnostics' },
-  { label: 'Activity', icon: 'activity', later: 'a later milestone' },
+  { label: 'Activity', icon: 'activity', to: '/activity', full: true },
 ];
 
 const info = useSystemInfo();
 const session = useSessionStore();
 const router = useRouter();
+const items = computed(() => all.filter((i) => !i.full || session.session?.scope === 'full'));
 
 async function logout() {
   await session.logout().catch(() => undefined);
@@ -48,25 +50,16 @@ async function logout() {
       </svg>
       <span class="text-[13px] font-semibold tracking-[0.1em]">CHAOS GATEWAY</span>
     </div>
-    <template v-for="item in items" :key="item.label">
-      <RouterLink
-        v-if="item.to"
-        :to="item.to"
-        class="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 no-underline hover:bg-surface hover:text-text"
-        exact-active-class="!bg-surface-2 !text-text"
-        :active-class="item.to === '/' ? '' : '!bg-surface-2 !text-text'"
-      >
-        <AppIcon :name="item.icon" />{{ item.label }}
-      </RouterLink>
-      <span
-        v-else
-        aria-disabled="true"
-        :title="`Arrives with ${item.later}`"
-        class="flex h-9 items-center gap-2.5 px-2.5 text-sm text-text-3"
-      >
-        <AppIcon :name="item.icon" />{{ item.label }}
-      </span>
-    </template>
+    <RouterLink
+      v-for="item in items"
+      :key="item.label"
+      :to="item.to"
+      class="flex h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-text-2 no-underline hover:bg-surface hover:text-text"
+      exact-active-class="!bg-surface-2 !text-text"
+      :active-class="item.to === '/' ? '' : '!bg-surface-2 !text-text'"
+    >
+      <AppIcon :name="item.icon" />{{ item.label }}
+    </RouterLink>
     <div class="flex-1" />
     <div class="border-t border-[#1e252e] px-2.5 pt-3 text-xs leading-relaxed text-text-3">
       <div v-if="info.data.value" data-testid="host-line">

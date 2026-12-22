@@ -47,7 +47,7 @@ test('the overview shows topology, active faults, uplink traffic and events', as
   await expect(page.getByRole('img', { name: /Uplink throughput\. Download/ })).toBeVisible();
 
   // recent events: the audit log before the stream delivers something
-  await expect(page.getByTestId('recent-events')).toContainText('revision apply · revision 42 · by admin');
+  await expect(page.getByTestId('recent-events')).toContainText('Applied a revision · revision 42 · by admin');
 });
 
 test('every item of the overview links to its detail', async ({ page }) => {

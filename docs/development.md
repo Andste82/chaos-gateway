@@ -5376,14 +5376,14 @@ what they leave out.
   override a pin; `--insecure` next to a pin or a CA file from the same source is a usage error (2), and `--insecure` prints a
   warning on standard error (P4-AUDIT-11). A token with the
   scope `overlays` does everything except `wg export`, `probe add`, `probe remove`, `device set`, `certificate install`,
-  `certificate reset` and `token list|create|revoke` (scope `full`) and `reset --all`.
+  `certificate reset`, `token list|create|revoke` and `audit` (scope `full`) and `reset --all`.
 - **Output.** Standard output is the result and nothing else: the id of the overlay or run a command created (so
   `id=$(chaosctl fault set …)` works), the result of a waited run, a table. Progress and explanations go to standard error
   (`[  12.3s] step cut applied at +10.0s`). `--json` prints the API's JSON where a command has a result.
 - **Commands.** `profile apply <profile>` and `fault set` (impairment flags, or `--body` for a whole fault) create an
   overlay for `--device`, `--group`, `--network` or `--global` with `--ttl` and `--lease`; `overlay create -f`, `overlay
   list`, `overlay delete`, `overlay renew`, `reset [--all]`; `run [scenario] [-f file] [--set k=v] [--wait] …`, `abort`, `wait run`, `wait
-  device`; `with`; `explain`; `wg export`; `probe list|add|remove` (M26a); `device show|set` (#166); `token list|create|revoke` (#169); `version`. Every command's `--help` has the details and examples.
+  device`; `with`; `explain`; `wg export`; `probe list|add|remove` (M26a); `device show|set` (#166); `token list|create|revoke` (#169); `audit` (#180); `version`. Every command's `--help` has the details and examples.
 - **`run`.** The scenario is a stored one (by name or UUID) or a YAML/JSON file (`-f`, `-` for standard input), sent as
   `inline` with the `parameters` of `--set`; the server validates it (the CLI interprets nothing of it). Without `--wait` the
   command prints the run id and returns 0. With `--wait` it polls the run (every second), reports the steps, checks and
@@ -6097,6 +6097,76 @@ token variables.
 | The list shows all tokens with scope, last use and expiry, never a value | `tokens.spec.ts` "the API tokens page is reached from the sidebar … never a value", "after Done the value is gone …"; `TestChaosctlCreatesATokenThatWorksAtOnce…` (the `--json` list without a value); `TestTokenScopesAndTheirLifecycle` |
 | Revoking a token in the web app makes the next request with it fail with `401` | `TestAnAPITokenMadeInTheBrowserWorksWithChaosctlAtOnceAndGets401OnceRevoked` (revoked in the UI, then chaosctl and the API get 401); `tokens.spec.ts` "Revoke asks first …"; `TestChaosctlCreatesATokenThatWorksAtOnce…`; the API guide's `sh run` block |
 | After the creation dialog is closed, the value cannot be shown again anywhere in the web app | `src/components/tokens/TokenDialog.test.ts`; `tokens.spec.ts` "after Done the value is gone …", "a click outside the dialog does not throw the shown value away", "a session that ends while the value is shown …" |
+
+## Activity screen (#180)
+
+Plan §2.13 ("Audit log … As built"), §2.17 ("The Activity screen (#180, D42)"), §3.6 and D42. The decisions of 2026-12-22 are in a
+comment on issue #180.
+
+### How it works
+
+- **The filters are the gateway's** (`audit.Filter` in `internal/audit/audit.go`): `Action` is an action or, without a dot, a family
+  (`revision` matches `revision.*`, not `revisions.*`), `Actor` an id or a name, `ActorType`, `Via`, `ObjectKind`, `ObjectID`,
+  `Revision`, `Since`, `Until`; all that are set must match. `All(f)` returns the matching entries oldest first, for the export.
+  The spec has them as shared parameters (`AuditSince` … `AuditRevision`); the server does not check query parameters against the
+  spec, so `auditFilterOf` (`internal/api/events.go`) checks the two enums and the pattern of `action` and answers `400 bad_request`.
+- **`GET /audit/export`** (`ExportAudit`, `x-milestone: I180`): the entries are taken first, then `audit.export` is recorded with the
+  count and the filters in `detail` (so the file does not hold its own entry), then the file goes out with `Content-Disposition:
+  attachment; filename="chaosgw-audit-<UTC>.jsonl"`. Each line is `auditEntryBody`, the same body `GET /audit` answers.
+- **The scope** of `listAudit` and `exportAudit` is `full` (pinned in `fullOperations`, `internal/api/scopes_test.go`).
+- **Every write leaves an entry** (`internal/api/auditcoverage_test.go`): `auditedWrites` maps every non-GET, non-internal
+  operation of the spec to the actions it records, `unauditedWrites` names the one that records none (`previewRevision`) and why; a
+  new write fails the test until it is in a table, and every action of the table has to be a string literal of the package (or of
+  `cmd/chaosgw` for the service's start, stop and the host's password reset). The walk found two gaps, now closed: the renewals of an
+  overlay and of a run record `overlay.renew` and `run.renew`. A client sends them every few seconds, so they are bulk actions
+  (`BulkActions` in `internal/api/diagnostics.go`, passed to `audit.WithBulkActions` by `cmd/chaosgw`), dropped first with
+  `diagnostic.run` when the log exceeds its bound. `TestEveryAuditActionHasItsWordsInTheWebApp` checks that every action of the
+  tables has words in `web/src/lib/activity.ts`.
+- **`chaosctl audit`** (`internal/ctl/audit.go`): the filters as flags (`--object kind[:id]`), `--since`/`--until` as RFC 3339 or a
+  span back from now (`auditTime`: `90m`, `24h`, `7d`), the newest 50 unless `--limit` or `--all`, pages of up to 500, a table or
+  `--json` (an `AuditPage`); "no entries" on standard error when nothing matches.
+- **The screen** (`src/views/ActivityView.vue`, route `activity`): the tab and the filters in the address (`auditFiltersOf` drops a
+  value the gateway would refuse, `auditQueryOf` writes only what is set); a typed filter settles for 300 ms; `since` is counted
+  back from the moment the filters were applied (`auditParams` with `gatewayNow()`), so the key of the query does not change every
+  second. `useAuditLog` (`composables/gateway.ts`) is an infinite query of pages of 100 with the key `['audit', 'log', params]`,
+  enabled only for a full session on the audit tab, polled every 30 s; the events that come with a new entry invalidate `['audit']`
+  (`invalidates` in `composables/eventStream.ts`). **Download** is a plain link to the export with the same parameters, without a
+  `download` attribute, so the browser takes the gateway's file name (as for a capture and the test CA). A revision links to
+  `/activity?revision=N`; a run as actor links to its run; an object to `objectLink`. The live tab shows `useEventStore().recent`,
+  now the last 200 events (was 50).
+- **The words** (`src/lib/activity.ts`): `actionText` for every action the gateway records (an unknown one by its id), `actionTone`
+  (a failure as a block, a download of secrets as a fault), `actorText` (a token or a run by name and the first 8 characters of the
+  id, as on the API tokens page and in `chaosctl`), `objectText`. The recent events of the overview use the same words and ask
+  `GET /audit` only for a full session.
+- **The sidebar** (`SidebarNav.vue`) lists Activity, the last entry, only for a session with the scope `full`; it had no other
+  entry of a later milestone, so the disabled entries are gone.
+- **The mock** (`web/e2e/mock.ts`): `auditMatches` filters like the gateway, `/audit/export` answers JSON Lines oldest first and
+  records itself, both answer 403 for a session without `full`.
+
+### Tests
+
+| Behaviour | Tests |
+|---|---|
+| The filters of the log combine; a family matches its actions only; `All` is oldest first | `TestTheFiltersCombineAndAFamilyMatchesItsActions` (`internal/audit/audit_test.go`) |
+| `GET /audit` filters by family, revision, actor type and time; refuses a bad enum, pattern or time with 400; the export is JSON Lines oldest first, recorded and not in its own file; both refuse the scope `read` | `TestTheAuditLogIsFilteredByTheServerAndNeedsTheScopeFull` (`internal/api/misc_test.go`) |
+| The scope `full` of both operations | `TestTheScopesOfTheOperationsAreTheResultOfTheReview` |
+| Every write of the spec leaves an entry; every action has words in the web app | `TestEveryWriteOfTheSpecLeavesAnAuditEntry`, `TestEveryAuditActionHasItsWordsInTheWebApp` (`internal/api/auditcoverage_test.go`) |
+| A renew is recorded | `TestALeaseIsRenewedOverTheAPIAndALapsedOneIsRemoved` (`internal/api/overlays_test.go`), `TestTheLeaseOfARunIsRenewedOverTheAPIAndExpires` (`internal/api/runs_test.go`) |
+| `chaosctl audit`: the table newest first, `--limit`, `--json`, `--since` as a span, `--object`, the usage errors, the 403 of a `read` token | `TestChaosctlPrintsTheAuditLogNewestFirstWithTheFiltersOfTheAPI` (`internal/api/audit_ctl_test.go`); `TestAuditTimesAreRFC3339OrASpanBackFromNow` (`internal/ctl/token_test.go`) |
+| The words, tones, actors, objects, time stamps, the filters in the address and the export URL | `src/lib/activity.test.ts` |
+| The route keeps its filters | `src/router.test.ts` "with a session, the login and the setup lead to the overview" |
+| The sidebar entry, the list in words with links and tones, the filters asked of the gateway and kept in the address, a refused value left out, paging, the download, a session without `full`, the live events, a new entry with its event, the overview's words | `web/e2e/activity.spec.ts` |
+| The API guide's example | the `sh run` block of "The audit log" (`make test-docs`) |
+
+### Acceptance map (issue #180 "Acceptance")
+
+| Acceptance | Test |
+|---|---|
+| The Activity entry is a link to a screen that lists the audit log newest first with paging, the actor, via, a readable action, the object with a link, the revision with a link and the detail; loading, empty and failed states | `activity.spec.ts` "Activity is the last entry of the sidebar …", "a long log is read a page of 100 at a time …", "the filters are asked of the gateway …" (the revision link, no match); the loading and failed states use `LoadError` and the status line like every list (not driven by a test of their own) |
+| The decided filters work and are covered by tests (API tests, vitest and Playwright with the mocked API) | `TestTheFiltersCombineAndAFamilyMatchesItsActions`, `TestTheAuditLogIsFilteredByTheServerAndNeedsTheScopeFull`, `src/lib/activity.test.ts`, `activity.spec.ts` |
+| The decisions on event history and scope are implemented or recorded in plan.md, and §3.6 no longer promises what is not built | plan D42, §2.2.2, §2.13, §2.17, §3.6; `TestTheScopesOfTheOperationsAreTheResultOfTheReview` |
+| Every write operation of the API leaves an audit entry, proven by a test over the spec | `TestEveryWriteOfTheSpecLeavesAnAuditEntry` (a table over the spec and the code's literals; the entries themselves are asserted by the tests of each operation) |
+| User guide and API guide describe the screen and the endpoint(s) | user guide "Activity: who changed what", API guide "The audit log" |
 
 ## TLS responder: certificate cases (M21)
 
@@ -7522,7 +7592,7 @@ The review (2026-10-29) went through all 103 operations and left every scope as 
 |---|---|---|
 | `read` | all `GET` except the three below, `POST …/preview`, `POST /auth/logout` | they change nothing the gateway keeps. The reads that show a device's traffic (flows, DNS queries, the exchanges of the interception proxy: method, host, path, status and sizes, never headers or bodies, the path cut at 1024 characters) are `read` on purpose: a CI job that watches a test needs them; `captures/{id}/download` is `read` as well, but `part=keylog` and a capture marked `sensitive` are `full` inside the handler |
 | `overlays` | create, renew and delete overlays, runs and scenario runs, captures, diagnostics, probe calibration, `POST /reset` (own overlays only) | what a test does to the gateway for a while, with an owner and a lease; a diagnostic may aim at every address the gateway reaches (P6-M24-01, decided 2026-10-28, option (a)) and every run is audited as `diagnostic.run`; the review keeps it: the scope is for the automation of a lab, and the destination cannot be limited by address without also following what the DNS proxy resolves |
-| `full` | revisions (create, discard, clone, apply, confirm, rollback), tokens and the password, `reset?owner=all`, the test CA regeneration, the certificate, and the secret downloads: `GET /auth/tokens`, the two WireGuard exports, `DELETE …/private-key`, `GET /revisions/{id}/export?include_secrets=true` (inside the handler) | the configuration decides who can reach what; the downloads hand out keys |
+| `full` | revisions (create, discard, clone, apply, confirm, rollback), tokens and the password, `reset?owner=all`, the test CA regeneration, the certificate, the audit log and its export (`GET /audit`, `GET /audit/export`, since #180: the log names the logins with their client addresses and the tokens), and the secret downloads: `GET /auth/tokens`, the two WireGuard exports, `DELETE …/private-key`, `GET /revisions/{id}/export?include_secrets=true` (inside the handler) | the configuration decides who can reach what; the downloads hand out keys |
 | `service` | the nine `/internal` operations | only the service token that the API makes at its start for the containers; `Scope.Allows` lets a user token never reach them and the service token never reach anything else |
 | none | `GET /setup`, `POST /setup` (setup token), `GET /system/health`, `POST /auth/login` | before there is an administrator, or a health check without data |
 

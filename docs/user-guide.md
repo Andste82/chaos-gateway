@@ -25,6 +25,7 @@ names and DNS domains, device presence by ARP, the API tokens page, the WireGuar
 - [Networks, WireGuard and port forwarding](#networks-wireguard-and-port-forwarding)
 - [Changing the configuration](#changing-the-configuration)
 - [API tokens](#api-tokens)
+- [Activity: who changed what](#activity-who-changed-what)
 - [From a test: chaosctl](#from-a-test-chaosctl)
 - [Security](#security)
 - [What it does not do](#what-it-does-not-do)
@@ -504,7 +505,8 @@ last used is kept in memory only, so after a restart of the gateway it reads "ne
   `reset` them itself. To stop a job's faults, remove them under **Faults** (or `chaosctl reset --all`), abort its run on the run's
   page and stop its captures under **Captures**.
 - **New token** asks for a name, the scope and when the token expires:
-  - *read*: reads everything, including the download of captures not marked sensitive, changes nothing;
+  - *read*: reads everything but the tokens and the audit log, including the download of captures not marked sensitive, changes
+    nothing;
   - *overlays*: what a CI test needs (faults, overlays, runs, captures, diagnostics, `reset` of its own overlays), but not the
     configuration; it is preselected;
   - *full*: everything the admin can, including the configuration, more tokens and the export of WireGuard keys.
@@ -525,6 +527,28 @@ last used is kept in memory only, so after a restart of the gateway it reads "ne
 
 The page needs a session with the scope *full*, which the admin session has. The same is possible from a script with
 `chaosctl token list|create|revoke` or the API ([the API guide](api-guide.md#tokens-and-scopes)).
+
+## Activity: who changed what
+
+**Activity**, the last entry of the navigation, has two tabs:
+
+- **Audit log** lists who changed what, newest first: when (in your browser's time zone, with how long ago), who (the admin user,
+  a token or a run by its name and the first characters of its id, or the gateway itself), through what (the web app, the API,
+  `chaosctl` or the host's command line, or the system), what happened in words (a failure in red, a download of keys in amber),
+  the object with a link to its page, and the detail (a failed login names the address it came from). A revision links to every
+  entry about it. The filters (action, who, through what, the object, the last hour to the last 30 days) are applied by the
+  gateway, so they search the whole log, and they stay in the address, so a filtered view can be bookmarked or sent. The list shows
+  100 entries at a time; **Show older** reads the next ones. **Download** saves what the filters match as a file of JSON lines,
+  oldest first; the download is itself in the log. New entries appear without a reload.
+- **Live events** lists what the gateway reported since the web app was opened: devices going online and offline, leases, DNS and
+  time faults that acted, TLS handshakes, routing changes, and so on, the last 200, each linked to what it is about. The gateway
+  keeps no history of these events: what happened while no browser was open is in the audit log when it was a change, and in the
+  report of a run when it happened during one.
+
+The gateway keeps an entry of the audit log for a year and at most 100,000 entries; past that the oldest half goes, the renewals of
+faults and runs and the diagnostics first. The audit log names the logins with their addresses and the tokens, so the page needs a
+session with the scope *full*, which the admin session has; a token with the scope *read* cannot read the log. From a script:
+`chaosctl audit` (for example `chaosctl audit --since 24h --action revision`) or the API ([the API guide](api-guide.md#the-audit-log)).
 
 ## From a test: chaosctl
 
@@ -551,7 +575,7 @@ and shown with the device it belongs to (`-> kamera-flur-1.lab.internal (10.10.0
 
 A profile is activated with `chaosctl with --profile` for the length of a command, or with `profile apply` or `overlay create`. The most used commands: `fault set`, `dns set`, `tls set`, `dhcp set`, `time set`, `overlay list|create|delete|renew`,
 `run -f scenario.yaml --wait --junit report.xml`, `wait device`, `wait ntp`, `with … -- command`, `explain`, `device show`, `reset`, and with the full scope
-`probe add|remove`, `device set --dns-name`, `wg export`, `token list|create|revoke` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
+`probe add|remove`, `device set --dns-name`, `wg export`, `token list|create|revoke`, `audit` and `certificate install|reset` (`certificate show` needs only `read`). Every command has `--help` with examples; the exit codes are in the
 [API guide](api-guide.md#clients).
 
 ## Security

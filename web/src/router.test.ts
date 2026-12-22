@@ -25,6 +25,7 @@ vi.mock('./views/NetworksView.vue', () => ({ default: { name: 'PageStub', render
 vi.mock('./views/RoutingView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 vi.mock('./views/LinuxStateView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 vi.mock('./views/TokensView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
+vi.mock('./views/ActivityView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 vi.mock('./views/NotFoundView.vue', () => ({ default: { name: 'PageStub', render: () => null } }));
 
 function respond(status: number, body: unknown): Response {
@@ -107,7 +108,11 @@ describe('the router', () => {
     await r.push('/flows?device=d1&forwarded=1');
     expect(r.currentRoute.value.name).toBe('flows');
     expect(r.currentRoute.value.query).toEqual({ device: 'd1', forwarded: '1' });
-    await r.push('/activity');
+    // the Activity screen of #180 keeps its tab and its filters in the address
+    await r.push('/activity?action=revision&revision=42');
+    expect(r.currentRoute.value.name).toBe('activity');
+    expect(r.currentRoute.value.query).toEqual({ action: 'revision', revision: '42' });
+    await r.push('/activities');
     expect(r.currentRoute.value.name).toBe('not-found');
   });
 

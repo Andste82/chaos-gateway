@@ -512,6 +512,22 @@ export interface Recorded {
   body: unknown;
 }
 
+/** Whether an audit entry matches the filters of GET /audit (#180): an action or a family, the actor by id or name, its type, the channel, the object, the revision, the time. */
+function auditMatches(e: AuditEntry, q: URLSearchParams): boolean {
+  const action = q.get('action');
+  if (action && e.action !== action && (action.includes('.') || !e.action.startsWith(action + '.'))) return false;
+  const actor = q.get('actor');
+  if (actor && e.actor.id !== actor && e.actor.name !== actor) return false;
+  if (q.get('actor_type') && e.actor.type !== q.get('actor_type')) return false;
+  if (q.get('via') && e.via !== q.get('via')) return false;
+  if (q.get('object_kind') && e.object?.kind !== q.get('object_kind')) return false;
+  if (q.get('object_id') && e.object?.id !== q.get('object_id')) return false;
+  if (q.get('revision') && String(e.revision ?? '') !== q.get('revision')) return false;
+  if (q.get('since') && new Date(e.time) < new Date(q.get('since')!)) return false;
+  if (q.get('until') && new Date(e.time) >= new Date(q.get('until')!)) return false;
+  return true;
+}
+
 export class MockGateway {
   setupToken = 'setup-token-1234';
   password = 'correct horse battery staple';
@@ -1234,7 +1250,18 @@ export class MockGateway {
       const { overlay, created } = this.putOverlay(body as OverlayRequest);
       return json(created ? 201 : 200, overlay);
     }
-    if (path === '/audit') return json(200, this.page(this.audit, url));
+    if (path === '/audit' || path === '/audit/export') {
+      // #180: the audit log needs the scope full and is filtered by the gateway, as GET /audit is
+      if (this.sessionScope !== 'full') return problem(403, 'forbidden', 'this operation needs the scope "full"');
+      const items = this.audit.filter((e) => auditMatches(e, url.searchParams));
+      if (path === '/audit') return json(200, this.page(items, url));
+      this.audit = [{ id: String(this.audit.length + 1), time: new Date().toISOString(), actor: { type: 'user', id: 'admin', name: 'admin' }, via: 'ui', action: 'audit.export', detail: `${items.length} entries` }, ...this.audit];
+      return route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'application/jsonl', 'Content-Disposition': 'attachment; filename="chaosgw-audit-20261222T120000Z.jsonl"' },
+        body: [...items].reverse().map((e) => JSON.stringify(e) + '\n').join(''),
+      });
+    }
     if (path === '/overlays' && method === 'GET') {
       const devId = url.searchParams.get('device');
       const d = this.devices.find((x) => x.id === devId);

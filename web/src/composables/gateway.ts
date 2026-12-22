@@ -2,7 +2,7 @@
 // stays in the query cache, the event stream invalidates it). Lists follow the cursor to the end,
 // so a lab with many devices shows all of them. The keys start like the generated hooks' keys, so
 // the invalidation by event type (eventStream.ts) reaches them.
-import { useQueries, useQuery } from '@tanstack/vue-query';
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/vue-query';
 import { computed, watch } from 'vue';
 import { listDevices, listDnsQueries, listFlows, listInterceptFlows, listLeases } from '../api/generated/hooks/devices/devices';
 import { listProbes } from '../api/generated/hooks/diagnostics/diagnostics';
@@ -12,9 +12,10 @@ import { getCaptureStorage, listCaptures } from '../api/generated/hooks/captures
 import { getRun, listRuns } from '../api/generated/hooks/runs/runs';
 import { listOverlays } from '../api/generated/hooks/overlays/overlays';
 import { listTokens } from '../api/generated/hooks/auth/auth';
+import { listAudit } from '../api/generated/hooks/observability/observability';
 import { getActiveRevision, getGetActiveRevisionQueryKey } from '../api/generated/hooks/revisions/revisions';
 import { getCapabilities, useGetHealth, useGetState, useGetSystemInfo } from '../api/generated/hooks/system/system';
-import type { AccessRuleView, ApiToken, Capture, DeviceView, DnsQueryLogEntry, Flow, ListFlowsParams, ProbeView, InterceptFlowPage, ListInterceptFlowsParams, DhcpLease, FaultView, GroupView, ListRunsParams, NetworkView, Overlay, PortForwardView, ProfileView, Run, ScenarioView, SystemAccessRule, WireGuardClientView } from '../api/generated/model';
+import type { AccessRuleView, ApiToken, AuditPage, ListAuditParams, Capture, DeviceView, DnsQueryLogEntry, Flow, ListFlowsParams, ProbeView, InterceptFlowPage, ListInterceptFlowsParams, DhcpLease, FaultView, GroupView, ListRunsParams, NetworkView, Overlay, PortForwardView, ProfileView, Run, ScenarioView, SystemAccessRule, WireGuardClientView } from '../api/generated/model';
 import { describeMatch, describeScope, describeTunnel, faultChips, overlayChips, type Names } from '../lib/faults';
 import { scopeLink } from '../lib/links';
 import { isRunOf, mergeRuns } from '../lib/runs';
@@ -230,6 +231,22 @@ export function useTokens(enabled: () => boolean = () => true) {
     queryFn: ({ signal }) => fetchAll<ApiToken>((cursor) => listTokens({ limit: 500, cursor }, { signal }), signal),
     enabled: computed(enabled),
     refetchInterval: 10_000,
+  });
+}
+
+/**
+ * The audit log of the Activity screen (#180), newest first, a page of 100 at a time: "Show older" reads the next one.
+ * The key starts with `audit`, so the events that come with a new entry read it again (eventStream.ts); a login or a
+ * token has no event, so it also polls every 30 s. It needs the scope `full`.
+ */
+export function useAuditLog(params: () => ListAuditParams, enabled: () => boolean = () => true) {
+  return useInfiniteQuery({
+    queryKey: computed(() => ['audit', 'log', params()] as const),
+    queryFn: ({ pageParam, signal }) => listAudit({ ...params(), limit: 100, ...(pageParam ? { cursor: pageParam } : {}) }, { signal }),
+    initialPageParam: '',
+    getNextPageParam: (last: AuditPage) => last.next_cursor || undefined,
+    enabled: computed(enabled),
+    refetchInterval: 30_000,
   });
 }
 

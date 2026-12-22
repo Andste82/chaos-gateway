@@ -219,3 +219,26 @@ func TestTheDevelopmentGuideNamesEveryCommandTheRootHelpSaysNeedsTheScopeFull(t 
 		t.Error("the **Commands.** list of the chaosctl section of docs/development.md does not name `token list|create|revoke`")
 	}
 }
+
+// #180: --since and --until of `chaosctl audit` take an RFC 3339 time or a span back from now, in days or as a Go
+// duration.
+func TestAuditTimesAreRFC3339OrASpanBackFromNow(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	for in, want := range map[string]string{
+		"2026-12-01T08:30:00Z":      "2026-12-01T08:30:00Z",
+		"2026-12-01T09:30:00+01:00": "2026-12-01T08:30:00Z",
+		"90m":                       "2026-12-22T10:30:00Z",
+		"24h":                       "2026-12-21T12:00:00Z",
+		"7d":                        "2026-12-15T12:00:00Z",
+		"":                          "",
+	} {
+		if got, err := auditTime("since", in, now); err != nil || got != want {
+			t.Errorf("%q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"yesterday", "-1h", "0s", "1d12h", "2026-12-01", "99999d"} {
+		if _, err := auditTime("since", in, now); err == nil || !strings.Contains(err.Error(), "--since") {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}

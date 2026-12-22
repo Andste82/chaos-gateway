@@ -136,10 +136,11 @@ var (
 	// writes of the test: overlays, runs, captures, diagnostics, probe calibration, own reset
 	overlaysOperations = []string{"calibrateProbe", "createOverlay", "createRun", "deleteCapture", "deleteOverlay", "renewOverlay", "renewRun",
 		"reset", "runDiagnostic", "runScenario", "startCapture", "stopCapture", "abortRun"}
-	// the configuration, the tokens, the password and everything that hands out a secret or changes who can reach the gateway
+	// the configuration, the tokens, the password and everything that hands out a secret or changes who can reach the gateway; the
+	// audit log too, as it names the logins with their client addresses and the tokens (issue #180)
 	fullOperations = []string{"applyRevision", "changePassword", "cloneRevision", "confirmRevision", "createRevision", "createToken", "deleteToken",
-		"deleteWireGuardClientPrivateKey", "discardRevision", "exportWireGuardClient", "exportWireGuardNetwork", "listTokens", "regenerateTestCa",
-		"replaceCertificate", "resetCertificate", "rollbackRevision"}
+		"deleteWireGuardClientPrivateKey", "discardRevision", "exportAudit", "exportWireGuardClient", "exportWireGuardNetwork", "listAudit",
+		"listTokens", "regenerateTestCa", "replaceCertificate", "resetCertificate", "rollbackRevision"}
 	// operations that change nothing and are POSTs only because they carry a body
 	readPosts = []string{"logout", "previewRevision"}
 )

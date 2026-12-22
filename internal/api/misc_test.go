@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -121,7 +122,7 @@ func specOps(t *testing.T) (m5, later []struct {
 				Method, Path, Milestone string
 				Internal                bool
 			}{m, path, o.Milestone, o.Internal}
-			if o.Milestone == "M5" || o.Milestone == "M6a" || o.Milestone == "M6b" || o.Milestone == "M8a" || o.Milestone == "M9" || o.Milestone == "M11" || o.Milestone == "M14" || o.Milestone == "M35a" || o.Milestone == "M12" || o.Milestone == "M15" || o.Milestone == "M17" || o.Milestone == "M20" || o.Milestone == "M21" || o.Milestone == "M22" || o.Milestone == "M23a" || o.Milestone == "M24" || o.Milestone == "M25" || o.Milestone == "M26" || o.Milestone == "M29" || o.Milestone == "M34" { // implemented in this build
+			if o.Milestone == "M5" || o.Milestone == "M6a" || o.Milestone == "M6b" || o.Milestone == "M8a" || o.Milestone == "M9" || o.Milestone == "M11" || o.Milestone == "M14" || o.Milestone == "M35a" || o.Milestone == "M12" || o.Milestone == "M15" || o.Milestone == "M17" || o.Milestone == "M20" || o.Milestone == "M21" || o.Milestone == "M22" || o.Milestone == "M23a" || o.Milestone == "M24" || o.Milestone == "M25" || o.Milestone == "M26" || o.Milestone == "M29" || o.Milestone == "M34" || o.Milestone == "I180" { // implemented in this build
 				m5 = append(m5, e)
 			} else {
 				later = append(later, e)
@@ -144,7 +145,7 @@ func TestNoOperationOfALaterMilestoneIsLeft(t *testing.T) {
 func TestEveryOperationOfThisMilestoneExists(t *testing.T) {
 	g := ready(t)
 	m5, _ := specOps(t)
-	if len(m5) != 107 { // 107 since M34 added the two public reads of the NTP server (GET /ntp/queries, GET /devices/{deviceId}/ntp), 105 since M34 added the two internal operations of the NTP server, 103 since M29 added the three operations of the HTTPS certificate, 100 since M26 added the metrics, 99 since M25 added the probes and their calibration, 97 since M24 added running a diagnostic, 96 since M23a added the storage of the captures, 95 since M22 added the regeneration of the test CA, the exchanges of the proxy and their log and the key log, 91 since M21 took the download of the test CA and the three operations of the TLS responder, 87 since M20 took the resolutions of the proxy, 86 since M17 added the six operations of the captures, 80 since M15 added the twelve operations of the scenarios and runs, 68 before; 62 until M14 added the rollback and the Linux state, 64 until P3-M14-03 added the Linux view of one object, 65 until M35a added the port forwards, 67 until issue #63 added the uplink traffic
+	if len(m5) != 108 { // 108 since issue #180 added the export of the audit log, 107 since M34 added the two public reads of the NTP server (GET /ntp/queries, GET /devices/{deviceId}/ntp), 105 since M34 added the two internal operations of the NTP server, 103 since M29 added the three operations of the HTTPS certificate, 100 since M26 added the metrics, 99 since M25 added the probes and their calibration, 97 since M24 added running a diagnostic, 96 since M23a added the storage of the captures, 95 since M22 added the regeneration of the test CA, the exchanges of the proxy and their log and the key log, 91 since M21 took the download of the test CA and the three operations of the TLS responder, 87 since M20 took the resolutions of the proxy, 86 since M17 added the six operations of the captures, 80 since M15 added the twelve operations of the scenarios and runs, 68 before; 62 until M14 added the rollback and the Linux state, 64 until P3-M14-03 added the Linux view of one object, 65 until M35a added the port forwards, 67 until issue #63 added the uplink traffic
 		t.Fatalf("%d operations of M5", len(m5))
 	}
 	g.badRequest = true // every operation here is probed generically with an empty body
@@ -309,6 +310,85 @@ func TestTheAuditLogRecordsWritesNotReads(t *testing.T) {
 	}
 	if r := g.do("GET", "/audit?since=2999-01-01T00:00:00Z", nil, nil, nil).json(t)["items"].([]any); len(r) != 0 {
 		t.Errorf("%v", r)
+	}
+}
+
+func TestTheAuditLogIsFilteredByTheServerAndNeedsTheScopeFull(t *testing.T) {
+	g := ready(t)
+	id := g.mustPatch(map[string]any{"uplink": map[string]any{"gateway": "203.0.113.11"}})
+	g.apply(id)
+	r := g.do("POST", "/auth/tokens", map[string]any{"name": "dashboard", "scope": "read"}, nil, nil)
+	if r.Status != 201 {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	readToken := r.json(t)["token"].(string)
+	actions := func(path string) string {
+		t.Helper()
+		r := g.do("GET", path, nil, nil, nil)
+		if r.Status != 200 {
+			t.Fatalf("%s: %d %s", path, r.Status, r.Body)
+		}
+		var out []string
+		for _, i := range r.json(t)["items"].([]any) {
+			out = append(out, i.(map[string]any)["action"].(string))
+		}
+		return strings.Join(out, ",")
+	}
+	if got := actions("/audit?action=revision"); got != "revision.apply,revision.create,revision.confirm" {
+		t.Errorf("the family revision: %s", got)
+	}
+	if got := actions(fmt.Sprintf("/audit?action=revision&revision=%d", id)); got != "revision.apply,revision.create" {
+		t.Errorf("the revision %d: %s", id, got)
+	}
+	// the harness acts with a token of the scope full
+	if got := actions("/audit?action=token.create&actor_type=token"); got != "token.create" {
+		t.Errorf("%s", got)
+	}
+	if got := actions("/audit?action=token.create&actor_type=user"); got != "" {
+		t.Errorf("%s", got)
+	}
+	if got := actions("/audit?actor_type=run"); got != "" {
+		t.Errorf("no run has acted: %s", got)
+	}
+	if got := actions("/audit?object_kind=token&until=2000-01-01T00:00:00Z"); got != "" {
+		t.Errorf("%s", got)
+	}
+	g.badRequest = true
+	for _, q := range []string{"actor_type=robot", "via=mail", "action=Revision", "action=a.b.c", "until=yesterday"} {
+		if r := g.do("GET", "/audit?"+q, nil, nil, nil); r.Status != 400 || r.code(t) != "bad_request" {
+			t.Errorf("%s: %d %s", q, r.Status, r.Body)
+		}
+	}
+	g.badRequest = false
+
+	r = g.do("GET", "/audit/export?action=revision", nil, nil, nil)
+	if r.Status != 200 || r.Header.Get("Content-Type") != "application/jsonl" || !strings.HasPrefix(r.Header.Get("Content-Disposition"), `attachment; filename="chaosgw-audit-`) {
+		t.Fatalf("%d %v %s", r.Status, r.Header, r.Body)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(r.Body), "\n"), "\n")
+	var got []string
+	for _, l := range lines {
+		var e map[string]any
+		if err := json.Unmarshal([]byte(l), &e); err != nil {
+			t.Fatalf("%q: %v", l, err)
+		}
+		got = append(got, e["action"].(string))
+	}
+	// oldest first, and the export's own entry is not in it
+	if s := strings.Join(got, ","); s != "revision.confirm,revision.create,revision.apply" {
+		t.Errorf("the export: %s", s)
+	}
+	e, _, _ := g.log.List(auditFilter(), "", 1)
+	if len(e) != 1 || e[0].Action != "audit.export" || e[0].Detail != "3 entries matching action=revision" {
+		t.Errorf("the export is not recorded: %+v", e)
+	}
+
+	// a dashboard token reads the state, not who logged in from where
+	g.token = readToken
+	for _, path := range []string{"/audit", "/audit/export"} {
+		if r := g.do("GET", path, nil, nil, nil); r.Status != 403 || r.code(t) != "forbidden" {
+			t.Errorf("%s with the scope read: %d %s", path, r.Status, r.Body)
+		}
 	}
 }
 

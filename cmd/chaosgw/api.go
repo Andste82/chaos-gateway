@@ -532,5 +532,5 @@ func readHolderPIDFile(path string) (pid int, inode uint64) {
 // openAudit opens the audit log with the actions that a caller can make in numbers named: when the log is full they are
 // dropped first (P6-AUDIT-15).
 func openAudit(dir string) (*audit.Log, error) {
-	return audit.Open(dir, &clock.Real{}, audit.WithBulkActions(api.ActionDiagnosticRun))
+	return audit.Open(dir, &clock.Real{}, audit.WithBulkActions(api.BulkActions...))
 }

@@ -643,6 +643,7 @@ func (s *Server) RenewOverlay(c *gin.Context, overlayId openapi_types.UUID) {
 		s.fail(c, err)
 		return
 	}
+	s.record(c, ActionOverlayRenew, &audit.Object{Kind: "overlay", ID: overlayId.String()}, 0, string(res.Overlay.Kind))
 	c.JSON(200, s.readOverlayContext(contextOf(c), false).overlayView(res.Overlay))
 }
 

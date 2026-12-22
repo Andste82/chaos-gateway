@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -123,6 +124,58 @@ func TestATimeFilter(t *testing.T) {
 	got, _, _ := l.List(Filter{Since: clk.Now().Add(-3 * time.Minute), Until: clk.Now().Add(-1 * time.Minute)}, "", 10)
 	if len(got) != 2 {
 		t.Errorf("%+v", got)
+	}
+}
+
+func TestTheFiltersCombineAndAFamilyMatchesItsActions(t *testing.T) {
+	clk := clock.NewFake(time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC))
+	l, _ := Open(t.TempDir(), clk)
+	defer func() { _ = l.Close() }()
+	for _, e := range []Entry{
+		{Actor: Actor{Type: "user", ID: "admin"}, Via: "ui", Action: "revision.create", Revision: 4, Object: &Object{Kind: "revision", ID: "4"}},
+		{Actor: Actor{Type: "user", ID: "admin"}, Via: "ui", Action: "revision.apply", Revision: 4, Object: &Object{Kind: "revision", ID: "4"}},
+		{Actor: Actor{Type: "token", ID: "7c1e", Name: "nightly"}, Via: "api", Action: "overlay.create", Object: &Object{Kind: "device", ID: "cam-1"}},
+		{Actor: Actor{Type: "token", ID: "7c1e", Name: "nightly"}, Via: "cli", Action: "revisions.list"},
+		{Actor: Actor{Type: "system", ID: "system"}, Action: "service.safe_mode"},
+	} {
+		clk.Advance(time.Minute)
+		if _, err := l.Append(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		f    Filter
+		want string
+	}{
+		// a family matches its actions and not a family that only starts with the same letters
+		{"family", Filter{Action: "revision"}, "revision.apply,revision.create"},
+		{"action", Filter{Action: "revision.apply"}, "revision.apply"},
+		{"actor by name", Filter{Actor: "nightly"}, "revisions.list,overlay.create"},
+		{"actor by id", Filter{Actor: "7c1e", Via: "api"}, "overlay.create"},
+		{"actor type", Filter{ActorType: "system"}, "service.safe_mode"},
+		{"via", Filter{Via: "ui", Action: "revision"}, "revision.apply,revision.create"},
+		{"object", Filter{ObjectKind: "device", ObjectID: "cam-1"}, "overlay.create"},
+		{"object kind", Filter{ObjectKind: "revision"}, "revision.apply,revision.create"},
+		{"an entry without an object", Filter{ObjectID: "x"}, ""},
+		{"revision", Filter{Revision: 4, Action: "revision.create"}, "revision.create"},
+		{"until", Filter{Until: clk.Now().Add(-2 * time.Minute)}, "revision.apply,revision.create"},
+	} {
+		got, _, err := l.List(c.f, "", 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, e := range got {
+			names = append(names, e.Action)
+		}
+		if s := strings.Join(names, ","); s != c.want {
+			t.Errorf("%s: %q, want %q", c.name, s, c.want)
+		}
+	}
+	all := l.All(Filter{Action: "revision"})
+	if len(all) != 2 || all[0].Action != "revision.create" {
+		t.Errorf("All is oldest first: %+v", all)
 	}
 }
 

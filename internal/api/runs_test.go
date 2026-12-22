@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Andste82/chaos-gateway/internal/audit"
 	"github.com/Andste82/chaos-gateway/internal/clock"
 	"github.com/Andste82/chaos-gateway/internal/domain"
 )
@@ -466,6 +467,9 @@ func TestTheLeaseOfARunIsRenewedOverTheAPIAndExpires(t *testing.T) {
 	rn := g.do("POST", "/runs/"+id+"/renew", nil, nil, nil)
 	if rn.Status != 200 || rn.json(t)["lease_expires_at"] != "2026-10-18T12:00:50Z" {
 		t.Fatalf("%d %s", rn.Status, rn.Body)
+	}
+	if e, _, _ := g.log.List(audit.Filter{Action: "run.renew"}, "", 1); len(e) != 1 || e[0].Object == nil || e[0].Object.ID != id {
+		t.Errorf("the renew is not in the audit log (issue #180): %+v", e)
 	}
 	clk.Advance(29 * time.Second)
 	if g.run(id)["status"] != "running" {

@@ -2,13 +2,16 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Andste82/chaos-gateway/internal/audit"
 	"github.com/Andste82/chaos-gateway/internal/engine"
 	"github.com/Andste82/chaos-gateway/internal/model"
 )
@@ -390,6 +393,76 @@ func (s *Server) StreamEvents(c *gin.Context, params model.StreamEventsParams) {
 	}
 }
 
+// auditAction is the spec's pattern of the filter action: an action or a family.
+var auditAction = regexp.MustCompile(`^[a-z_]+(\.[a-z_]+)?$`)
+
+// auditFilterOf turns the filters of GET /audit and GET /audit/export into a filter of the log; the server does not
+// check query parameters against the spec, so the enums and the pattern are checked here.
+func auditFilterOf(since, until *time.Time, actor *string, actorType, via, action, objectKind, objectID *string, revision *int64) (auditFilter, error) {
+	var f auditFilter
+	if since != nil {
+		f.Since = *since
+	}
+	if until != nil {
+		f.Until = *until
+	}
+	if actor != nil {
+		f.Actor = *actor
+	}
+	if actorType != nil {
+		if !model.ListAuditParamsActorType(*actorType).Valid() {
+			return f, fmt.Errorf("actor_type must be user, token, run or system, not %q", *actorType)
+		}
+		f.ActorType = *actorType
+	}
+	if via != nil {
+		if !model.ListAuditParamsVia(*via).Valid() {
+			return f, fmt.Errorf("via must be ui, api, cli or system, not %q", *via)
+		}
+		f.Via = *via
+	}
+	if action != nil {
+		if !auditAction.MatchString(*action) {
+			return f, fmt.Errorf("action must be an action (revision.apply) or a family (revision), not %q", *action)
+		}
+		f.Action = *action
+	}
+	if objectKind != nil {
+		f.ObjectKind = *objectKind
+	}
+	if objectID != nil {
+		f.ObjectID = *objectID
+	}
+	if revision != nil {
+		f.Revision = *revision
+	}
+	return f, nil
+}
+
+// strOf is the string of an enum parameter, nil when it is not given.
+func strOf[T ~string](v *T) *string {
+	if v == nil {
+		return nil
+	}
+	s := string(*v)
+	return &s
+}
+
+// auditEntryBody is an entry as GET /audit answers it: the fields the entry has, none that are empty.
+func auditEntryBody(e audit.Entry) gin.H {
+	b := gin.H{"id": e.ID, "time": e.Time, "actor": e.Actor, "via": e.Via, "action": e.Action}
+	if e.Object != nil {
+		b["object"] = e.Object
+	}
+	if e.Revision != 0 {
+		b["revision"] = e.Revision
+	}
+	if e.Detail != "" {
+		b["detail"] = e.Detail
+	}
+	return b
+}
+
 // ListAudit implements GET /audit.
 func (s *Server) ListAudit(c *gin.Context, params model.ListAuditParams) {
 	cursor := ""
@@ -400,9 +473,10 @@ func (s *Server) ListAudit(c *gin.Context, params model.ListAuditParams) {
 	if params.Limit != nil {
 		limit = *params.Limit
 	}
-	var f auditFilter
-	if params.Since != nil {
-		f.Since = *params.Since
+	f, err := auditFilterOf(params.Since, params.Until, params.Actor, strOf(params.ActorType), strOf(params.Via), params.Action, params.ObjectKind, params.ObjectId, params.Revision)
+	if err != nil {
+		s.write(c, newProblem(model.ErrorCodeBadRequest, "%v", err))
+		return
 	}
 	items, next, err := s.cfg.Audit.List(f, cursor, limit)
 	if err != nil {
@@ -411,21 +485,39 @@ func (s *Server) ListAudit(c *gin.Context, params model.ListAuditParams) {
 	}
 	out := make([]gin.H, 0, len(items))
 	for _, e := range items {
-		b := gin.H{"id": e.ID, "time": e.Time, "actor": e.Actor, "via": e.Via, "action": e.Action}
-		if e.Object != nil {
-			b["object"] = e.Object
-		}
-		if e.Revision != 0 {
-			b["revision"] = e.Revision
-		}
-		if e.Detail != "" {
-			b["detail"] = e.Detail
-		}
-		out = append(out, b)
+		out = append(out, auditEntryBody(e))
 	}
 	body := gin.H{"items": out}
 	if next != "" {
 		body["next_cursor"] = next
 	}
 	c.JSON(200, body)
+}
+
+// ExportAudit implements GET /audit/export: the matching entries as JSON Lines, oldest first. The export is recorded
+// before it is sent, and after the entries are taken, so the file does not hold its own entry.
+func (s *Server) ExportAudit(c *gin.Context, params model.ExportAuditParams) {
+	f, err := auditFilterOf(params.Since, params.Until, params.Actor, strOf(params.ActorType), strOf(params.Via), params.Action, params.ObjectKind, params.ObjectId, params.Revision)
+	if err != nil {
+		s.write(c, newProblem(model.ErrorCodeBadRequest, "%v", err))
+		return
+	}
+	entries := s.cfg.Audit.All(f)
+	var b strings.Builder
+	for _, e := range entries {
+		line, err := json.Marshal(auditEntryBody(e))
+		if err != nil {
+			s.fail(c, err)
+			return
+		}
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	detail := fmt.Sprintf("%d entries", len(entries))
+	if q := c.Request.URL.Query().Encode(); q != "" {
+		detail += " matching " + q
+	}
+	s.record(c, "audit.export", nil, 0, detail)
+	c.Header("Content-Disposition", `attachment; filename="chaosgw-audit-`+s.clk.Now().UTC().Format("20060102T150405Z")+`.jsonl"`)
+	c.Data(200, "application/jsonl", []byte(b.String()))
 }

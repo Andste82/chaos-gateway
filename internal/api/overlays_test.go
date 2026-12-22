@@ -203,6 +203,10 @@ func TestALeaseIsRenewedOverTheAPIAndALapsedOneIsRemoved(t *testing.T) {
 	if r.Status != 200 || r.json(t)["lease_expires_at"] == ov["lease_expires_at"] {
 		t.Errorf("%d %s", r.Status, r.Body)
 	}
+	// a renew is recorded (issue #180), as a bulk action the log drops first
+	if e, _, _ := g.log.List(auditFilter(), "", 1); len(e) != 1 || e[0].Action != "overlay.renew" || e[0].Object == nil || e[0].Object.ID != id {
+		t.Errorf("the renew is not in the audit log: %+v", e)
+	}
 	noLease := g.mustCreateOverlay(`{"target":{"network":"lab-hub"},"fault":{"loss":"1%"}}`)
 	if r := g.do("POST", "/overlays/"+noLease["id"].(string)+"/renew", nil, nil, nil); r.Status != 422 || r.code(t) != "validation_failed" {
 		t.Errorf("renewing an overlay without a lease: %d %s", r.Status, r.Body)

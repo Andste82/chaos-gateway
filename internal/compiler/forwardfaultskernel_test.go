@@ -201,9 +201,12 @@ func TestTheRedirectsKeepTheirClassificationWithAForwardOnTheRealKernel(t *testi
 		} else {
 			sendDatagram(t, b, "dev", c.ip, c.port)
 		}
-		if n := b.probeCounter("up"); n != 1 || b.probeCounter("other") != 0 || b.probeCounter("down") != 0 {
-			t.Errorf("%s: %d packets with the device's upload mark, %d with the download mark, %d otherwise; want the one first packet as upload",
-				c.name, n, b.probeCounter("down"), b.probeCounter("other"))
+		// what answers the device has the download mark, as an answer of the device's own connection has: the bed
+		// applies the ruleset without the routes of the service namespace, so the SYN of the TLS redirect reaches the
+		// server, which resets it; a first packet the responder classification took would be counted by "first"
+		if n := b.probeCounter("up"); n != 1 || b.probeCounter("first") != 0 || b.probeCounter("other") != 0 {
+			t.Errorf("%s: %d packets with the device's upload mark, %d first packets with the download mark (%d with it in all), %d otherwise; want the one first packet as upload",
+				c.name, n, b.probeCounter("first"), b.probeCounter("down"), b.probeCounter("other"))
 		}
 		if d := b.counter(f.CounterUp) - up; d != 1 {
 			t.Errorf("%s: the device's fault counted the first packet %d times, want once", c.name, d)

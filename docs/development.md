@@ -4445,7 +4445,7 @@ not run on this branch with the M14 flow yet.
 Phase 3.1, pulled forward ahead of Phase 4 (plan D34): a device in a local test network is reachable
 from behind the uplink or, in the three-port topology, from the management network, through a DNAT
 on the entry side's address. The access rules decide forwarded connections with the device as
-responder; faults do not apply to them before M35b. Its open items in `docs/open-items.md` are closed: P31-M35a-01 to -04 and -06 to -08 as implemented
+responder, and since M35b so do the faults ("Faults on forwarded connections (M35b)"). Its open items in `docs/open-items.md` are closed: P31-M35a-01 to -04 and -06 to -08 as implemented
 (decided on 2026-10-17 by best practice; the explain card's source choice moves to M26), and
 P31-M35a-05, -09 and -10 (the routing of management-side replies and the forward's counter) were
 decided on 2026-10-17 and are implemented as described below. The audit's items P31-AUDIT-11 to -14 were decided
@@ -4592,9 +4592,11 @@ target with a stale neighbor entry).
   with the same counter and verdict: `ct status dnat`, the rule's source against `ct reply ip saddr`
   (the target), its destination against `ct original ip saddr` (the peer; `uplink` matches every peer
   behind the uplink and excludes the management network), its ports against `ct reply proto-src` (the
-  target port). The management network a peer is excluded from is its `allowed_sources` and the
-  interface's own subnet, as `explain` has it: when `allowed_sources` is unset or narrower than the
-  subnet, the responder forms test the peer against a set of their own (`anon_uplink_peer`,
+  target port). The management network a peer is excluded from is its `allowed_sources` and, in the
+  three-port topology, the interface's own subnet, as `explain` has it (`managementPeers`; in the
+  two-port topology that subnet is the uplink's own LAN, where a forward's peers usually are, and only
+  `allowed_sources` is excluded, `TestAnUplinkRuleMatchesAPeerInTheUplinkSubnetOfATwoPortGateway`):
+  when `allowed_sources` is unset or narrower than the subnet, the responder forms test the peer against a set of their own (`anon_uplink_peer`,
   `AccessPlan.PeerNonUplink`), so a device's "offline" rule (device → uplink: drop) does not stop a
   forward from the management side in a default installation; otherwise they share `anon_uplink`
   (`TestAnUplinkRuleDoesNotMatchAManagementPeerOfAForwardedConnection`). An ICMP rule has no responder form, and the input chain never sees a forwarded
@@ -4605,12 +4607,12 @@ target with a stale neighbor entry).
   `TestTheCompiledRulesDecideForwardedConnectionsLikeTheDomainLayer` holds the two together. A
   connection through a forward that is disabled or deleted lives on until it ends; new ones are not
   translated (P31-M35a-04).
-- **Faults do not apply** (M35b): the classification runs on the conntrack original tuple, whose ends
-  (the peer and the entry address) lie in no test network, so it never marks a forwarded connection.
-  The preview lists the forwards (`port_forwards`, each with `faults_apply: false`) and warns
-  `faults_not_on_forwards` at a forward whose target a fault selects; `explain` of a connection from
-  an outside address to an entry address on a forwarded port names the forward (target, port, device,
-  status, the note), the deciding rule or `port_forward`, and no fault.
+- **Faults** apply since M35b ("Faults on forwarded connections (M35b)"). In M35a the classification ran
+  on the conntrack original tuple only, whose ends (the peer and the entry address) lie in no test
+  network, so it never marked a forwarded connection, and the preview and `explain` said so. The
+  preview lists the forwards (`port_forwards`, each with `faults_apply: true` since M35b); `explain` of
+  a connection from an outside address to an entry address on a forwarded port names the forward
+  (target, port, device, status), the deciding rule or `port_forward`, and the faults of the target.
 - **UI** (on the screens of M14 and M12): `web/src/lib/forwards.ts` (parsing, the checks under the
   fields, the forward the form builds, the server's pointers to fields, the rows),
   `components/networks/ForwardList.vue` on the uplink and management cards of the networks view
@@ -4618,7 +4620,7 @@ target with a stale neighbor entry).
   DELETED; Edit or Fix, Disable/Enable, Delete, Undo), `components/networks/ForwardDialog.vue` (a
   device or an address as the target; in the two-port topology only the uplink and no Add on the
   management card). Forwards go through the draft (`stores/draft.ts`), the unapplied-changes bar, the
-  preview-and-apply drawer (a "PORT FORWARDS" section with the note on faults) and the concurrent-change
+  preview-and-apply drawer (a "PORT FORWARDS" section with a note that the faults and the access rules of the target apply) and the concurrent-change
   dialog like every other change. The device detail has a "Port forwards" card with the forwards to
   the device; Edit links to `/networks?forward=<id>`, Add to `?forward=new&device=<id>`. The forwards
   come from the active revision: until it is there, the uplink and management cards and the device
@@ -4653,7 +4655,7 @@ appliance smoke test (see "Appliance VMs (test level 2)"). The UI: `web/src/lib/
 | level 1 — a server namespace behind the uplink reaches a TCP and a UDP listener of a test-network client through a forward, and without a forward its connection is dropped and counted | `TestAForwardReachesTheListenersOfADeviceOnTheRealKernel`; through the engine `TestForwardsReachTheDeviceFromBothSidesAndFollowItsAddress` |
 | a forward to a device follows the device's new address within 1 s of an address change | `TestForwardsReachTheDeviceFromBothSidesAndFollowItsAddress` (the engine, measured), `TestAForwardFollowsANewEntryAddressAndANewDeviceAddressOnTheRealKernel` (the element update on the kernel); the new address also while the old one lingers on with a connection of the device or its neighbor entry is still REACHABLE: `TestAForwardSendsToTheDevicesMostCurrentAddressNotToOneThatLingersOn`, `TestANeighborEntryKeepsWhenItWasFirstSeen`, `TestTheDNATMapSendsToTheDevicesMostCurrentAddress`; `TestADeviceForwardFollowsTheAddressByElementsOnly`, `TestADeviceForwardFollowsTheAddressByAnElementUpdate`, `TestAFullApplyKeepsTheForwardsElements`; an idle device known only from a stale neighbor entry stays the target (P31-AUDIT-14): `TestAForwardKeepsItsTargetWhileTheDevicesNeighborEntryIsStale`, level 1 `TestAForwardReachesAnIdleDeviceWhoseNeighborEntryIsStale`; the move of the largest allowed forwards fits the executor's limit (P31-AUDIT-12): `TestTheLargestAllowedForwardsAndADeviceMoveFitTheExecutorsLimit` |
 | a drop, reject and reset rule on the device stops forwarded connections, and "also cut existing connections" resets an established one | `TestRulesOnTheTargetDecideForwardedConnectionsOnTheRealKernel`, `TestACutWindowResetsAnEstablishedForwardedConnectionOnTheRealKernel`, `TestARuleOnTheDeviceCutsAnEstablishedForwardedConnection`; `TestACutWindowAlsoResetsForwardedConnections`, `TestACutTakesTheForwardedConnectionsOfItsTarget` |
-| a device fault does not impair a forwarded connection, and the preview says so | `TestADeviceFaultDoesNotImpairAForwardedConnection`; `TestThePreviewListsTheForwardsAndSaysThatFaultsDoNotApply`, `TestThePreviewNotesTheFaultsThatDoNotApplyToAForward`; `port-forwards.spec.ts` "port forwards: the preview says that faults do not apply to forwarded connections, and names the fault of the target" |
+| a device fault does not impair a forwarded connection, and the preview says so | reversed by M35b (D43): a device fault impairs a forwarded connection, see the acceptance map of "Faults on forwarded connections (M35b)" (`TestADeviceFaultImpairsAForwardedConnectionInBothDirections`, `TestThePreviewListsTheForwardsAndSaysThatFaultsApply`) |
 | an existing rule "device → uplink: drop" stops a forwarded connection to that device once the forward exists | `TestRulesOnTheTargetDecideForwardedConnectionsOnTheRealKernel` (and not one from the management network, also with `allowed_sources` unset or narrower); `TestAnUplinkRuleDoesNotMatchAManagementPeerOfAForwardedConnection`, `TestAccessRulesJudgeAForwardedConnectionWithTheDeviceAsResponder`, `TestExplainNamesTheForwardAndTheRuleThatDecidesAForwardedConnection` |
 | a forward on the UI/API port, on a WireGuard listen port, on 22/tcp on the management side, on 179/tcp while a BGP neighbor is on its side, overlapping another forward, with ranges of different lengths, or with a target in the management network or on the gateway is rejected with its pointer | `TestAForwardNeverTakesTheUIPort`, `TestAForwardNeverTakesAWireGuardListenPort`, `TestAForwardTakesSSHOnlyOnAnUplinkOfItsOwn`, `TestAForwardLeavesTheBGPPortWhileBGPRuns`, `TestTwoForwardsOnTheSameProtocolMustNotOverlap`, `TestForwardRangesMustBeOrderedAndOfTheSameLength`, `TestAForwardTargetLiesInALocalTestNetwork`, at most 16384 forwarded ports together (P31-AUDIT-12) `TestTheEnabledForwardsForwardAtMostTheLimitOfPortsTogether`; over the API with the pointer `TestARefusedForwardIsReportedAtItsField`; the compiler's backstop `TestAForwardTheValidationRefusesIsLeftOutWithAWarning` (with "more ports than allowed") |
 | a port range is forwarded one to one | `TestAForwardReachesTheListenersOfADeviceOnTheRealKernel` (tcp 9049-9050 → 7049-7050); `TestTheDNATMapSendsEveryForwardedPortToTheTargetsCurrentAddress`; `port-forwards.spec.ts` "port forwards: a range to an address is shifted one to one; ranges of different length are refused under the field" |
@@ -4665,10 +4667,115 @@ appliance smoke test (see "Appliance VMs (test level 2)"). The UI: `web/src/lib/
 | Playwright against the mocked API for the forward list | `port-forwards.spec.ts` "port forwards: the uplink and the management card list their forwards with target, ports, counter and status", "port forwards: enabling a disabled forward and changing a target say that the change is not applied yet", "port forwards: the status not loaded says so with Try again on the cards and the device detail; the forwards stay listed", "port forwards: the configuration not loaded says so with Try again on the cards and the device detail, never "none"" (P31-AUDIT-07, P31-AUDIT-08), "port forwards: a deleted forward is marked in the blocked tone on the cards and the device detail alike" (P31-AUDIT-09), "port forwards: without forwards the cards list none and offer Add"; `src/lib/forwards.test.ts` "the rows: …", "a changed row says that the gateway's status is the applied forward's: …" |
 | the form (add, edit, disable, delete through the drawer, a refused port shown at its field, a range) | `port-forwards.spec.ts` "port forwards: add a forward to a device through the drawer — no commit-confirm, and it is listed after the apply", "port forwards: edit, disable and delete through the draft and the drawer; Undo takes each back", "port forwards: a port the gateway refuses is shown at its field, and Fix opens the forward again with the gateway's message", "port forwards: a range to an address is shifted one to one; ranges of different length are refused under the field", "port forwards: a forward changed meanwhile through the API opens the conflict dialog, and reapplying keeps their change"; `src/lib/forwards.test.ts` "the port forward form (M35a)"; `src/stores/draft.forwards.test.ts` "the port forwards in the draft (M35a)" |
 | the device detail's list | `port-forwards.spec.ts` "port forwards: the device detail lists the forwards to the device, and Edit opens the forward on the networks page", "port forwards: a discovered device is offered no forward; it is adopted first, and the form refuses it as the gateway does", "port forwards: a configured device without a network (identified by MAC) is offered a forward, and the gateway takes it", "port forwards: the configuration not loaded says so with Try again on the cards and the device detail, never "none"" (P31-AUDIT-07), "port forwards: a deleted forward is marked in the blocked tone on the cards and the device detail alike" (P31-AUDIT-09); `src/lib/forwards.test.ts` "a device target the gateway would refuse is refused under the field: …", "forwardDeviceProblem" (what the gateway accepts and refuses) |
-| the preview's note on faults | `port-forwards.spec.ts` "port forwards: the preview says that faults do not apply to forwarded connections, and names the fault of the target"; explain through the API only: `TestExplainNamesTheForwardAndTheRuleThatDecidesAForwardedConnection` (the explain card cannot ask about a forwarded connection, P31-M35a-08; "port forwards: explain shows a forwarded connection's forward, the access layer of the forward and its note on faults" only renders such an answer) |
+| the preview's note on faults | since M35b the preview says that faults apply: `port-forwards.spec.ts` "port forwards: the preview lists the forwards and says that the faults of the target apply to them (M35b)"; explain: `TestExplainNamesTheForwardAndTheRuleThatDecidesAForwardedConnection`, `port-forwards.spec.ts` "port forwards: explain shows a forwarded connection's forward, the access layer of the forward and the faults of its target" |
 | level 2 — a forward in the two-port topology, next to a port published by a Docker container | `TestSmokeOnCleanUbuntuHosts/<release>/two-ports` (`portForwards` in `internal/appliance/appliance_test.go`, nightly job `appliance`); at level 0 `TestTheLevel2ConfigurationIsValidWithItsPortForwards`, `TestTheEchoHelperAnswersWithItsTagAndThePeer` |
 | Scope: the `DOCKER-USER` accept rule covers the path from the entry side to the test-network bridges | `TestAForwardPassesDockersForwardPolicyThroughDockerUser`, `TestDockerUserCoversThePathOfAForward`; level 2 |
 | Scope: the API resource, revisioned like the access rules | `TestPortForwardsAreListedWithTheirStatus`, `TestTheCapabilitiesNamePortForwarding`, `TestForwardsAreChangedThroughAMergePatchLikeAccessRules`, `TestForwardNamesAreUniqueAndTheKeysAreUUIDs`, `TestAForwardIsOfTcpOrUdpWithAKnownEntrySide`, `TestTheExampleForwardIsValidAndFillsItsDefaults`, `TestMatchForwardFindsTheEnabledForwardOfAPort` |
+
+## Faults on forwarded connections (M35b)
+
+After V1 (plan M35b, decision D43): the faults of a port forward's target apply to the connections
+that reach it through the forward (M35a), automatically and at every level. A forwarded connection is
+matched with the target as *responder*: the target's subject (the device that owns the target address,
+or for an address target that no device owns, the address and its network) stands where the initiator
+stands for an ordinary connection, and the device, group, network and global faults apply with the
+usual specificity and winner rules. Only the families `impairment` and `mtu` apply
+(`domain.ForwardedFamilies`); DNS faults, TLS cases, time faults and DHCP states concern requests of
+the device itself, and tunnel faults do not apply.
+
+- **Domain** (`internal/domain/forward.go`): `ForwardedQuery.ResponderQuery` is the query of the
+  responder form (the target's subject as the source, the peer as the destination, the target port as
+  the port, `NotUplink` the management sources and, in the three-port topology, the management
+  interface's subnet), the same for the access rules (`ForwardedDecision`) and the faults
+  (`World.ForwardedFaults`, the families of `ForwardedFamilies` of `Resolve`). `World.ResponderTable`
+  builds a source's table in which the destination `uplink` leaves out the management prefixes.
+- **The responder chain** (`internal/compiler/forwardfaults.go`): the classify chain runs at prerouting
+  -150, before the DNAT at -100, where `ct reply ip saddr` of a first packet is still the entry address.
+  A filter chain `fwd_classify` at prerouting -90, after the DNAT and before routing, therefore
+  classifies the connections a port forward translated: `ct status dnat`, an original source outside
+  `classify_nets` and a reply source inside them. The service, NTP and TLS redirects start from a
+  device (their original source lies in a test network), so they keep their classification, and no
+  packet is classified twice. The chain jumps to `fwd_classify_lookup`, which sets the direction bit
+  from the device's view (the peer's packets are download), then to `fwd_classify_pmtu`, runs the
+  hostname rules in the responder form (`hostLookupResponder`: the set is looked up as target . peer)
+  and the four lookup levels keyed on `ct reply ip saddr` (the target), `ct original ip saddr` (the peer),
+  `meta l4proto` and `ct reply proto-src` (the target port).
+- **The same elements:** the responder looks up the initiator's maps (`cls_*`, `pmtu_*`) with its own
+  keys. Only when a fault of the family names the destination `uplink` does it get maps of its own
+  (`cls_r*`, `pmtu_r*`), built from the same sources' responder tables, so that a peer in the management
+  network is not matched by `uplink`. A new address of a target device changes map elements only
+  (`sameFaultStructure` of the engine).
+- **The device's direction:** while a forward is compiled, the `mark_<id>` and `pmtu_<hash>` chains read
+  the direction from the mark's direction bit (`meta mark & 0x10000`) instead of `ct direction`, so the
+  counters (`counterUp`/`counterDown`), the duplication draws and the tc class follow the device for its
+  own connections and forwarded ones alike: upload is what the device sends. Without an enabled forward
+  they read `ct direction` as before, and the ruleset, tc, the duplication devices, the routes and the
+  rules are byte-identical to a configuration without forwards.
+- **The management interface** (D43): with an enabled forward from the management side in the
+  three-port topology, the management interface gets the same tc tree as the other interfaces (HTB root,
+  the unshaped default class, a class and a netem leaf per fault and direction, the fw filter on the
+  mark) and the duplication hook. Traffic without a fault mark (the web app, the API, SSH) takes the
+  default class. `TCCandidates` always lists the interface in that topology, so an apply removes a tree
+  a deleted forward left behind. A revision that adds such a forward and a fault is not
+  lockout-relevant.
+- **MTU on both entry sides:** in icmp mode each PMTU mirror table also carries table 101's route to the
+  management subnet with the size locked, and a rule at priority 920 (`PMTUReplyRulePriority`), in front
+  of table 101's fwmark rule at 925, sends the answers that carry both the reply mark and a PMTU mark
+  there. The answers through the uplink take the mirror tables at 950 as a device's own traffic does.
+- **Engine and API:** `explain` of a forwarded connection (`explainForwarded`) resolves the faults with
+  `World.ForwardedFaults`, lists the families as for an ordinary connection and gives the kernel's fault
+  id, the marks of the device's two directions and the PMTU table; the forward, its rule decision and
+  its status stay, and the note of M35a is gone (`note` is deprecated in the spec). The preview's
+  `faults_apply` is true for every forward, and the warning `faults_not_on_forwards` is no longer given.
+- **Web app:** the preview drawer says that the faults and the access rules of the target apply, the
+  device detail says the same under its forwards, and the explain card shows the faults of a forwarded
+  connection like those of any other.
+- **Limits** (`docs/open-items.md`, "M35b open items"): on the management side an ICMP MTU fault reaches
+  only peers in the management interface's own subnet (a peer behind a router of the management
+  network goes through table 101 without the size, since the mirror table's default is the uplink);
+  with a management-side forward and an icmp MTU fault, a device's own PMTU-marked traffic to the
+  management subnet routes out through the management interface, where the management guard drops it as
+  before; a fault that wins only for management peers in the separate responder maps gets an id and a
+  tc class but is not listed among the compiler's winners.
+
+### Tests
+
+At level 0: the domain in `internal/domain/forward_faults_test.go`; the compiler in
+`internal/compiler/forwardfaults_test.go`, whose packets go through every compiled prerouting base chain
+in priority order and through the policy rules and tables (the interpreter and routing simulator of
+`nfteval_test.go`), so the tests check marks, counters and routes and not the shape of the chains; the
+goldens `forward.golden.txt` and `forward.nft.golden.json` (the prerouting chains with their priorities,
+the rules of the chains between -100 and 0, the management interface's tc lines); the engine in
+`internal/engine/forward_faults_test.go`; the API in `internal/api/forwards_test.go`; the guides in
+`internal/docscheck`. At level 1 (build tag `testbed`): `internal/compiler/forwardfaultskernel_test.go`
+and `TestADeviceFaultImpairsAForwardedConnectionInBothDirections` of
+`internal/engine/integration_forward_test.go`; both CI testbed jobs and the nightly kernel matrix name
+them with `-expect-pass $M35B_LEVEL1` (`.github/level1-tests.env`). The web app: `web/e2e/port-forwards.spec.ts`
+and `web/e2e/flows.spec.ts` against the mocked API. The lab of the release data of 1.0.0 and 1.1.0 has a forward, so the
+upgrade test (`TestTheDataOfEveryEarlierReleaseOpensWithThisBuild`) finds the responder chains and the counters by the direction
+bit; they are entries of `upgradeDifferences` and `overlayDifferences` whose `Notes` name `docs/release-notes/v1.2.0.md`
+(`docs/open-items.md`, M35b-02).
+
+### Acceptance map (plan M35b, D43)
+
+| Requirement | Test |
+|---|---|
+| D43: device, group, network and global faults apply to a forwarded connection with the target as responder | `TestTheFaultsOfAForwardedConnectionAreResolvedWithTheTargetAsResponder`, `TestForwardedFaultsAreTheResolutionOfTheResponderQuery`, `TestTheFaultsOfTheTargetMarkAForwardedConnectionFromItsFirstPacket`, `TestTheCompiledLookupOfForwardedConnectionsGivesTheResolvedWinner`; level 1 `TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKernel` |
+| the first packet is classified (after the DNAT, before routing) | `TestTheFaultsOfTheTargetMarkAForwardedConnectionFromItsFirstPacket`, `TestTheResponderClassificationRunsAfterTheDNATAndOnlyWithAnEnabledForward`; level 1 `TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKernel` |
+| the direction from the device's view (mark bit, tc class, counters, duplication) | `TestTheFaultsOfTheTargetMarkAForwardedConnectionFromItsFirstPacket`, `TestADuplicatingFaultDrawsWithTheDirectionOfTheDeviceOnAForwardedConnection`, `TestExplainListsTheFaultsOfAForwardedConnectionWithTheMarksOfTheDevice`; testbed `TestADeviceFaultImpairsAForwardedConnectionInBothDirections` |
+| only forwarded connections: the service, NTP and TLS redirects, traffic between test networks, from the gateway and to the uplink keep their classification, and nothing is classified twice | `TestOnlyConnectionsThroughAForwardAreClassifiedAsResponder`, `TestAForwardedConnectionGetsTheImpairmentAndTheMTUFamilyOnly`; level 1 `TestTheRedirectsKeepTheirClassificationWithAForwardOnTheRealKernel` |
+| the same elements: an address change of a target device is an element update | `TestANewAddressOfAForwardTargetChangesOnlyElements`, `TestANewAddressOfAForwardTargetWithFaultsStaysAnElementUpdate` |
+| without an enabled forward nothing changes | `TestTheResponderClassificationRunsAfterTheDNATAndOnlyWithAnEnabledForward`; the goldens of the configurations without forwards are unchanged |
+| the management side is shaped, and the control plane passes unchanged and is not lockout-relevant | `TestTheManagementInterfaceCarriesTheTCTreeOnlyWithAManagementForward`, `TestAManagementForwardWithAFaultIsNotLockoutRelevant`; testbed `TestADeviceFaultImpairsAForwardedConnectionInBothDirections` (the management side) |
+| only the impairment and the mtu family apply; a profile with its parts of these | `TestOnlyTheImpairmentAndTheMTUFamilyApplyToAForwardedConnection`, `TestAForwardedConnectionGetsTheImpairmentAndTheMTUFamilyOnly`, `TestExplainListsTheFaultsOfAForwardedConnectionWithTheMarksOfTheDevice` |
+| the MTU family on both entry sides (icmp despite table 101 at 925) | `TestAnICMPMTUFaultReachesTheForwardedConnectionsOfBothEntrySides`, `TestTheCompiledLookupOfForwardedConnectionsGivesTheResolvedWinner` (the PMTU fault and index) |
+| the selectors in the responder form (ports against the target port, destination against the peer, protocol, hostname) | `TestTheSelectorsOfAFaultMatchAForwardedConnectionInTheResponderForm`, `TestAHostnameFaultMatchesAForwardedConnectionWithTheTargetAsResponder`, `TestExplainMatchesTheSelectorsOfAFaultInTheResponderFormForAForwardedConnection` |
+| the destination `uplink` does not match a management peer, in the compiler and the domain (in the two-port topology only the allowed sources, the uplink's own subnet is the uplink) | `TestAnUplinkDestinationOfAFaultDoesNotMatchAManagementPeerOfAForwardedConnection`, `TestAnUplinkDestinationOfAFaultMatchesAPeerInTheUplinkSubnetOfATwoPortGateway`, `TestAnUplinkDestinationOfAFaultDoesNotMatchAManagementPeer`, `TestTheCompiledLookupOfForwardedConnectionsGivesTheResolvedWinner` (both topologies, against `World.ForwardedFaults` with the engine's facts) |
+| goldens | `TestGoldenForwards`, `TestGoldenForwardNftTransaction` (`forward.golden.txt`, `forward.nft.golden.json`) |
+| the preview: `faults_apply` true, no `faults_not_on_forwards` | `TestThePreviewListsTheForwardsAndSaysThatFaultsApply`; `port-forwards.spec.ts` "port forwards: the preview lists the forwards and says that the faults of the target apply to them (M35b)" |
+| `explain` lists the faults of a forwarded connection with the device's marks | `TestExplainListsTheFaultsOfAForwardedConnectionWithTheMarksOfTheDevice`, `TestExplainNamesTheForwardAndTheRuleThatDecidesAForwardedConnection`; `port-forwards.spec.ts` "port forwards: explain shows a forwarded connection's forward, the access layer of the forward and the faults of its target", `flows.spec.ts` "the explain card explains an address behind the uplink to the uplink address, the way a port forward carries a connection" |
+| the web app no longer says that faults do not apply | `port-forwards.spec.ts` "port forwards: the device detail lists the forwards to the device, and Edit opens the forward on the networks page", "port forwards: the preview lists the forwards and says that the faults of the target apply to them (M35b)"; the guides `TestTheGuidesStateWhatTheScopeOverlaysReachesAndWhatForwardsCover` |
+| level 1 / testbed: a device fault's delay is seen on forwarded connections from both entry sides in both directions | `TestADeviceFaultImpairsAForwardedConnectionInBothDirections` (not run in the development container: it needs root and network namespaces) |
 
 ## Scenarios and runs (M15)
 
@@ -8145,7 +8252,7 @@ without the signal the wait is for, so an iperf3 that failed at the end of an up
 queue (`unable to receive results`) kept the test until the 60 minute timeout. The transfers now return
 their error, and a failure of the tool repeats the three transfers once after the queues drained.
 
-Both testbed jobs and the nightly kernel matrix pass `-expect-pass $M35A_LEVEL1,$M15_LEVEL1,$M16_LEVEL1,$M17_LEVEL1,$M18_LEVEL1,$M20_LEVEL1,$M21_LEVEL1,$M22_LEVEL1,$M23_LEVEL1,$M24_LEVEL1,$M25_LEVEL1,$M26_LEVEL1,$M27_LEVEL1,$M29_LEVEL1,$M34_LEVEL1,$I64_LEVEL1,$KEA_LEVEL1,$I79_LEVEL1`. The lists are in one file, `.github/level1-tests.env`, which each of these jobs loads into its environment in a step of its own (P4-AUDIT-49: the nightly matrix ran the same tests without the list, so a test that skipped on one kernel stayed green). The level 1
+Both testbed jobs and the nightly kernel matrix pass `-expect-pass $M35A_LEVEL1,$M35B_LEVEL1,$M15_LEVEL1,$M16_LEVEL1,$M17_LEVEL1,$M18_LEVEL1,$M20_LEVEL1,$M21_LEVEL1,$M22_LEVEL1,$M23_LEVEL1,$M24_LEVEL1,$M25_LEVEL1,$M26_LEVEL1,$M27_LEVEL1,$M29_LEVEL1,$M34_LEVEL1,$I64_LEVEL1,$KEA_LEVEL1,$I79_LEVEL1`. The lists are in one file, `.github/level1-tests.env`, which each of these jobs loads into its environment in a step of its own (P4-AUDIT-49: the nightly matrix ran the same tests without the list, so a test that skipped on one kernel stayed green). The level 1
 tests of port forwarding (with those of the Phase 3.1 audit), those of scenario runs (M15), those of checks and zero hits (M16), those of packet captures (M17: the AF_PACKET sockets
 need CAP_NET_RAW, so their tests carry the build tag `testbed`), those of `chaosctl` (M18), those of the DNS faults and hostname selectors (M20, with the executor's netlink connection), those of the TLS responder (M21), those of the interception proxy (M22, with the real mitmproxy, which the level 0 job installs too and requires), those of the DHCP test actions (M23, udhcpc and the real Kea), those of the probes and the calibration (M25, the real Kea, the real executor and the real netem), the one of the metrics (M26), those of Kea's packet socket after a link flap
 (issue #64), the tests against the real Kea (I64-05) and those of the recovery and the stop (M27), those of the NTP server and the time faults (M34, with chrony, ntpdig and a Python SNTP client, and the real Kea for option 42) and those of the observed state of a device (the acceptance of

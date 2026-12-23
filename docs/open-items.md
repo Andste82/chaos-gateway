@@ -3900,3 +3900,63 @@ branch `feat/180-activity-screen`.
   testbed browser flows stay for first start, faults, WireGuard and tokens.
 - Needs maintainer: no (decided 2026-12-22 by the maintainer)
 - Effort: S
+
+## M35b open items
+
+Found while implementing M35b (faults on forwarded connections, D43) on the branch `feat/m35b-faults-on-forwards`.
+
+### M35b-01 The level 1 and testbed tests of M35b have not run yet
+
+- Status: open
+- Severity: major
+- Reason: env-limit. The development container has no root and no network namespaces, so the tests on the real kernel were
+  compiled (`go vet -tags testbed`) but not run: `TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKernel`,
+  `TestTheRedirectsKeepTheirClassificationWithAForwardOnTheRealKernel` and `TestADeviceFaultImpairsAForwardedConnectionInBothDirections`.
+  The new nft forms (`meta mark & 0x10000` in the mark and PMTU chains, the `ct reply proto-src` keys of the responder lookups) and
+  the ip rule with `to` and `fwmark` at priority 920 are checked by the level 0 interpreter and the goldens, not by a kernel.
+- Evidence: `.github/level1-tests.env` (`M35B_LEVEL1`), `internal/compiler/forwardfaultskernel_test.go`,
+  `internal/engine/integration_forward_test.go`.
+- Task: run the CI testbed jobs (container and VM) and the nightly kernel matrix with `-expect-pass $M35B_LEVEL1`, and fix what fails.
+- Recommendation: close when the jobs of the pull request are green.
+- Needs maintainer: no
+- Effort: S
+
+### M35b-02 The next release notes must say that faults now apply to forwarded connections
+
+- Status: open
+- Severity: minor
+- Reason: deferred. A behaviour change: up to v1.x a fault never impaired a connection through a port forward, and the preview said so with
+  `faults_apply: false` and the warning `faults_not_on_forwards`. Since M35b the device, group, network and global faults of the
+  impairment and the mtu family impair them (with upload and download from the device's view), `faults_apply` is true and the warning
+  is no longer given; with a forward from the management side the management interface carries a tc tree. A lab that relied on an
+  unimpaired forward (say, a remote test host reaching a device under a global fault) sees the fault now.
+- Evidence: plan D43, `docs/development.md` ("Faults on forwarded connections (M35b)").
+  The upgrade test of the release data (`TestTheDataOfEveryEarlierReleaseOpensWithThisBuild`) finds the change in the data of 1.0.0
+  and 1.1.0, whose lab has a forward: its entries in `upgradeDifferences` and `overlayDifferences` (`internal/api/releasedata_test.go`)
+  name `docs/release-notes/v1.2.0.md`, which is begun with the sections "Upgrading from 1.1.0" and "Upgrading from 1.0.0". The
+  version 1.2.0 is an assumption of this branch: a release with another number renames the file and the `Notes` of those entries.
+- Task: complete `docs/release-notes/v1.2.0.md` before the tag with the rest of the release (issue #180 included), keeping the
+  lines on forwarded connections and the way to keep a forward unimpaired (a fault with a destination that leaves out the peers of
+  the forward).
+- Needs maintainer: no
+- Effort: S
+
+### M35b-03 An ICMP MTU fault reaches a management peer only in the management interface's own subnet
+
+- Status: open
+- Severity: minor
+- Reason: needs-decision. In icmp mode the PMTU mirror tables carry table 101's route to the management subnet with the size
+  locked, and the rule at priority 920 sends the marked answers of a management-side forward there. A peer behind a router of the
+  management network is reached through table 101's default route, which carries no size, so the fault's MTU does not reach it
+  (the `mss_clamp` and `blackhole` modes are not affected). With such a forward and an icmp MTU fault, a device's own PMTU-marked
+  traffic to the management subnet also routes out through the management interface instead of the uplink; the management guard
+  drops it in either case. A fault that wins only for management peers in the separate responder maps (a family with a fault that
+  names `uplink`) gets an id and a tc class but is not listed among the compiler's `Winners`.
+- Evidence: `internal/compiler/pmtu.go`, `internal/compiler/forwardfaults.go`,
+  `TestAnICMPMTUFaultReachesTheForwardedConnectionsOfBothEntrySides`.
+- Task: decide whether the mirror tables also carry the management interface's default route for the marked answers.
+- Options: (a) as implemented: the management subnet only; (b) a second mirror table per PMTU fault for the management side with
+  table 101's default route and the size, selected by both marks.
+- Recommendation: (a) until a lab needs a peer behind a router of the management network with an icmp MTU fault.
+- Needs maintainer: yes
+- Effort: S for (b)

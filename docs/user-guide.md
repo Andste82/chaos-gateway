@@ -468,7 +468,12 @@ what to remove). IPv6 is blocked in this version.
 - **Port forwarding** (on the uplink and management cards) forwards a port of the gateway's address to a device, for a remote
   lab host or a tester that must reach a device. A rule whose source is the device also covers connections that reach the
   device through a forward, by the initiator's side: a rule "device X to uplink: drop" stops forwarded connections to X as well.
-  Faults do not yet apply to forwarded connections; the preview and `explain` say so.
+  The device's faults apply to forwarded connections too, matched the same way (a fault's ports are the device's port, its
+  destination is the peer): device, group, network and global faults, of the kinds impairment and MTU (DNS faults, TLS cases,
+  time faults and DHCP actions concern what the device asks for itself and do not apply). Upload and download are seen from
+  the device: a fault "download 500 ms" delays what reaches the device, on its own connections and on forwarded ones. With a
+  forward from the management network, the management interface is shaped too; traffic without a fault (the web app, the API,
+  SSH) passes it unchanged. `explain` of a forwarded connection lists its faults like those of any other.
 - The **Linux** view (technical view) shows the nftables, tc and routes the gateway has made, for people who want to check.
 
 ## Changing the configuration
@@ -598,8 +603,9 @@ A profile is activated with `chaosctl with --profile` for the length of a comman
 
 ## What it does not do
 
-IPv4 only (IPv6 forwarding is blocked, so faults cannot be bypassed over IPv6); no VLANs yet; time faults reach a device only through NTP (not NTS, HTTP `Date`, cellular time, GPS or an RTC); faults on
-connections that reach a device through a port forward are a later extension; QUIC (HTTP/3) is not intercepted (block UDP 443 instead);
+IPv4 only (IPv6 forwarding is blocked, so faults cannot be bypassed over IPv6); no VLANs yet; time faults reach a device only through NTP (not NTS, HTTP `Date`, cellular time, GPS or an RTC); on a
+connection that reaches a device through a port forward only the impairment and MTU faults apply, and an ICMP MTU fault reaches a
+peer of the management network only in the management interface's own subnet; QUIC (HTTP/3) is not intercepted (block UDP 443 instead);
 hostname rules depend on what the gateway's DNS handed out; a PMTU fault with ICMP is cached by the server for the shared NAT address
 for up to ten minutes, which can affect other devices that talk to the same server (the MSS clamp has no such side effect). The
 [release notes](release-notes/v1.0.0.md) list what is not validated yet.

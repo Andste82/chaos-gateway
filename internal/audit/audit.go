@@ -57,7 +57,8 @@ type Log struct {
 	// entries is the whole log in memory: the log is small (one line per administrative action).
 	entries []Entry
 	path    string
-	// retention is how long an entry is kept (§3.6: 1 year); zero uses DefaultRetention.
+	// retention is how long an entry is kept (§3.6: 1 year by default, `settings.retention.audit`); zero keeps every
+	// entry however old it is (the bound of max still holds).
 	retention time.Duration
 	// err is the error of the last failed Append, nil after a successful one (M5-04).
 	err error
@@ -71,9 +72,29 @@ type Log struct {
 // Option configures Open.
 type Option func(*Log)
 
-// WithRetention overrides DefaultRetention (tests use a short one).
+// WithRetention overrides DefaultRetention: the API passes the setting of the active configuration, tests a short
+// one, and zero drops no entry for its age (a command that only appends, while the API may run with a longer one).
 func WithRetention(d time.Duration) Option {
 	return func(l *Log) { l.retention = d }
+}
+
+// SetRetention changes how long an entry is kept, DefaultRetention when d is not more than zero, and drops at once
+// what is older (an applied revision that changed `settings.retention.audit`).
+func (l *Log) SetRetention(d time.Duration) error {
+	if d <= 0 {
+		d = DefaultRetention
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if d == l.retention {
+		return nil
+	}
+	l.retention = d
+	if err := l.compact(); err != nil {
+		l.err = err
+		return err
+	}
+	return nil
 }
 
 // WithMaxEntries overrides maxEntries (tests use a small one).
@@ -197,7 +218,7 @@ func (l *Log) compact() error {
 	return nil
 }
 
-// Run drops entries past retention once a day, until ctx ends (§3.6: retention 1 year).
+// Run drops entries past retention once a day, until ctx ends (§3.6: retention 1 year by default).
 func (l *Log) Run(ctx context.Context) {
 	t := l.clk.NewTicker(24 * time.Hour)
 	defer t.Stop()

@@ -2533,7 +2533,8 @@ paths:
       summary: Audit log, newest first
       description: |
         Who changed what, when and through which channel. The filters combine (all of them must match). The log keeps
-        an entry for one year and at most 100,000 entries; past that bound the oldest half goes, bulk actions such as
+        an entry as long as `settings.retention.audit` of the applied configuration says (one year by default) and at
+        most 100,000 entries; past that bound the oldest half goes, bulk actions such as
         `diagnostic.run` first. It names logins, failed logins with their client address and the tokens, so it needs
         the scope `full` (issue #180).
       x-milestone: M5
@@ -3659,9 +3660,16 @@ components:
         events:
           allOf: [{$ref: '#/components/schemas/Duration'}]
           default: 168h
+          deprecated: true
+          description: |
+            Without effect: the gateway keeps no events apart from those of each run (plan D42). It is still accepted,
+            so that no stored revision breaks.
         audit:
           allOf: [{$ref: '#/components/schemas/Duration'}]
           default: 8760h
+          description: |
+            How long the audit log keeps an entry. It applies with the revision: an applied revision that shortens it
+            drops the older entries at once; the log keeps at most 100,000 entries whatever it says.
         captures_quota:
           allOf: [{$ref: '#/components/schemas/ByteSize'}]
           default: 5GiB

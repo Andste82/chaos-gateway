@@ -177,17 +177,20 @@ func serveAPI(ctx context.Context, log *slog.Logger, stderr io.Writer, o apiOpti
 	if err != nil {
 		return err
 	}
-	lg, err := openAudit(o.dataDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = lg.Close() }()
-	go lg.Run(ctx)
 	st, err := store.Open(o.stateDir)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = st.Close() }()
+	// the audit log keeps its entries as long as the active configuration says (settings.retention.audit, I180-01); the
+	// server follows a change with every applied revision
+	_, active, _ := st.Active()
+	lg, err := openAudit(o.dataDir, audit.WithRetention(api.AuditRetention(active)))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lg.Close() }()
+	go lg.Run(ctx)
 
 	ex := executor.NewRedialing(o.socket, executor.DialOptions{Auth: executor.AllowUIDs(o.execUID)})
 	defer func() { _ = ex.Close() }()
@@ -531,6 +534,6 @@ func readHolderPIDFile(path string) (pid int, inode uint64) {
 
 // openAudit opens the audit log with the actions that a caller can make in numbers named: when the log is full they are
 // dropped first (P6-AUDIT-15).
-func openAudit(dir string) (*audit.Log, error) {
-	return audit.Open(dir, &clock.Real{}, audit.WithBulkActions(api.BulkActions...))
+func openAudit(dir string, opts ...audit.Option) (*audit.Log, error) {
+	return audit.Open(dir, &clock.Real{}, append([]audit.Option{audit.WithBulkActions(api.BulkActions...)}, opts...)...)
 }

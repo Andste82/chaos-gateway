@@ -545,7 +545,8 @@ The page needs a session with the scope *full*, which the admin session has. The
   keeps no history of these events: what happened while no browser was open is in the audit log when it was a change, and in the
   report of a run when it happened during one.
 
-The gateway keeps an entry of the audit log for a year and at most 100,000 entries; past that the oldest half goes, the renewals of
+The gateway keeps an entry of the audit log as long as `settings.retention.audit` of the configuration says, a year by default,
+and at most 100,000 entries; a revision that shortens it drops the older entries when it is applied. Past the bound the oldest half goes, the renewals of
 faults and runs and the diagnostics first. The audit log names the logins with their addresses and the tokens, so the page needs a
 session with the scope *full*, which the admin session has; a token with the scope *read* cannot read the log. From a script:
 `chaosctl audit` (for example `chaosctl audit --since 24h --action revision`) or the API ([the API guide](api-guide.md#the-audit-log)).

@@ -108,7 +108,7 @@ const toneClass = (a: string) => ({ block: 'text-block-text', fault: 'text-fault
 const live = computed(() => events.recent);
 
 const needsFull = 'Needs the scope full: the audit log names the logins with their addresses and the API tokens.';
-const retention = 'The gateway keeps an entry for one year and at most 100,000 entries; past that, the oldest half goes, renewals and diagnostics first.';
+const retention = 'The gateway keeps an entry for as long as the setting settings.retention.audit says (one year by default) and at most 100,000 entries; past that, the oldest half goes, renewals and diagnostics first.';
 
 useApiScreen('the activity', () => [
   { method: 'GET', path: `/audit${Object.keys(params.value).length ? '?' + new URLSearchParams(Object.entries(params.value).map(([k, v]) => [k, String(v)])).toString() : ''}`, note: 'newest first, cursor and limit page; needs the scope full' },

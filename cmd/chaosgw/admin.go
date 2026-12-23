@@ -123,7 +123,8 @@ func readNewPassword(fromStdin bool, file string, stdin io.Reader, stderr io.Wri
 // recordPasswordReset audits the reset as the CLI's own doing (plan §2.16: every change is
 // recorded), separate from whatever actor the running API process would otherwise attribute it to.
 func recordPasswordReset(dataDir string) error {
-	lg, err := openAudit(dataDir)
+	// no retention: the command does not read the configuration, and the API drops what its setting says (I180-01)
+	lg, err := openAudit(dataDir, audit.WithRetention(0))
 	if err != nil {
 		return err
 	}

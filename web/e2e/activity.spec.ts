@@ -57,7 +57,7 @@ test('Activity is the last entry of the sidebar and lists the audit log newest f
   await expect(entries(page).nth(2).getByTestId('audit-action-text')).toHaveClass(/text-block-text/);
   await expect(entries(page).nth(5)).toContainText('from 192.0.2.9');
   await expect(page.getByTestId('audit-count')).toHaveText('6 entries, newest first');
-  await expect(page.getByTestId('audit-retention')).toContainText('one year and at most 100,000 entries');
+  await expect(page.getByTestId('audit-retention')).toContainText('settings.retention.audit says (one year by default) and at most 100,000 entries');
 });
 
 test('the filters are asked of the gateway and kept in the address, and a revision leads to its entries', async ({ page }) => {

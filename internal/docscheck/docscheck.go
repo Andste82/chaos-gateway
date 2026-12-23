@@ -37,6 +37,7 @@ var Documents = []string{
 	"docs/install.md",
 	"docs/release-notes/v1.0.0.md",
 	"docs/release-notes/v1.1.0.md",
+	"docs/release-notes/v1.2.0.md",
 }
 
 // Block is one fenced block of code.

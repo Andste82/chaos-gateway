@@ -75,6 +75,9 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
 - **Issue #180** (the Activity screen: the audit log with the gateway's filters and its export, the live events, the scope `full`
   for the audit log, and `chaosctl audit`, branch `feat/180-activity-screen`; decisions of 2026-12-22, plan D42): the two items it left,
   I180-01 and I180-02, are decided and closed; see [Issue #180 open items](#issue-180-open-items) at the end of the file.
+- **M35b** (faults on forwarded connections, plan D43, branch `feat/m35b-faults-on-forwards`): the items it left, M35b-01 to
+  M35b-03, are closed; see [M35b open items](#m35b-open-items) at the end of the file. Its notes and those of issue #180 are
+  `docs/release-notes/v1.2.0.md`.
 - **Release 1.1.0** (prepared 2026-12-03 on `main`; it contains M34 and the issues #164 to #179, its notes are
   `docs/release-notes/v1.1.0.md`): the open items that stay open with it are P34-11 (M34), I166-01 to I166-04, I167-01 to I167-03 and
   I169-01 to I169-04 above, H1 on ARM64 hardware (issue #151) and the Activity screen (issue #180); none blocks the release.
@@ -3907,7 +3910,7 @@ Found while implementing M35b (faults on forwarded connections, D43) on the bran
 
 ### M35b-01 The level 1 and testbed tests of M35b have not run yet
 
-- Status: open
+- Status: closed (2026-12-23): the level 1 job of pull request #192 ran them on the real kernel.
 - Severity: major
 - Reason: env-limit. The development container has no root and no network namespaces, so the tests on the real kernel were
   compiled (`go vet -tags testbed`) but not run: `TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKernel`,
@@ -3918,12 +3921,17 @@ Found while implementing M35b (faults on forwarded connections, D43) on the bran
   `internal/engine/integration_forward_test.go`.
 - Task: run the CI testbed jobs (container and VM) and the nightly kernel matrix with `-expect-pass $M35B_LEVEL1`, and fix what fails.
 - Recommendation: close when the jobs of the pull request are green.
+- Resolution: the job "testbed (level 1, privileged container)" of pull request #192 (run 51418015298) passed all three with
+  `-expect-pass $M35B_LEVEL1`. Its first run found a wrong expectation of `TestTheRedirectsKeepTheirClassificationWithAForwardOnTheRealKernel`:
+  the bed applies the ruleset without the routes of the service namespace, so the SYN of the TLS redirect reaches the server and its
+  reset comes back with the download mark of the device's own connection, which is right; the test now checks the first packet only
+  (`first`). The VM job and the nightly kernel matrix run the same list.
 - Needs maintainer: no
 - Effort: S
 
 ### M35b-02 The next release notes must say that faults now apply to forwarded connections
 
-- Status: open
+- Status: closed (2026-12-23): `docs/release-notes/v1.2.0.md` is written.
 - Severity: minor
 - Reason: deferred. A behaviour change: up to v1.x a fault never impaired a connection through a port forward, and the preview said so with
   `faults_apply: false` and the warning `faults_not_on_forwards`. Since M35b the device, group, network and global faults of the
@@ -3938,12 +3946,18 @@ Found while implementing M35b (faults on forwarded connections, D43) on the bran
 - Task: complete `docs/release-notes/v1.2.0.md` before the tag with the rest of the release (issue #180 included), keeping the
   lines on forwarded connections and the way to keep a forward unimpaired (a fault with a destination that leaves out the peers of
   the forward).
+- Resolution: the notes of 1.2.0 say what is new (M35b, the Activity screen of issue #180, the retention of the audit log), the
+  changes a user may notice (the audit log needs the scope `full`, `forward.note` and `faults_not_on_forwards` retired,
+  `settings.retention.events` deprecated), what stays as in 1.1.0 (with M35b-03), that the update from 1.1.0 migrates nothing and
+  the way back is a plain update, and the differences of the upgrade test with the way to keep a forward unimpaired;
+  `TestTheReleaseNotesOf120SayWhatTheUpgradeFrom110Does` keeps these sentences, and the notes are among the documents
+  `internal/docscheck` checks.
 - Needs maintainer: no
 - Effort: S
 
 ### M35b-03 An ICMP MTU fault reaches a management peer only in the management interface's own subnet
 
-- Status: open
+- Status: closed (2026-12-23): decided — option (a).
 - Severity: minor
 - Reason: needs-decision. In icmp mode the PMTU mirror tables carry table 101's route to the management subnet with the size
   locked, and the rule at priority 920 sends the marked answers of a management-side forward there. A peer behind a router of the
@@ -3958,5 +3972,7 @@ Found while implementing M35b (faults on forwarded connections, D43) on the bran
 - Options: (a) as implemented: the management subnet only; (b) a second mirror table per PMTU fault for the management side with
   table 101's default route and the size, selected by both marks.
 - Recommendation: (a) until a lab needs a peer behind a router of the management network with an icmp MTU fault.
-- Needs maintainer: yes
+- Decision: (a). The mirror tables carry the management subnet only; the notes of 1.2.0 name the limit under "Still as in 1.1.0".
+  A lab that needs a peer behind a router of the management network with an icmp MTU fault is the reason to build (b).
+- Needs maintainer: no (decided 2026-12-23 by the maintainer)
 - Effort: S for (b)

@@ -322,6 +322,22 @@ func TestTheReleaseNotesOf110SayWhatTheUpgradeFrom100DoesAndHowToGoBack(t *testi
 	}
 }
 
+// The release notes of 1.2.0 say what the update from 1.1.0 does (M35b-02): that nothing is migrated and the way back is a plain
+// update, that faults apply to forwarded connections and how to keep a forward unimpaired, that the audit log needs the scope full,
+// and that settings.retention.audit applies. Deleting one of these sentences must fail a test.
+func TestTheReleaseNotesOf120SayWhatTheUpgradeFrom110Does(t *testing.T) {
+	notes := read(t, "docs/release-notes/v1.2.0.md")
+	for _, re := range []string{
+		`Nothing\s+is\s+migrated`, `--version\s+1\.1\.0\s+--token-file`, `Faults\s+apply\s+to\s+forwarded\s+connections`,
+		`destination\s+that\s+leaves\s+out\s+the\s+forward's\s+peers`, "needs\\s+the\\s+scope\\s+`full`", "`settings\\.retention\\.audit`\\s+applies",
+		"`chaosctl\\s+audit`", `seen\s+from\s+the\s+device`,
+	} {
+		if !regexp.MustCompile(`(?s)` + re).MatchString(notes) {
+			t.Errorf("the release notes of 1.2.0 do not say what %q matches", re)
+		}
+	}
+}
+
 // The release is tagged on the commit of the candidate that was tested, and deploy/release-check.sh refuses a release (not a
 // candidate) whose commit has no record of its stored schemas (issue #179). The release checklist must not let a candidate go
 // without the record and then tag the release on it: it says that the candidate's commit already has what the release needs.
@@ -466,7 +482,7 @@ func TestTheOptionsTheDocumentsGiveInstallAndUninstallExist(t *testing.T) {
 	}
 	option := regexp.MustCompile("(?:^|[\\s`(])(--[a-z][a-z-]*)")
 	seen := map[string]int{}
-	for _, doc := range []string{"README.md", "docs/install.md", "docs/release.md", "docs/recovery.md", "docs/troubleshooting.md", "docs/user-guide.md", "docs/release-notes/v1.0.0.md", "docs/release-notes/v1.1.0.md"} {
+	for _, doc := range []string{"README.md", "docs/install.md", "docs/release.md", "docs/recovery.md", "docs/troubleshooting.md", "docs/user-guide.md", "docs/release-notes/v1.0.0.md", "docs/release-notes/v1.1.0.md", "docs/release-notes/v1.2.0.md"} {
 		for n, line := range strings.Split(read(t, doc), "\n") {
 			for _, s := range scripts {
 				idx := s.pattern.FindStringIndex(line)

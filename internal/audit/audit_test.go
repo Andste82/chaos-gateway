@@ -299,3 +299,48 @@ func size(l *Log) int {
 	defer l.mu.Unlock()
 	return len(l.entries)
 }
+
+// Issue #180 (I180-01): a shorter retention set while the log is open drops what is older at once and in the file, a
+// longer one keeps it, and zero is the default year; WithRetention(0) drops nothing for its age.
+func TestSetRetentionDropsWhatIsOlderAtOnce(t *testing.T) {
+	clk := clock.NewFake(time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC))
+	dir := t.TempDir()
+	l, err := Open(dir, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append(Entry{Actor: Actor{Type: "system", ID: "system"}, Action: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(48 * time.Hour)
+	if _, err := l.Append(Entry{Actor: Actor{Type: "system", ID: "system"}, Action: "recent"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetRetention(72 * time.Hour); err != nil || size(l) != 2 {
+		t.Fatalf("a longer retention dropped an entry: %v, %d left", err, size(l))
+	}
+	if err := l.SetRetention(24 * time.Hour); err != nil || size(l) != 1 {
+		t.Fatalf("the shorter retention is not applied at once: %v, %d left", err, size(l))
+	}
+	if err := l.SetRetention(0); err != nil || l.retention != DefaultRetention {
+		t.Fatalf("zero is not the default: %v, %v", err, l.retention)
+	}
+	if _, err := l.Append(Entry{Actor: Actor{Type: "system", ID: "system"}, Action: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = l.Close()
+
+	clk.Advance(400 * 24 * time.Hour)
+	l2, err := Open(dir, clk, WithRetention(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l2.Close() }()
+	all, _, err := l2.List(Filter{}, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 2 || all[0].Action != "new" || all[1].Action != "recent" {
+		t.Fatalf("the file after the shorter retention and an open without one: %+v", all)
+	}
+}

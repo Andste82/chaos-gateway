@@ -73,8 +73,8 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
   `feat/169-api-tokens`): what the issue left open is under [Issue #169 open items](#issue-169-open-items) at the end of the file,
   I169-01 to I169-04; each records the option that was implemented so the work was not blocked.
 - **Issue #180** (the Activity screen: the audit log with the gateway's filters and its export, the live events, the scope `full`
-  for the audit log, and `chaosctl audit`, branch `feat/180-activity-screen`; decisions of 2026-12-22, plan D42): what the issue left
-  open is under [Issue #180 open items](#issue-180-open-items) at the end of the file, I180-01 (I180-02 is decided).
+  for the audit log, and `chaosctl audit`, branch `feat/180-activity-screen`; decisions of 2026-12-22, plan D42): the two items it left,
+  I180-01 and I180-02, are decided and closed; see [Issue #180 open items](#issue-180-open-items) at the end of the file.
 - **Release 1.1.0** (prepared 2026-12-03 on `main`; it contains M34 and the issues #164 to #179, its notes are
   `docs/release-notes/v1.1.0.md`): the open items that stay open with it are P34-11 (M34), I166-01 to I166-04, I167-01 to I167-03 and
   I169-01 to I169-04 above, H1 on ARM64 hardware (issue #151) and the Activity screen (issue #180); none blocks the release.
@@ -3862,7 +3862,7 @@ branch `feat/180-activity-screen`.
 
 ### I180-01 `settings.retention.events` and `settings.retention.audit` are accepted but not applied
 
-- Status: open
+- Status: closed (2026-12-22): decided — option (b), built on `feat/180-activity-screen`.
 - Severity: minor
 - Reason: needs-decision. The configuration has both settings (defaults `168h` and `8760h`) and the validation checks them (at
   least an hour), but nothing reads them: the gateway keeps no events apart from those of each run (D42), and the audit log is opened
@@ -3876,7 +3876,12 @@ branch `feat/180-activity-screen`.
   schema, which needs a migration of the store (D41) and refuses a configuration that still has them.
 - Recommendation: (b): the setting promises something an administrator may rely on; `events` stays readable so no stored revision
   breaks.
-- Needs maintainer: yes
+- Decision: (b). `settings.retention.audit` applies: `cmd/chaosgw` opens the audit log with the setting of the active revision,
+  and the server passes the applied revision's to `audit.Log.SetRetention` on every `applied` event, which drops the older
+  entries at once (`chaosgw admin reset-password` only appends and drops nothing for its age). `settings.retention.events` is
+  `deprecated` in the spec and without effect, and is still accepted. Tests: `TestSetRetentionDropsWhatIsOlderAtOnce`,
+  `TestTheAuditLogKeepsItsEntriesAsLongAsTheAppliedRevisionSays`.
+- Needs maintainer: no (decided 2026-12-22 by the maintainer)
 - Effort: S for (b), M for (c)
 
 ### I180-02 No browser test of the Activity screen against the real stack

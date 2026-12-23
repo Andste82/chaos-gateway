@@ -869,8 +869,10 @@ handlers, every other operation answers `422 unsupported_feature` and names its 
 - **Audit.** Every write is an entry (who, through which channel — `ui` for a session, `api` for a
   token —, what, which revision); reads are not. Secrets never enter it. Every entry is fsynced as
   it is appended (integrity over throughput: the log is small and writes are infrequent). Entries
-  older than the retention (§3.6: 1 year, `audit.WithRetention` for tests) are dropped at open and
-  once a day; a failing append (write or fsync, not a caller's marshal bug) marks the `api` health
+  older than the retention are dropped at open, once a day and when an applied revision changes it: the retention
+  is `settings.retention.audit` of the active configuration (§3.6, 1 year by default; `cmd/chaosgw` opens the log with it
+  and `Server.auditSystemEvent` passes the applied revision's to `audit.Log.SetRetention` on every `applied` event, I180-01;
+  `chaosgw admin reset-password` only appends and drops nothing for its age); a failing append (write or fsync, not a caller's marshal bug) marks the `api` health
   component unhealthy until the next successful one.
 - **Password reset.** `chaosgw admin reset-password --secrets-dir D [--data-dir D]
   (--password-stdin | --password-file F | interactively on a terminal, confirmed twice)` changes

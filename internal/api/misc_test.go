@@ -8,10 +8,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
 	specpkg "github.com/Andste82/chaos-gateway/api"
+	"github.com/Andste82/chaos-gateway/internal/audit"
+	"github.com/Andste82/chaos-gateway/internal/clock"
 	"github.com/Andste82/chaos-gateway/internal/compiler"
 	"github.com/Andste82/chaos-gateway/internal/executor"
 )
@@ -476,5 +479,40 @@ func TestGenerationSurvivesAnAPIRestart(t *testing.T) {
 	gen2 := g2.do("GET", "/state", nil, nil, nil).json(t)["generation"].(float64)
 	if gen2 <= gen1 {
 		t.Fatalf("generation did not continue across the restart: %v, then %v", gen1, gen2)
+	}
+}
+
+// Issue #180 (I180-01): the audit log keeps its entries as long as settings.retention.audit of the applied revision
+// says, and an applied revision that shortens it drops the older entries at once.
+func TestTheAuditLogKeepsItsEntriesAsLongAsTheAppliedRevisionSays(t *testing.T) {
+	clk := clock.NewFake(time.Now())
+	g := newGW(t, func(o *options) { o.auditClock = clk })
+	g.finishSetup()
+	if _, err := g.log.Append(audit.Entry{Actor: audit.Actor{Type: "system", ID: "system"}, Via: "system", Action: "service.safe_mode"}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Advance(48 * time.Hour)
+	count := func(action string) int {
+		t.Helper()
+		page, _, err := g.log.List(audit.Filter{Action: action}, "", 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(page)
+	}
+	setRetention := func(d string) {
+		t.Helper()
+		if r := g.apply(g.mustPatch(map[string]any{"settings": map[string]any{"retention": map[string]any{"audit": d}}})); r.Status != 200 {
+			t.Fatalf("%d %s", r.Status, r.Body)
+		}
+	}
+	setRetention("72h")
+	if count("service.safe_mode") != 1 {
+		t.Fatal("an entry of two days ago was dropped with a retention of three days")
+	}
+	setRetention("24h")
+	eventuallyTrue(t, "the entry of two days ago to go with a retention of a day", func() bool { return count("service.safe_mode") == 0 })
+	if count("revision.apply") == 0 {
+		t.Fatal("the entries of the last day were dropped too")
 	}
 }

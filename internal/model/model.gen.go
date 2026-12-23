@@ -7338,11 +7338,17 @@ type ResetResult struct {
 
 // RetentionSettings defines model for RetentionSettings.
 type RetentionSettings struct {
+	// Audit How long the audit log keeps an entry. It applies with the revision: an applied revision that shortens it
+	// drops the older entries at once; the log keeps at most 100,000 entries whatever it says.
 	Audit         *Duration `json:"audit,omitempty"`
 	CapturesQuota *ByteSize `json:"captures_quota,omitempty"`
-	Events        *Duration `json:"events,omitempty"`
-	Revisions     *int      `json:"revisions,omitempty"`
-	Runs          *Duration `json:"runs,omitempty"`
+
+	// Events Without effect: the gateway keeps no events apart from those of each run (plan D42). It is still accepted,
+	// so that no stored revision breaks.
+	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+	Events    *Duration `json:"events,omitempty"`
+	Revisions *int      `json:"revisions,omitempty"`
+	Runs      *Duration `json:"runs,omitempty"`
 }
 
 // Revision defines model for Revision.

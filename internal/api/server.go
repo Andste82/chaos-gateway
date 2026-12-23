@@ -222,6 +222,14 @@ func (s *Server) auditSystemEvents(events <-chan engine.Event) {
 func (s *Server) auditSystemEvent(ev engine.Event) {
 	system := audit.Actor{Type: "system", ID: "system"}
 	switch ev.Type {
+	case engine.EventApplied:
+		// the applied revision may have changed settings.retention.audit (I180-01)
+		rev, _ := ev.Data["revision"].(int64)
+		if _, cfg, err := s.cfg.Store.Get(rev); err == nil {
+			if err := s.cfg.Audit.SetRetention(AuditRetention(cfg)); err != nil {
+				s.log.Warn("cannot drop the audit entries past the new retention", "error", err)
+			}
+		}
 	case engine.EventSafeMode:
 		if active, _ := ev.Data["active"].(bool); active {
 			reason, _ := ev.Data["reason"].(string)
@@ -245,6 +253,17 @@ func (s *Server) auditSystemEvent(ev engine.Event) {
 		}
 		s.log.Warn("the setup's first revision was rolled back without confirmation: setup is open again", "setup_token", tok)
 	}
+}
+
+// AuditRetention is how long the audit log keeps an entry under cfg: its `settings.retention.audit`, else
+// audit.DefaultRetention (also for no configuration, before the first revision).
+func AuditRetention(cfg *model.Configuration) time.Duration {
+	if cfg != nil && cfg.Settings != nil && cfg.Settings.Retention != nil && cfg.Settings.Retention.Audit != nil {
+		if d, err := time.ParseDuration(*cfg.Settings.Retention.Audit); err == nil && d > 0 {
+			return d
+		}
+	}
+	return audit.DefaultRetention
 }
 
 // Handler returns the HTTP handler: the API under /api/v1 and, with Config.UI, the web app.

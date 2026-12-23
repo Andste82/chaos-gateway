@@ -308,7 +308,8 @@ forward answers on the entry interface's addresses (every IPv4 address of it), f
 goes through preview and apply like every other change. Things to know:
 
 - The access rules apply to forwarded connections, with the device as the responder: a rule "device →
-  uplink: drop" also stops connections forwarded to it. Faults do not apply to them yet; the preview says so.
+  uplink: drop" also stops connections forwarded to it. The device's faults apply to them the same way (impairment
+  and MTU faults, upload being what the device sends).
 - The gateway refuses the ports it needs itself: the UI/API port (8443 with the compose files above), the
   WireGuard listen ports (udp), 22/tcp on the management side or when uplink and management share one
   interface, and 179/tcp while BGP runs. With uplink and management on one interface, forwards enter on the

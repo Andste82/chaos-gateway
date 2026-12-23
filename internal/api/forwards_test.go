@@ -184,7 +184,10 @@ func merge(a, b map[string]any) map[string]any {
 	return out
 }
 
-func TestThePreviewListsTheForwardsAndSaysThatFaultsDoNotApply(t *testing.T) {
+// Faults apply to forwarded connections (M35b, D43): the preview says so for every forward (`faults_apply`
+// stays in the spec for compatibility), and the warning `faults_not_on_forwards` of M35a is not given any more,
+// also when a fault selects a forward's target.
+func TestThePreviewListsTheForwardsAndSaysThatFaultsApply(t *testing.T) {
 	g := dhcpGateway(t)
 	patch := merge(forwardsPatch(), map[string]any{"faults": map[string]any{"f2000000-0000-4000-8000-000000000001": map[string]any{
 		"name": "slow-esp", "source": map[string]any{"device": "esp32-42"}, "latency": "200ms"}}})
@@ -201,25 +204,19 @@ func TestThePreviewListsTheForwardsAndSaysThatFaultsDoNotApply(t *testing.T) {
 	}
 	r := fwds[0].(map[string]any)
 	if r["name"] != "range" || r["external_ports"] != "5000-5010" || r["target_ports"] != "6000-6010" || r["target"] != "10.10.0.20" ||
-		r["entry"] != "management" || r["protocol"] != "udp" || r["faults_apply"] != false || r["new"] != true {
+		r["entry"] != "management" || r["protocol"] != "udp" || r["faults_apply"] != true || r["new"] != true {
 		t.Errorf("range %v", r)
 	}
 	w := fwds[1].(map[string]any)
-	if w["name"] != "web" || w["target"] != "device esp32-42" || w["external_ports"] != "8080" || w["target_ports"] != "80" {
+	if w["name"] != "web" || w["target"] != "device esp32-42" || w["external_ports"] != "8080" || w["target_ports"] != "80" || w["faults_apply"] != true {
 		t.Errorf("web %v", w)
 	}
-	note := ""
-	for _, x := range body["warnings"].([]any) {
+	warnings, _ := body["warnings"].([]any)
+	for _, x := range warnings {
 		m := x.(map[string]any)
-		if m["code"] == "faults_not_on_forwards" {
-			if m["path"] != "/port_forwards/"+fwdWeb {
-				t.Errorf("note at %v", m["path"])
-			}
-			note = m["message"].(string)
+		if m["code"] == "faults_not_on_forwards" || strings.Contains(fmt.Sprint(m["message"]), "do not apply to forwarded connections") {
+			t.Errorf("the preview still warns that faults do not apply to forwards: %v", m)
 		}
-	}
-	if !strings.Contains(note, "faults do not apply to forwarded connections (M35b)") || !strings.Contains(note, "slow-esp") || !strings.Contains(note, "web") {
-		t.Errorf("note %q in %v", note, body["warnings"])
 	}
 	// the domain diff names the forwards
 	kinds := fmt.Sprint(body["domain"])
@@ -259,14 +256,36 @@ func TestExplainNamesTheForwardAndTheRuleThatDecidesAForwardedConnection(t *test
 	ex := explain()
 	fw, ok := ex["forward"].(map[string]any)
 	if !ok || fw["id"] != fwdWeb || fw["target_ip"] != "10.10.0.31" || fw["target_port"] != float64(80) || fw["entry"] != "uplink" ||
-		fw["note"] != "faults do not apply to forwarded connections (M35b)" || fw["device"].(map[string]any)["name"] != "esp32-42" {
+		fw["device"].(map[string]any)["name"] != "esp32-42" {
 		t.Fatalf("forward %v", ex["forward"])
+	}
+	// faults apply to forwarded connections since M35b: the note of M35a is gone
+	if note, _ := fw["note"].(string); strings.Contains(note, "do not apply") {
+		t.Errorf("the forward still notes %q", note)
 	}
 	if a := ex["access"].(map[string]any); a["verdict"] != "allow" || a["layer"] != "port_forward" || a["rule"] != nil {
 		t.Errorf("access %v", a)
 	}
 	if fs := ex["faults"].([]any); len(fs) != 0 {
-		t.Errorf("faults %v", fs)
+		t.Errorf("faults without a fault: %v", fs)
+	}
+	// a fault of the target applies to the forwarded connection, with the device as responder: the winner, the fault
+	// id and the marks of the device's two directions, as for the device's own connections
+	fault := map[string]any{"faults": map[string]any{"f2000000-0000-4000-8000-000000000001": map[string]any{
+		"name": "slow-esp", "source": map[string]any{"device": "esp32-42"}, "protocol": "tcp", "ports": []int{80}, "latency": "200ms"}}}
+	if r := g.apply(g.mustPatch(fault)); r.Status != 200 {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	ex = explain()
+	fs, _ := ex["faults"].([]any)
+	if len(fs) != 1 || fs[0].(map[string]any)["family"] != "impairment" || fs[0].(map[string]any)["winner"].(map[string]any)["name"] != "slow-esp" {
+		t.Fatalf("faults of the forwarded connection %v", ex["faults"])
+	}
+	k, _ := ex["kernel"].(map[string]any)
+	own := g.do("GET", "/explain?device=esp32-42&dst=198.51.100.7&protocol=tcp&port=80", nil, nil, nil).json(t)
+	ok2, _ := own["kernel"].(map[string]any)
+	if k == nil || k["fault_id"] == nil || ok2 == nil || k["fault_id"] != ok2["fault_id"] || k["mark_upload"] != ok2["mark_upload"] || k["mark_download"] != ok2["mark_download"] {
+		t.Errorf("kernel of the forwarded connection %v, of the device's own %v", ex["kernel"], own["kernel"])
 	}
 	// an existing rule "device → uplink: drop" decides it, with the device as responder
 	rule := map[string]any{"access_rules": map[string]any{ruleA: map[string]any{"name": "offline", "source": map[string]any{"device": "esp32-42"},

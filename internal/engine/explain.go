@@ -97,7 +97,8 @@ type ExplainForward struct {
 	Port     int                     `json:"target_port"`
 	Device   *ExplainNamed           `json:"device,omitempty"`
 	Status   model.PortForwardStatus `json:"status"`
-	Note     string                  `json:"note"`
+	// Note is no longer set (M35b, D43; the spec marks it deprecated).
+	Note string `json:"note,omitempty"`
 }
 
 // ExplainFamily is the resolution of one family.
@@ -267,10 +268,18 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 		out.Destination.Device = explainDestDevice(snap, world, dstIP)
 	}
 
-	// a forwarded connection: judged with the forward's target as responder, and no fault applies to it
+	// a forwarded connection: judged with the forward's target as responder, for the access rules and the
+	// faults alike (M35b, D43)
 	if fwd, ok := e.explainForwarded(snap, world, q, sub, dstIP, query.Protocol); ok {
 		out.Forward = fwd.forward
 		out.Access = fwd.access
+		out.Faults, out.Kernel = explainFaults(snap, fwd.faults, fwd.device)
+		if t := pmtuTableOf(snap, fwd.faults); t > 0 {
+			if out.Kernel == nil {
+				out.Kernel = &ExplainKernel{}
+			}
+			out.Kernel.PMTUTable = t
+		}
 		return out, nil
 	}
 
@@ -309,24 +318,7 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 	}
 
 	// faults: one entry per family that has candidates
-	for _, r := range results {
-		fam := ExplainFamily{Family: r.Family}
-		if r.Winner != nil {
-			ref := r.Winner.Ref("")
-			fam.Winner = &ref
-		}
-		for _, o := range r.Overridden {
-			fam.Overridden = append(fam.Overridden, o.Ref(o.Reason))
-		}
-		out.Faults = append(out.Faults, fam)
-	}
-	if w := domain.Winner(results, domain.FamilyImpairment); w != nil {
-		if f, ok := faultOf(snap, *w, sub.Device); ok {
-			out.Kernel = &ExplainKernel{FaultID: f.ID,
-				MarkUpload:   fmt.Sprintf("0x%08x", compiler.MarkOf(f.ID, compiler.Upload)),
-				MarkDownload: fmt.Sprintf("0x%08x", compiler.MarkOf(f.ID, compiler.Download))}
-		}
-	}
+	out.Faults, out.Kernel = explainFaults(snap, results, sub.Device)
 
 	// the tunnel faults of the tunnels the traffic crosses (plan §2.2.1, §2.4: the tunnel family stacks with the
 	// others): the tunnels of the source and of the destination, and the link a learned route leads into
@@ -370,16 +362,11 @@ func (e *Engine) Explain(ctx context.Context, q ExplainQuery) (*Explanation, err
 		}
 	}
 
-	if w := domain.Winner(results, domain.FamilyMTU); w != nil {
-		key := string(w.Layer) + ":" + w.ID + ":" + w.Family
-		for _, f := range snap.PMTU {
-			if f.Key == key && f.Index > 0 {
-				if out.Kernel == nil {
-					out.Kernel = &ExplainKernel{}
-				}
-				out.Kernel.PMTUTable = f.Index
-			}
+	if t := pmtuTableOf(snap, results); t > 0 {
+		if out.Kernel == nil {
+			out.Kernel = &ExplainKernel{}
 		}
+		out.Kernel.PMTUTable = t
 	}
 
 	// the service namespace: DNS queries to the gateway's own address, and to any other resolver of a network
@@ -508,6 +495,49 @@ func deref[T any](p *T) T {
 	return z
 }
 
+// explainFaults lists the resolved families (one entry per family that has candidates) and the kernel's
+// classification of the impairment winner: its fault id and the marks of its two directions, upload being what
+// the device sends (for a forwarded connection too, D43).
+func explainFaults(snap *Snapshot, results []domain.FamilyResult, device string) ([]ExplainFamily, *ExplainKernel) {
+	fams := []ExplainFamily{}
+	var kernel *ExplainKernel
+	for _, r := range results {
+		fam := ExplainFamily{Family: r.Family}
+		if r.Winner != nil {
+			ref := r.Winner.Ref("")
+			fam.Winner = &ref
+		}
+		for _, o := range r.Overridden {
+			fam.Overridden = append(fam.Overridden, o.Ref(o.Reason))
+		}
+		fams = append(fams, fam)
+	}
+	if w := domain.Winner(results, domain.FamilyImpairment); w != nil {
+		if f, ok := faultOf(snap, *w, device); ok {
+			kernel = &ExplainKernel{FaultID: f.ID,
+				MarkUpload:   fmt.Sprintf("0x%08x", compiler.MarkOf(f.ID, compiler.Upload)),
+				MarkDownload: fmt.Sprintf("0x%08x", compiler.MarkOf(f.ID, compiler.Download))}
+		}
+	}
+	return fams, kernel
+}
+
+// pmtuTableOf is the routing table of the PMTU fault that wins the mtu family, 0 when none does.
+func pmtuTableOf(snap *Snapshot, results []domain.FamilyResult) int {
+	w := domain.Winner(results, domain.FamilyMTU)
+	if w == nil {
+		return 0
+	}
+	key := string(w.Layer) + ":" + w.ID + ":" + w.Family
+	t := 0
+	for _, f := range snap.PMTU {
+		if f.Key == key && f.Index > 0 {
+			t = f.Index
+		}
+	}
+	return t
+}
+
 // faultOf finds the fault id the compiler gave a winning candidate: the id of the candidate itself,
 // or the one of its device when it has an id per device (a rate, a queue limit or keep order).
 func faultOf(snap *Snapshot, c domain.Candidate, device string) (compiler.Fault, bool) {
@@ -579,12 +609,15 @@ func (e *Engine) accessFacts(snap *Snapshot) domain.AccessFacts {
 type explainedForward struct {
 	forward *ExplainForward
 	access  ExplainAccess
+	// faults are the families that apply to the connection (impairment and mtu, domain.ForwardedFaults),
+	// device the device that is its responder; both empty for an inactive forward.
+	faults []domain.FamilyResult
+	device string
 }
 
 // explainForwarded explains a forwarded connection (M35a): from a source that is no device to the current
-// address of an entry side, on an external port of an enabled forward. The access rules judge it with the
-// forward's target as responder (plan §2.4); faults do not apply to it (M35b). ok is false for any other
-// traffic.
+// address of an entry side, on an external port of an enabled forward. The access rules and the faults judge
+// it with the forward's target as responder (plan §2.4, M35b, D43). ok is false for any other traffic.
 func (e *Engine) explainForwarded(snap *Snapshot, world *domain.World, q ExplainQuery, sub domain.Subject, dst netip.Addr, proto string) (explainedForward, bool) {
 	if q.Device != "" || sub.Device != "" || !sub.IP.IsValid() || !dst.IsValid() || q.Port == 0 || (proto != "tcp" && proto != "udp") {
 		return explainedForward{}, false
@@ -604,7 +637,7 @@ func (e *Engine) explainForwarded(snap *Snapshot, world *domain.World, q Explain
 		return explainedForward{}, false
 	}
 	st := world.Index.ForwardStatus(f, facts)
-	out := &ExplainForward{ID: f.ID, Name: f.Name, Entry: f.Entry, Port: f.TargetPortOf(q.Port), Note: domain.FaultsNotOnForwards,
+	out := &ExplainForward{ID: f.ID, Name: f.Name, Entry: f.Entry, Port: f.TargetPortOf(q.Port),
 		Status: model.PortForwardStatus{State: model.PortForwardStatusStateActive}}
 	if st.Target.IsValid() {
 		out.TargetIP = st.Target.String()
@@ -622,12 +655,15 @@ func (e *Engine) explainForwarded(snap *Snapshot, world *domain.World, q Explain
 		reason := model.PortForwardStatusReason(st.Reason)
 		msg := st.Message
 		out.Status = model.PortForwardStatus{State: model.PortForwardStatusStateInactive, Reason: &reason, Message: &msg, TargetAddress: out.Status.TargetAddress}
-		return explainedForward{out, ExplainAccess{Verdict: "drop", Layer: domain.AccessGatewayProtection,
+		return explainedForward{forward: out, access: ExplainAccess{Verdict: "drop", Layer: domain.AccessGatewayProtection,
 			Reason: "the port forward is " + msg + "; nothing is forwarded, and the gateway does not answer the port itself"}}, true
 	}
-	a := world.ForwardedDecision(domain.ForwardedQuery{Forward: f, Target: st.Target, Network: st.Network, Device: owner,
-		Peer: sub.IP, Protocol: proto, Port: q.Port}, e.accessFacts(snap))
-	return explainedForward{out, ExplainAccess{Verdict: a.Verdict, Layer: a.Layer, Rule: a.Rule, Reason: a.Reason}}, true
+	fq := domain.ForwardedQuery{Forward: f, Target: st.Target, Network: st.Network, Device: owner, Peer: sub.IP, Protocol: proto, Port: q.Port}
+	af := e.accessFacts(snap)
+	a := world.ForwardedDecision(fq, af)
+	faults := world.ForwardedFaults(fq, af)
+	return explainedForward{forward: out, access: ExplainAccess{Verdict: a.Verdict, Layer: a.Layer, Rule: a.Rule, Reason: a.Reason},
+		faults: faults, device: owner}, true
 }
 
 // redirectsNTP reports whether the network of the source sends NTP to the server for the address: the address is the

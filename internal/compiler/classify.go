@@ -21,6 +21,10 @@ import (
 // overwrites the id. M7 had that latent defect: its levels never held two entries for the same
 // traffic until real faults filled them. A goto leaves the base chain for good: the chain it names
 // runs, and when it ends the base chain's evaluation ends with it, accept.
+//
+// A connection that reaches a device through a port forward is not classified here (its original tuple lies
+// outside the test networks) but after the DNAT, with the device as responder, into the same maps and mark
+// chains (forwardfaults.go, M35b).
 
 // Mark bit layout (plan §3.3): bits 4-15 hold the fault id (12 bits, up to 4095), bit 16 the
 // direction (0 = original/upload, 1 = reply/download, from `ct direction`). Bits 17-19 (PMTU),
@@ -166,6 +170,8 @@ func (t *Target) compileClassify() {
 		newRule(vmap(ctOriginalIP("saddr"), t.ClassifyMaps["dev"])),
 	)
 	t.Nft.Chains = append(t.Nft.Chains, c)
+	// forwarded connections, with the target as responder (forwardfaults.go)
+	t.compileResponderClassify(netsSet.Name)
 }
 
 // markChain is the per-id chain a classification map element goes to: it writes the id into bits
@@ -178,32 +184,57 @@ func (t *Target) compileClassify() {
 // interface turns into a copy of the packet (DupFilter). The duplication is not netem's: the kernel
 // refuses a duplicating netem on an interface that has any other netem (docs/open-items.md
 // P2-M8b-01, P2-M10-01).
-func markChain(id int, counterUp, counterDown string, dupUp, dupDown float64) Chain {
+//
+// byMark makes the chain read the direction from the direction bit of the packet mark instead of `ct
+// direction` (directionMatch): with a port forward the classification of forwarded connections
+// (forwardfaults.go) goes to the same chains with the direction of the device, which is the other one
+// of conntrack's. Without a forward the chain reads `ct direction`, as it always did.
+func markChain(id int, counterUp, counterDown string, dupUp, dupDown float64, byMark bool) Chain {
 	rules := []Rule{newRule(markSet(bitOr(bitAnd(meta("mark"), int64(MarkKeepOnIDWrite)), lshift(id, MarkIDShift))))}
 	for _, d := range []struct {
-		dir string
+		dir Direction
 		p   float64
-	}{{"original", dupUp}, {"reply", dupDown}} {
+	}{{Upload, dupUp}, {Download, dupDown}} {
 		n := dupThreshold(d.p)
 		switch {
 		case n >= DupResolution:
 			// always: the comparison would be against the modulus, which nft refuses (the value of
 			// `numgen random mod N` is below N)
-			rules = append(rules, newRule(match(ctKey("direction"), "==", d.dir),
+			rules = append(rules, newRule(directionMatch(d.dir, byMark),
 				markSet(bitOr(meta("mark"), int64(MarkDupBit)))))
 		case n > 0:
-			rules = append(rules, newRule(match(ctKey("direction"), "==", d.dir),
+			rules = append(rules, newRule(directionMatch(d.dir, byMark),
 				match(numgenRandom(DupResolution), "<", n),
 				markSet(bitOr(meta("mark"), int64(MarkDupBit)))))
 		}
 	}
 	if counterUp != "" {
 		rules = append(rules,
-			newRule(match(ctKey("direction"), "==", "original"), counter(counterUp)),
-			newRule(match(ctKey("direction"), "==", "reply"), counter(counterDown)))
+			newRule(directionMatch(Upload, byMark), counter(counterUp)),
+			newRule(directionMatch(Download, byMark), counter(counterDown)))
 	}
 	rules = append(rules, newRule(verdict("return")))
 	return Chain{Name: MarkChainName(id), Rules: rules}
+}
+
+// directionMatch matches the packets of a direction in a chain the classification goes to. Without
+// byMark it is `ct direction` (upload is the original direction: what the initiator sends); with it,
+// the direction bit of the packet mark, which the classification wrote just before: the classify chain
+// from `ct direction`, the classification of forwarded connections the other way round, from the
+// device's view (forwardfaults.go).
+func directionMatch(d Direction, byMark bool) any {
+	if !byMark {
+		dir := "original"
+		if d == Download {
+			dir = "reply"
+		}
+		return match(ctKey("direction"), "==", dir)
+	}
+	bit := int64(0)
+	if d == Download {
+		bit = int64(markDirMaskBits)
+	}
+	return eq(bitAnd(meta("mark"), int64(markDirMaskBits)), bit)
 }
 
 // classifyNets lists the prefixes classification touches: test networks, WireGuard networks and

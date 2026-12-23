@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,10 +30,6 @@ const (
 	ForwardManagementIsUplink  = string(model.PortForwardStatusReasonManagementIsUplink)
 	ForwardEntryWithoutAddress = string(model.PortForwardStatusReasonEntryWithoutAddress)
 )
-
-// FaultsNotOnForwards is the note of the preview and of explain: faults do not apply to forwarded
-// connections before M35b.
-const FaultsNotOnForwards = "faults do not apply to forwarded connections (M35b)"
 
 // Forward is a port forward of a configuration with its defaults filled in: the target range is as long
 // as the external one and starts at the target port (the external port by default).
@@ -218,6 +215,45 @@ type ForwardedQuery struct {
 	Port     int
 }
 
+// ResponderQuery is the query of a forwarded connection with the forward's target as responder (plan
+// §2.4, D34, D43): the target's subject stands where the initiator stands (a device target, or for an
+// address target the device that owns the address now, else the address and its network), the peer is
+// the destination, the target port the port. The management network of the facts (its sources and, in the
+// three-port topology, the management interface's subnet) is not the uplink: a peer there is not matched
+// by the destination `uplink`, as in the compiled responder form (PeerNonUplink).
+func (q ForwardedQuery) ResponderQuery(f AccessFacts) Query {
+	sub := Subject{Device: q.Forward.Device, Network: q.Network, IP: q.Target}
+	if sub.Device == "" {
+		// an address target that a device owns is that device, as for any connection of the device
+		sub.Device = q.Device
+	}
+	notUplink := append([]netip.Prefix(nil), f.Management...)
+	if !f.TwoPort && f.ManagementSubnet.IsValid() {
+		notUplink = append(notUplink, f.ManagementSubnet)
+	}
+	return Query{Source: sub, DestIP: q.Peer, Protocol: q.Protocol, Port: q.Forward.TargetPortOf(q.Port), NotUplink: notUplink}
+}
+
+// ForwardedFamilies are the fault families that apply to a forwarded connection (M35b, D43): what impairs
+// the connection's packets and the MTU family. DNS faults, TLS cases, time faults and DHCP states concern
+// what the device asks for itself (on a forwarded connection it is the server), and tunnel faults do not
+// apply (a forward's target lies in a local test network).
+var ForwardedFamilies = []string{FamilyImpairment, FamilyMTU}
+
+// ForwardedFaults resolves the faults of a forwarded connection (M35b, D43), the counterpart of
+// ForwardedDecision: the faults of every scope match it with the target as responder (ResponderQuery),
+// with the usual specificity and winner rules, in the families of ForwardedFamilies only. The compiled
+// classification of forwarded connections (compiler/forwardfaults.go) gives the same winners.
+func (w *World) ForwardedFaults(q ForwardedQuery, f AccessFacts) []FamilyResult {
+	var out []FamilyResult
+	for _, r := range w.Resolve(q.ResponderQuery(f)) {
+		if slices.Contains(ForwardedFamilies, r.Family) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // ForwardedDecision decides what the gateway does with the first packet of a forwarded connection
 // (plan §2.4, D34): the access rules match it with the forward's target as responder (a rule's source
 // against the target, its destination against the peer, its ports against the target port), the first
@@ -225,13 +261,7 @@ type ForwardedQuery struct {
 // by the forward itself, in front of the access matrix. The management prefixes of the facts are not
 // the uplink: a peer there is not matched by the destination `uplink`.
 func (w *World) ForwardedDecision(q ForwardedQuery, f AccessFacts) AccessExplanation {
-	sub := Subject{Device: q.Forward.Device, Network: q.Network, IP: q.Target}
-	if sub.Device == "" {
-		// an address target that a device owns is that device for the rules, as for any connection
-		// of the device
-		sub.Device = q.Device
-	}
-	r := w.ResolveAccess(Query{Source: sub, DestIP: q.Peer, Protocol: q.Protocol, Port: q.Forward.TargetPortOf(q.Port), NotUplink: f.Management})
+	r := w.ResolveAccess(q.ResponderQuery(f))
 	if r.Matched {
 		layer := AccessConfigRule
 		if r.Layer == LayerOverlay {
@@ -262,40 +292,4 @@ func MatchForward(fs []Forward, entry, protocol string, port int) (Forward, bool
 		}
 	}
 	return Forward{}, false
-}
-
-// ForwardFaultNote is a fault that selects the target of an enabled forward: it does not impair the
-// connections through the forward (M35b), which the preview says.
-type ForwardFaultNote struct {
-	Forward Forward
-	Fault   Candidate
-}
-
-// ForwardFaultNotes finds, for each enabled forward with a target, the faults of the impairment and the
-// mtu family that win for the target's traffic in general (a fault that names a destination is not
-// asked: the peers of a forward are not known in advance). An address target that a device owns now
-// counts as that device.
-func (w *World) ForwardFaultNotes(fs []Forward, facts ForwardFacts) []ForwardFaultNote {
-	var out []ForwardFaultNote
-	for _, f := range fs {
-		if !f.Enabled {
-			continue
-		}
-		st := w.Index.ForwardStatus(f, facts)
-		sub := Subject{Device: f.Device, Network: st.Network, IP: st.Target}
-		if sub.Device == "" && st.Target.IsValid() {
-			sub.Device, _ = facts.Identity.OwnerOf(st.Target)
-			sub.Device = lower(sub.Device)
-		}
-		if sub.Device == "" && !sub.IP.IsValid() {
-			continue
-		}
-		results := w.Resolve(Query{Source: sub})
-		for _, fam := range []string{FamilyImpairment, FamilyMTU} {
-			if c := Winner(results, fam); c != nil {
-				out = append(out, ForwardFaultNote{Forward: f, Fault: *c})
-			}
-		}
-	}
-	return out
 }

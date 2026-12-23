@@ -7,7 +7,8 @@
 // concurrent-change dialog; a refused candidate (422, or 409 name_taken, which the gateway sends with the
 // same list of problems when one of them is a duplicate name) lists the problems and marks the objects; a
 // failed apply shows the failing step and the revision the gateway restored. The port forwards after
-// the change are listed with the note that faults do not apply to forwarded connections (M35a, M35b).
+// the change are listed with the note that the faults and the access rules of the target apply to the
+// forwarded connections, with the device as responder (M35a, M35b).
 // A successful apply hands the WireGuard clients it adds to the added-clients store, so their
 // configuration opens in the hub's client list (#167); a refused or failed one hands over nothing.
 import { useQueryClient } from '@tanstack/vue-query';
@@ -336,8 +337,8 @@ function value(v: unknown): string {
             </li>
           </ul>
           <p class="m-0 text-[13px] text-text-2" data-testid="preview-forwards-note">
-            Faults do not apply to forwarded connections: a fault of the target device, of its network or of everything leaves them
-            unimpaired. The access rules do apply, with the device as responder.
+            The faults and the access rules of the target apply to the forwarded connections, with the device as responder: upload is
+            what the device sends.
           </p>
         </div>
 

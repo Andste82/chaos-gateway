@@ -102,9 +102,9 @@ const FORWARD_EXPLANATION: Explanation = {
     target_port: 80,
     device: { id: ESP, name: 'ESP32-42' },
     status: { state: 'active', target_address: '10.10.0.42' },
-    note: 'faults do not apply to forwarded connections (M35b)',
   },
-  faults: [],
+  // faults apply to forwarded connections (M35b): the device's fault, resolved with the device as responder
+  faults: [{ family: 'impairment', winner: { family: 'impairment', id: 'f0000000-0000-4000-8000-00000000fa01', layer: 'overlay', level: 4, summary: 'loss 20%' } }],
 };
 
 const plain: Explanation = { generation: 42, source: { ip: '10.10.0.42' }, access: { verdict: 'allow', layer: 'access_matrix' }, faults: [] };
@@ -528,6 +528,9 @@ test('the explain card explains an address behind the uplink to the uplink addre
   const result = page.getByTestId('explain-result');
   await expect(result.getByTestId('explain-forward')).toContainText('port forward esp-web from the uplink to ESP32-42:80');
   await expect(result).toContainText('by the port forward (no rule decided)');
+  // the faults of the target are those of the forwarded connection too (M35b)
+  await expect(result.getByTestId('explain-forward')).not.toContainText('do not apply');
+  await expect(result.getByTestId('explain-family')).toContainText('Impairment: an overlay (loss 20%) wins (overlay, level 4)');
   const asked = gw.requestsTo('GET', '/explain');
   expect(asked).toHaveLength(1);
   expect(asked[0]!.query).toEqual({ src: '198.51.100.7', dst: '192.168.1.57', protocol: 'tcp', port: '8080' });

@@ -198,7 +198,13 @@ func hostLookupResponder(set string) any {
 }
 
 // hostTraffic are the matches of the protocol and the ports of a hostname selector's traffic part.
-func hostTraffic(m model.TrafficMatch) []any {
+func hostTraffic(m model.TrafficMatch) []any { return hostTrafficOf(m, ctOriginal("proto-dst")) }
+
+// hostTrafficResponder is hostTraffic for a forwarded connection with the target as responder: the
+// ports are the reply's source port (the target port).
+func hostTrafficResponder(m model.TrafficMatch) []any { return hostTrafficOf(m, ctReply("proto-src")) }
+
+func hostTrafficOf(m model.TrafficMatch, port any) []any {
 	var e []any
 	proto := ""
 	if m.Protocol != nil && *m.Protocol != "any" {
@@ -215,7 +221,7 @@ func hostTraffic(m model.TrafficMatch) []any {
 			ranges = *m.PortRanges
 		}
 		if merged := mergePorts(ports, ranges); len(merged) > 0 {
-			e = append(e, eq(ctOriginal("proto-dst"), portValue(merged)))
+			e = append(e, eq(port, portValue(merged)))
 		}
 	}
 	return e
@@ -225,8 +231,10 @@ func hostTraffic(m model.TrafficMatch) []any {
 type hostRule struct {
 	// key is the key of the fault id the rule goes to, "" for a winner that impairs nothing (mark_0).
 	key string
-	// expr are the matches of the rule; the goto follows.
-	expr []any
+	// expr are the matches of the rule; the goto follows. rexpr are the same matches in the responder
+	// form, for forwarded connections (forwardfaults.go): the target as the requesting device, the
+	// peer as the address in the answer.
+	expr, rexpr []any
 }
 
 // hostFaultRules turns the hostname candidates of the sources' tables into the rules that stand in
@@ -304,7 +312,10 @@ func (t *Target) hostFaultRules(tables []domain.Table, sources []domain.Source, 
 			expr := []any{eq(ctOriginalIP("saddr"), from)}
 			expr = append(expr, hostTraffic(c.Match)...)
 			expr = append(expr, hostLookup(set.Name))
-			out = append(out, hostRule{key: k, expr: expr})
+			rexpr := []any{eq(ctReplyIP("saddr"), from)}
+			rexpr = append(rexpr, hostTrafficResponder(c.Match)...)
+			rexpr = append(rexpr, hostLookupResponder(set.Name))
+			out = append(out, hostRule{key: k, expr: expr, rexpr: rexpr})
 		}
 	}
 	return out, true

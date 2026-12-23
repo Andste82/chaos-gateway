@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Andste82/chaos-gateway/internal/domain"
 	"github.com/Andste82/chaos-gateway/internal/executor"
 )
 
@@ -244,8 +245,16 @@ func (tc *TCTarget) ClassesPerDevice() int {
 // TCCandidates lists the interfaces the tc tree is (or, with no active fault, would be) installed on:
 // the apply reads them, to put the tree there or to take a tree that is no longer wanted away. The IFB
 // device of the tunnel faults is always among them: its tree is its own (tunnel.go).
+//
+// In the three-port topology the management interface is among them whether or not a management-side
+// forward is compiled (tcDevs): the apply takes the tree away that a forward deleted or disabled left there.
 func (t *Target) TCCandidates() []string {
-	return append(t.tcDevs(), IFBDev)
+	devs := t.tcDevs()
+	if t.managementReplies() && !t.forwardsFrom(domain.EntryManagement) {
+		devs = append(devs, t.Management.Name)
+		sort.Strings(devs)
+	}
+	return append(devs, IFBDev)
 }
 
 // TCTrees returns the trees the target wants: the one the interfaces carry and the one of the IFB
@@ -292,6 +301,12 @@ func (t *Target) tcDevs() []string {
 	add(t.Uplink.Name)
 	if t.Service != nil {
 		add(t.Service.HostIf)
+	}
+	// the replies of a management-side forward to a device with a fault leave through the management
+	// interface (forwardfaults.go, D43): it carries the tree while such a forward is compiled, and the
+	// default class lets everything else (the control plane) through unshaped, as on the uplink
+	if t.managementReplies() && t.forwardsFrom(domain.EntryManagement) {
+		add(t.Management.Name)
 	}
 	sort.Strings(out)
 	return out

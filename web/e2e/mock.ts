@@ -1647,8 +1647,8 @@ export class MockGateway {
   }
 
   /**
-   * The enabled forwards after the candidate, and a warning for each fault that selects a forward's target
-   * device (a configured fault or a fault overlay of the device), as the gateway's preview has them.
+   * The enabled forwards after the candidate, as the gateway's preview has them: faults apply to forwarded connections
+   * (M35b), so every forward says so and no warning is given for a fault of a forward's target.
    */
   previewForwards(patch: unknown): { port_forwards: PreviewPortForward[]; warnings: { code: string; message: string; path: string }[] } {
     const cfg = applyMergePatch(this.config, patch);
@@ -1668,24 +1668,9 @@ export class MockGateway {
         external_ports: range(f.external_port, f.external_port_end),
         target: this.forwardTarget(f),
         target_ports: range(tp, tEnd),
-        faults_apply: false,
+        faults_apply: true,
         ...(!before || JSON.stringify(before) !== JSON.stringify(f) ? { new: true } : {}),
       });
-      const dev = f.target.device;
-      if (!dev) continue;
-      const faults = [
-        ...Object.entries(cfg.faults ?? {})
-          .filter(([, x]) => x.source?.device === dev && x.enabled !== false)
-          .map(([fid, x]) => x.name ?? fid),
-        ...this.overlays.filter((o) => o.kind === 'fault' && o.target?.device === dev).map((o) => o.id),
-      ];
-      for (const fault of faults) {
-        warnings.push({
-          code: 'faults_not_on_forwards',
-          path: `/port_forwards/${id}`,
-          message: `faults do not apply to forwarded connections (M35b): the impairment fault ${fault} of ${this.forwardTarget(f)} does not impair the connections through the forward ${f.name ?? id}`,
-        });
-      }
     }
     port_forwards.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '') || a.id.localeCompare(b.id));
     return { port_forwards, warnings };

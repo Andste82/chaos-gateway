@@ -11,6 +11,28 @@ f1000000-0000-4000-8000-000000000001  web  tcp/8080-8080 on wan0 (uplink) -> 10.
   wan0 . udp . 8001 : 10.20.0.50 . 9001
   wan0 . udp . 8002 : 10.20.0.50 . 9002
   wan0 . udp . 8003 : 10.20.0.50 . 9003
+# prerouting hook
+  -150 filter classify
+  -140 filter fwd_reply
+  -100 nat prerouting
+  -90 filter fwd_classify
+# chain fwd_classify
+  ct status dnat ct original ip saddr != @classify_nets_8743d6 ct reply ip saddr @classify_nets_8743d6 goto fwd_classify_lookup
+# tc mgmt0
+  qdisc add dev mgmt0 root handle 1: htb default 1
+  class replace dev mgmt0 parent 1: classid 1:1 htb rate 10gbit quantum 60000
+  class replace dev mgmt0 parent 1: classid 1:12 htb rate 10gbit quantum 60000
+  qdisc replace dev mgmt0 parent 1:12 handle 12: netem limit 8334 delay 100ms 0ms 0% loss random 0% 0% reorder 0% 0% duplicate 0% 0% corrupt 0% 0% rate 0bit
+  filter replace dev mgmt0 parent 1: handle 0x00010/0x1fff0 protocol ip prio 1 fw flowid 1:12
+  class replace dev mgmt0 parent 1: classid 1:13 htb rate 10gbit quantum 60000
+  qdisc replace dev mgmt0 parent 1:13 handle 13: netem limit 4167 delay 50ms 0ms 0% loss random 0% 0% reorder 0% 0% duplicate 0% 0% corrupt 0% 0% rate 0bit
+  filter replace dev mgmt0 parent 1: handle 0x10010/0x1fff0 protocol ip prio 1 fw flowid 1:13
+  class replace dev mgmt0 parent 1: classid 1:14 htb rate 10gbit quantum 60000
+  qdisc replace dev mgmt0 parent 1:14 handle 14: netem limit 2500 delay 30ms 0ms 0% loss random 0% 0% reorder 0% 0% duplicate 0% 0% corrupt 0% 0% rate 0bit
+  filter replace dev mgmt0 parent 1: handle 0x00020/0x1fff0 protocol ip prio 1 fw flowid 1:14
+  class replace dev mgmt0 parent 1: classid 1:15 htb rate 10gbit quantum 60000
+  qdisc replace dev mgmt0 parent 1:15 handle 15: netem limit 2500 delay 30ms 0ms 0% loss random 0% 0% reorder 0% 0% duplicate 0% 0% corrupt 0% 0% rate 0bit
+  filter replace dev mgmt0 parent 1: handle 0x10020/0x1fff0 protocol ip prio 1 fw flowid 1:15
 # chain prerouting
   meta iifname br-iot ip daddr 10.10.0.1 udp dport 53 dnat ip to 169.254.100.2:53
   meta iifname br-iot ip daddr 10.10.0.1 tcp dport 53 dnat ip to 169.254.100.2:53
@@ -41,6 +63,8 @@ f1000000-0000-4000-8000-000000000001  web  tcp/8080-8080 on wan0 (uplink) -> 10.
 # fwmark rules
   900 fwmark 0x100000/0x100000 lookup 102
   925 fwmark 0x400000/0x400000 lookup 101
+  950 fwmark 0x20000/0xe0000 lookup 103
+  920 fwmark 0x420000/0x4e0000 lookup 103
 # rules
 0  overlay:00000000-0000-4000-8000-000000000001    drop  scope "group sensors"  dest ""  proto udp  counter rule_8e9ca98e27
 1  config:a1000000-0000-4000-8000-000000000001  web-down  reset  cut  scope "device esp32-42"  dest "uplink"  proto tcp  counter rule_add048cda1

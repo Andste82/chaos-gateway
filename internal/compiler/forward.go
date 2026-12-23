@@ -62,10 +62,11 @@ import (
 // bit, must not take the uplink after the last management forward went (P31-AUDIT-13, decided 2026-10-18).
 // Only the counting rule of a management forward sets the bit, so without one the chain marks nothing new.
 //
-// Faults do not apply to forwarded connections (M35b): the classification chain runs before the DNAT on
-// the conntrack original tuple, whose ends (the peer and the entry address) lie in no test network, so it
-// never marks them. Hairpin access (a device using the entry address) is not supported: the DNAT rule
-// matches the entry interfaces only.
+// Faults apply to forwarded connections (M35b, D43), with the target as responder and the direction of
+// the device: the classification chain runs before the DNAT on the conntrack original tuple, whose ends
+// (the peer and the entry address) lie in no test network, so it never marks them; a chain of its own
+// after the DNAT does (forwardfaults.go). Hairpin access (a device using the entry address) is not
+// supported: the DNAT rule matches the entry interfaces only.
 
 // ForwardMapBase is the base of the name of the DNAT map.
 const ForwardMapBase = "fwd_dnat"

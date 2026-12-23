@@ -173,7 +173,44 @@ var upgradeDifferences = map[string][]expectedDifference{
 		{`/^nftables: \+   set dns_[0-9a-f]+_[0-9a-f]+ \{$/`, 1, "that set in the nft table", "P7-CI-01", `v1.1.0: hostname\s+destination`},
 		{"nftables: +     type ipv4_addr . ipv4_addr", 1, "the type of that set (client and resolved address)", "P7-CI-01", `v1.1.0: hostname\s+destination`},
 		{"nftables: +     flags timeout", 1, "the flags of that set (its elements expire with the DNS answers)", "P7-CI-01", `v1.1.0: hostname\s+destination`},
-		{"nftables: +   }", 1, "the end of that set", "P7-CI-01", `v1.1.0: hostname\s+destination`},
+		// three ends of blocks: of that set, and of the chains fwd_classify and fwd_classify_lookup of M35b (below), which
+		// a line of the diff cannot tell apart
+		{"nftables: +   }", 3, "the end of that set, and of the two responder chains of M35b", "P7-CI-01", `v1.1.0: hostname\s+destination`},
+		// faults on forwarded connections (M35b, D43): the lab has an enabled forward, so the responder chains
+		// classify its connections after the DNAT, and the mark chains of the faults count the direction of the
+		// device from the mark's direction bit instead of the conntrack direction
+		{`/^nftables: \+     \(meta mark & 65536\) 0 counter name "fault_[0-9a-f]+_up"$/`, 2, "a fault counts the device's upload by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: \+     \(meta mark & 65536\) 65536 counter name "fault_[0-9a-f]+_down"$/`, 2, "a fault counts the device's download by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: -     ct direction original counter name "fault_[0-9a-f]+_up"$/`, 2, "the upload counter by the conntrack direction is replaced", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: -     ct direction reply counter name "fault_[0-9a-f]+_down"$/`, 2, "the download counter by the conntrack direction is replaced", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +     ct direction original meta mark set (meta mark | 65536)", 1, "the responder sets the direction bit of download on the peer's packets (the conntrack original direction)", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +     ct direction reply meta mark set (meta mark & 4294901759)", 1, "and clears it on the device's answers (upload)", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: \+     ct reply ip saddr( \. ct original ip saddr)?( \. meta l4proto \. ct reply proto-src)? vmap @cls_dev(destport|dest|port)?_[0-9a-f]+$/`, 4,
+			"the four lookups of a forwarded connection, keyed on the target, the peer and the target port", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: \+     ct status dnat ct original ip saddr != @classify_nets_[0-9a-f]+ ct reply ip saddr @classify_nets_[0-9a-f]+ goto fwd_classify_lookup$/`, 1,
+			"only a connection a port forward translated is classified as responder", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +     type filter hook prerouting priority -90; policy accept;", 1, "the responder chain runs after the DNAT, before routing", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +   chain fwd_classify {", 1, "the responder chain", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +   chain fwd_classify_lookup {", 1, "its lookups", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+	},
+	"v1.1.0": {
+		// faults on forwarded connections (M35b, D43): the lab has an enabled forward, so the responder chains
+		// classify its connections after the DNAT, and the mark chains of the faults count the direction of the
+		// device from the mark's direction bit instead of the conntrack direction
+		{`/^nftables: \+     \(meta mark & 65536\) 0 counter name "fault_[0-9a-f]+_up"$/`, 2, "a fault counts the device's upload by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: \+     \(meta mark & 65536\) 65536 counter name "fault_[0-9a-f]+_down"$/`, 2, "a fault counts the device's download by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: -     ct direction original counter name "fault_[0-9a-f]+_up"$/`, 2, "the upload counter by the conntrack direction is replaced", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: -     ct direction reply counter name "fault_[0-9a-f]+_down"$/`, 2, "the download counter by the conntrack direction is replaced", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +     ct direction original meta mark set (meta mark | 65536)", 1, "the responder sets the direction bit of download on the peer's packets (the conntrack original direction)", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +     ct direction reply meta mark set (meta mark & 4294901759)", 1, "and clears it on the device's answers (upload)", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: \+     ct reply ip saddr( \. ct original ip saddr)?( \. meta l4proto \. ct reply proto-src)? vmap @cls_dev(destport|dest|port)?_[0-9a-f]+$/`, 4,
+			"the four lookups of a forwarded connection, keyed on the target, the peer and the target port", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^nftables: \+     ct status dnat ct original ip saddr != @classify_nets_[0-9a-f]+ ct reply ip saddr @classify_nets_[0-9a-f]+ goto fwd_classify_lookup$/`, 1,
+			"only a connection a port forward translated is classified as responder", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +     type filter hook prerouting priority -90; policy accept;", 1, "the responder chain runs after the DNAT, before routing", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +   chain fwd_classify {", 1, "the responder chain", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +   chain fwd_classify_lookup {", 1, "its lookups", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"nftables: +   }", 2, "the ends of the two chains", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
 	},
 }
 
@@ -198,7 +235,7 @@ var overlayDifferences = map[string][]expectedDifference{
 		{`/^overlays: only the release: nftables: \+   set dns_[0-9a-f]+_[0-9a-f]+ \{$/`, 1, "the set of the MTU fault's hostname exists before its device has an address", "P7-CI-01", `v1.1.0: hostname\s+destination`},
 		{"overlays: only the release: nftables: +     type ipv4_addr . ipv4_addr", 1, "the type of that set", "P7-CI-01", `v1.1.0: hostname\s+destination`},
 		{"overlays: only the release: nftables: +     flags timeout", 1, "the flags of that set", "P7-CI-01", `v1.1.0: hostname\s+destination`},
-		{"overlays: only the release: nftables: +   }", 1, "the end of that set", "P7-CI-01", `v1.1.0: hostname\s+destination`},
+		// the end of that set is no difference any more: the chain fwd_classify_pmtu of M35b (below) adds a "}" in this build
 		{`/^overlays: only the release: target: \.target\.dns_sets: <absent> → \[\{"id":"dns_[0-9a-f]+","name":"dns_[0-9a-f]+_[0-9a-f]+","pattern":"broker\.example\.com","sources":\["10\.10\.0\.42/32"\]\}\]$/`, 1,
 			"that set in the target, which v1.0.0 made with the lease", "P7-CI-01", `v1.1.0: hostname\s+destination`},
 		{`overlays: only this build: target: .target.dns_sets[0].sources: <absent> → ["10.10.0.42/32"]`, 1,
@@ -209,6 +246,35 @@ var overlayDifferences = map[string][]expectedDifference{
 			"the reservation of bench-pc's DHCP action, as v1.0.0 made it", "M34", `v1.1.0: DHCP\s+option\s+42`},
 		{`overlays: only this build: target: .kea.Dhcp4.subnet4.10.20.0.0/24.reservations[0]: <absent> → {"hw-address":"3c:52:82:00:00:07","option-data":[{"data":"10.20.0.1","name":"routers"},{"data":"10.20.0.1","name":"domain-name-servers"},{"data":"10.20.0.1","name":"ntp-servers"},{"always-send":true,"code":66,"data":"tftp.bench.test"}]}`, 1,
 			"the same reservation with option 42, as Bench hands it out", "M34", `v1.1.0: DHCP\s+option\s+42`},
+		// faults on forwarded connections (M35b, D43): with the lab's forward the mark and PMTU chains of the overlays'
+		// faults count the device's direction by the mark's direction bit, and the PMTU faults have their lookups and the
+		// hostname rule in the responder form
+		{`/^overlays: only the release: nftables: \+     ct direction original counter name "(fault|pmtu)_[0-9a-f]+_up"$/`, 2, "the upload counter by the conntrack direction", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only the release: nftables: \+     ct direction reply counter name "(fault|pmtu)_[0-9a-f]+_down"$/`, 2, "the download counter by the conntrack direction", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     \(meta mark & 65536\) 0 counter name "(fault|pmtu)_[0-9a-f]+_up"$/`, 2, "the device's upload counted by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     \(meta mark & 65536\) 65536 counter name "(fault|pmtu)_[0-9a-f]+_down"$/`, 2, "the device's download counted by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     ct reply ip saddr( \. ct original ip saddr)?( \. meta l4proto \. ct reply proto-src)? vmap @pmtu_dev(destport|dest|port)?_[0-9a-f]+$/`, 4,
+			"the four PMTU lookups of a forwarded connection", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     ct reply ip saddr @hsrc_[0-9a-f]+_[0-9a-f]+ ct reply ip saddr \. ct original ip saddr @dns_[0-9a-f]+_[0-9a-f]+ goto pmtu_[0-9a-f]+$/`, 1,
+			"the hostname rule of the MTU fault in the responder form (target . peer)", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"overlays: only this build: nftables: +     jump fwd_classify_pmtu", 1, "the responder chain jumps to the PMTU lookups", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"overlays: only this build: nftables: +   chain fwd_classify_pmtu {", 1, "the PMTU lookups of the responder", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+	},
+	"v1.1.0": {
+		// faults on forwarded connections (M35b, D43): with the lab's forward the mark and PMTU chains of the overlays'
+		// faults count the device's direction by the mark's direction bit, and the PMTU faults have their lookups and the
+		// hostname rule in the responder form
+		{`/^overlays: only the release: nftables: \+     ct direction original counter name "(fault|pmtu)_([0-9a-f]+|<the profile clock-in-2038 on Camera_Hall>)_up"$/`, 3, "the upload counter by the conntrack direction", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only the release: nftables: \+     ct direction reply counter name "(fault|pmtu)_([0-9a-f]+|<the profile clock-in-2038 on Camera_Hall>)_down"$/`, 3, "the download counter by the conntrack direction", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     \(meta mark & 65536\) 0 counter name "(fault|pmtu)_([0-9a-f]+|<the profile clock-in-2038 on Camera_Hall>)_up"$/`, 3, "the device's upload counted by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     \(meta mark & 65536\) 65536 counter name "(fault|pmtu)_([0-9a-f]+|<the profile clock-in-2038 on Camera_Hall>)_down"$/`, 3, "the device's download counted by the direction bit", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     ct reply ip saddr( \. ct original ip saddr)?( \. meta l4proto \. ct reply proto-src)? vmap @pmtu_dev(destport|dest|port)?_[0-9a-f]+$/`, 4,
+			"the four PMTU lookups of a forwarded connection", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{`/^overlays: only this build: nftables: \+     ct reply ip saddr @hsrc_[0-9a-f]+_[0-9a-f]+ ct reply ip saddr \. ct original ip saddr @dns_[0-9a-f]+_[0-9a-f]+ goto pmtu_[0-9a-f]+$/`, 1,
+			"the hostname rule of the MTU fault in the responder form (target . peer)", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"overlays: only this build: nftables: +     jump fwd_classify_pmtu", 1, "the responder chain jumps to the PMTU lookups", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"overlays: only this build: nftables: +   chain fwd_classify_pmtu {", 1, "the PMTU lookups of the responder", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
+		{"overlays: only this build: nftables: +   }", 1, "the end of that chain", "M35b", `v1.2.0: Faults\s+apply\s+to\s+forwarded\s+connections`},
 	},
 }
 
@@ -1665,6 +1731,8 @@ func TestAnExpectedDifferenceCoversOnlyTheDifferencesItNames(t *testing.T) {
 	dnat := func(iface, addr string) rdDifference {
 		return rdDifference{"nftables", fmt.Sprintf("+     iifname %q ip saddr %s.0/24 ip daddr %s.1 udp dport 123 dnat to 169.254.100.2:123", iface, addr, addr)}
 	}
+	// the entry counts the ends of the chains of M35b too; here it stands for the end of the set alone
+	setEnd.Count = 1
 	want := []expectedDifference{{ntp.Pattern, 2, ntp.Reason, ntp.Issue, ntp.Notes}, setEnd}
 	accepted := []rdDifference{dnat("br-iot", "10.10.0"), dnat("br-bench", "10.20.0"), {"nftables", "+   }"}}
 	if p := differenceProblems("test", accepted, want); len(p) != 0 {

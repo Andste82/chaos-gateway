@@ -19,8 +19,8 @@ import (
 // M35a on the real kernel through the engine (plan §5 M35a, Tests, level 1): the default topology with its
 // three ports (uplink wan0, the test networks, management mgmt0). Device A (found by its MAC) listens on tcp
 // 8883 and 7050 and on udp 5353; the server behind the uplink and the management host reach it through
-// the forwards; the engine follows A's address and the uplink's; a fault on A does not impair a forwarded
-// connection; a rule on A cuts an established one. The compiler's kernel tests (forwardkernel_test.go) cover
+// the forwards; the engine follows A's address and the uplink's; a fault on A impairs a forwarded connection in the
+// direction of A (M35b); a rule on A cuts an established one. The compiler's kernel tests (forwardkernel_test.go) cover
 // the packet path on its own: ranges, the rule actions, the counters against the matrix's drop.
 
 const (
@@ -220,34 +220,81 @@ func rtt(t *testing.T, ns *testbed.Namespace, ip string, port int) time.Duration
 	return time.Duration(ms) * time.Millisecond
 }
 
-// A fault on the device impairs what the device initiates, but not a connection that reaches it through a
-// forward (M35b): the classification never marks it. The forwarded connection is measured between two
-// measurements of A's own connection that show the fault in force. A's neighbor entry may go stale during
-// a slow apply, but A keeps its address while a forward sends to it (P31-AUDIT-14), so its fault keeps
-// selecting it and one measurement is enough.
-func TestADeviceFaultDoesNotImpairAForwardedConnection(t *testing.T) {
+// A fault on the device impairs a connection that reaches it through a forward too (M35b, D43), in the direction of
+// the device: a fault on its download delays what the peer sends it, one on its upload what it answers, on the
+// forward from behind the uplink and on the one from the management network, whose answers leave through the
+// management interface and the tc tree it carries for them. The tc class of the fault's direction counts the
+// packets on the interface they leave through: the download class on A's bridge, the upload class on the uplink
+// and on the management interface. A's own connection, measured too, shows the fault in force. A's neighbor
+// entry may go stale during a slow apply, but A keeps its address while a forward sends to it (P31-AUDIT-14).
+func TestADeviceFaultImpairsAForwardedConnectionInBothDirections(t *testing.T) {
 	r := startForwardLab(t, nil)
 	r.top.Server.Start("python3", "-c", accessServerScript)
 	eventually(t, r.top.Server, "tcp", uplinkIP, 8080, 30*time.Second)
-	if _, err := r.e.PutOverlay(context.Background(), engine.OverlayWrite{Owner: model.Owner{Type: "user", Id: "test"},
-		Request: overlayRequest(t, "target: {device: "+fwDevA+"}\nfault: {latency: 400ms}")}); err != nil {
-		t.Fatal(err)
-	}
-	// A's own connection works through its fault (an attempt waits longer than the fault's 400 ms)
-	deadline := time.Now().Add(30 * time.Second)
-	for tryAt(r.top.A, "tcp", testbed.ServerAddr, 8883, 10) != "ok" {
-		if time.Now().After(deadline) {
-			t.Fatalf("A does not reach the server through its fault (identity %v)", r.e.Snapshot().Identity.Addresses)
+	eventually(t, r.top.Mgmt, "tcp", testbed.MgmtGateway, 8443, 30*time.Second)
+	s := r.e.Snapshot()
+	bridge := ""
+	for _, b := range s.Bridges {
+		if strings.EqualFold(b.NetworkID, fwIoT) {
+			bridge = b.Name
 		}
 	}
-	ownBefore := rtt(t, r.top.A, testbed.ServerAddr, 8883)
-	fwd := rtt(t, r.top.Server, uplinkIP, 8080)
-	ownAfter := rtt(t, r.top.A, testbed.ServerAddr, 8883)
-	if ownBefore < 400*time.Millisecond || ownAfter < 400*time.Millisecond {
-		t.Fatalf("A's fault is not in force around the measurement: A's own round trips %v and %v (identity %v)", ownBefore, ownAfter, r.e.Snapshot().Identity.Addresses)
+	uplinkIf, mgmtIf := s.Applied.Uplink.Name, s.Management.Name
+	if bridge == "" || uplinkIf == "" || mgmtIf == "" || mgmtIf == uplinkIf {
+		t.Fatalf("the lab is not the three-port topology: bridge %q, uplink %q, management %q", bridge, uplinkIf, mgmtIf)
 	}
-	if fwd >= 200*time.Millisecond {
-		t.Errorf("a forwarded connection to A is delayed by A's fault: %v (A's own: %v, %v)", fwd, ownBefore, ownAfter)
+	for _, c := range []struct {
+		dir  compiler.Direction
+		body string
+	}{
+		{compiler.Download, "download: {latency: 400ms}"},
+		{compiler.Upload, "upload: {latency: 400ms}"},
+	} {
+		res, err := r.e.PutOverlay(context.Background(), engine.OverlayWrite{Owner: model.Owner{Type: "user", Id: "test"},
+			Request: overlayRequest(t, "target: {device: "+fwDevA+"}\nfault: {"+c.body+"}")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tg := r.target()
+		class := faultClass(t, tg, res.Overlay, c.dir)
+		if tr := tg.TreeOf(mgmtIf); tr == nil {
+			t.Fatalf("%s: the management interface %s carries no tc tree (the tree is on %v)", c.dir, mgmtIf, tg.TC.Devs)
+		}
+		// A's own connection works through its fault (an attempt waits longer than the fault's 400 ms)
+		deadline := time.Now().Add(30 * time.Second)
+		for tryAt(r.top.A, "tcp", testbed.ServerAddr, 8883, 10) != "ok" {
+			if time.Now().After(deadline) {
+				t.Fatalf("A does not reach the server through its fault (identity %v)", r.e.Snapshot().Identity.Addresses)
+			}
+		}
+		if own := rtt(t, r.top.A, testbed.ServerAddr, 8883); own < 400*time.Millisecond {
+			t.Fatalf("%s: A's fault is not in force: A's own round trip %v (identity %v)", c.dir, own, r.e.Snapshot().Identity.Addresses)
+		}
+		for _, side := range []struct {
+			name string
+			ns   *testbed.Namespace
+			ip   string
+			port int
+			out  string
+		}{
+			{"uplink", r.top.Server, uplinkIP, 8080, uplinkIf},
+			{"management", r.top.Mgmt, testbed.MgmtGateway, 8443, mgmtIf},
+		} {
+			dev := bridge // what A receives leaves through its bridge
+			if c.dir == compiler.Upload {
+				dev = side.out // what A sends leaves through the entry side's interface
+			}
+			before := classPackets(t, r.top.GW, dev, class)
+			fwd := rtt(t, side.ns, side.ip, side.port)
+			after := classPackets(t, r.top.GW, dev, class)
+			if fwd < 400*time.Millisecond {
+				t.Errorf("%s, forward from the %s side: the round trip %v is not delayed by A's fault", c.dir, side.name, fwd)
+			}
+			if after-before < 5 {
+				t.Errorf("%s, forward from the %s side: the %s class %s on %s counted %d packets of the connection, want its 5 exchanges at least",
+					c.dir, side.name, c.dir, class.ClassID(), dev, after-before)
+			}
+		}
 	}
 }
 

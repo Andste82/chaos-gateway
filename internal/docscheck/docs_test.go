@@ -227,16 +227,20 @@ func TestTheDocumentsStateWhatSafeModeAndAKeyRotationDo(t *testing.T) {
 	}
 }
 
-// The scope overlays is not tied to one device (P6-M24-01): the guides say so and call the token a lab-wide credential, and the
-// user guide does not say that faults cover forwarded connections (only access rules do; faults are M35b).
+// The scope overlays is not tied to one device (P6-M24-01): the guides say so and call the token a lab-wide credential.
+// Since M35b (D43) faults apply to forwarded connections: no guide says any more that they do not, or names the warning
+// faults_not_on_forwards that the preview no longer gives.
 func TestTheGuidesStateWhatTheScopeOverlaysReachesAndWhatForwardsCover(t *testing.T) {
 	for _, doc := range []string{"docs/api-guide.md", "docs/user-guide.md"} {
 		if text := read(t, doc); !regexp.MustCompile(`(?s)not\s+tied\s+to\s+one\s+device.{0,400}lab-wide\s+credential`).MatchString(text) {
 			t.Errorf("%s does not say that the scope overlays is not tied to one device and is a lab-wide credential", doc)
 		}
 	}
-	if text := read(t, "docs/user-guide.md"); regexp.MustCompile(`rule\s+or\s+fault\s+whose\s+source`).MatchString(text) {
-		t.Error("docs/user-guide.md says that a fault whose source is the device covers forwarded connections, but faults do not apply to them yet")
+	notApply := regexp.MustCompile(`(?i)faults\s+do\s+not\s+(?:yet\s+)?apply\s+to\s+(?:the\s+)?forwarded|port\s+forward\s+(?:is|are)\s+a\s+later\s+extension|faults_not_on_forwards|before\s+M35b`)
+	for _, doc := range []string{"docs/api-guide.md", "docs/user-guide.md", "docs/troubleshooting.md"} {
+		if m := notApply.FindAllString(read(t, doc), -1); len(m) != 0 {
+			t.Errorf("%s still says that faults do not apply to forwarded connections (%q), which they do since M35b", doc, m)
+		}
 	}
 }
 

@@ -1,0 +1,221 @@
+//go:build testbed
+
+package compiler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Andste82/chaos-gateway/internal/linux"
+)
+
+// This file runs the classification of forwarded connections (M35b, D43) on the real kernel, on the bed of the
+// forwards (forwardkernel_test.go): the device esp32-42 (10.10.0.42) behind br-iot, the server (203.0.113.10)
+// behind the uplink wan0 (203.0.113.1). The bed applies the ruleset only (no tc, no policy routing), so the
+// marks are read where tc and the routing would read them: a table of the test's own counts the packets of the
+// server's connections by their mark in a chain of the prerouting hook after every chain of the gateway's
+// (priority 10, the routing decision follows the hook). The engine's testbed test
+// (TestADeviceFaultImpairsAForwardedConnectionInBothDirections) measures the delay itself.
+
+// sinkScript receives on udp 5454 and never answers: a forwarded datagram that is the whole connection.
+const sinkScript = `
+import socket
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("0.0.0.0", 5454))
+while True:
+    u.recvfrom(100)
+`
+
+// markProbe is the test's own table: counters of the packets of the connections from src by the fault mark
+// (id and direction, MarkMask) they leave the prerouting hook with; "first" counts the first packet of a
+// connection (ct state new) with the download mark.
+func markProbe(src string, up, down uint32) string {
+	return fmt.Sprintf(`table inet m35b {
+	counter first {}
+	counter down {}
+	counter up {}
+	counter other {}
+	chain probe {
+		type filter hook prerouting priority 10; policy accept;
+		ct original ip saddr %[1]s ct state new meta mark & 0x%[4]x == 0x%[3]x counter name "first"
+		ct original ip saddr %[1]s meta mark & 0x%[4]x == 0x%[3]x counter name "down" accept
+		ct original ip saddr %[1]s meta mark & 0x%[4]x == 0x%[2]x counter name "up" accept
+		ct original ip saddr %[1]s counter name "other"
+	}
+}
+`, src, up, down, MarkMask)
+}
+
+// probe installs the test's table anew (its counters at zero).
+func (b *accessBed) probe(src string, up, down uint32) {
+	b.t.Helper()
+	_, _ = b.gw.Run(context.Background(), "nft", "delete", "table", "inet", "m35b")
+	b.gw.MustStdin(markProbe(src, up, down), "nft", "-f", "-")
+}
+
+// probeCounter reads a counter of the test's table.
+func (b *accessBed) probeCounter(name string) int {
+	b.t.Helper()
+	out := b.gw.Must("nft", "-j", "list", "counter", "inet", "m35b", name)
+	var doc struct {
+		Nftables []struct {
+			Counter *struct {
+				Packets int `json:"packets"`
+			} `json:"counter"`
+		} `json:"nftables"`
+	}
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		b.t.Fatal(err)
+	}
+	for _, o := range doc.Nftables {
+		if o.Counter != nil {
+			return o.Counter.Packets
+		}
+	}
+	b.t.Fatalf("no counter %s", name)
+	return 0
+}
+
+// applyWith is apply with the input changed (a service namespace).
+func (b *accessBed) applyWith(mod func(*Input)) *Target {
+	b.t.Helper()
+	tg := b.w.compile(mod)
+	if tg.HasErrors() {
+		b.t.Fatalf("problems: %+v", tg.Problems)
+	}
+	tx, err := tg.Nft.Transaction(b.current)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.gw.MustStdin(string(tx), "nft", "-j", "-f", "-")
+	out := b.gw.Must("nft", "-j", "list", "ruleset")
+	if b.current, err = linux.ParseNft([]byte(out)); err != nil {
+		b.t.Fatal(err)
+	}
+	return tg
+}
+
+// sendDatagram sends one UDP datagram from ns and expects no answer.
+func sendDatagram(t *testing.T, b *accessBed, from string, ip string, port int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ns := b.srv
+	if from == "dev" {
+		ns = b.dev
+	}
+	if out, err := ns.Run(ctx, "python3", "-c", fmt.Sprintf(`import socket; s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b"x", (%q, %d))`, ip, port)); err != nil {
+		t.Fatalf("send from %s: %v %s", ns.Short, err, out)
+	}
+	time.Sleep(300 * time.Millisecond)
+}
+
+// A device fault and a global fault mark a forwarded connection from its first packet: a single UDP datagram
+// through the forward (the whole connection) leaves the prerouting hook with the fault's download mark and is
+// counted by the fault's download counter; a TCP connection through the forward has the download mark on what
+// the server sends and the upload mark on what the device answers, and no packet of it goes unmarked.
+func TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKernel(t *testing.T) {
+	b := newForwardBed(t)
+	b.dev.Start("python3", "-c", sinkScript)
+	b.w.addForward(fwdAddr, `{name: sink, protocol: udp, entry: uplink, external_port: 5454, target: {device: esp32-42}}`)
+	b.w.addForward(fwdWeb, `{name: web, protocol: tcp, entry: uplink, external_port: 8080, target: {device: esp32-42}, target_port: 8883}`)
+	for _, scope := range []string{`{device: esp32-42}`, `{global: true}`} {
+		t.Run(scope, func(t *testing.T) {
+			b.w.overlays = nil
+			o := b.w.overlay(`{target: `+scope+`, fault: {latency: 100ms}}`, 0)
+			tg := b.apply()
+			f := faultOf(t, tg, o.Id.String(), "")
+			b.probe("203.0.113.10", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
+			downBefore, upBefore := b.counter(f.CounterDown), b.counter(f.CounterUp)
+
+			sendDatagram(t, b, "srv", "203.0.113.1", 5454)
+			if n := b.probeCounter("first"); n != 1 {
+				t.Errorf("the first packet of the forwarded datagram has the download mark %d times, want 1 (other marks: %d)", n, b.probeCounter("other"))
+			}
+			if d, u := b.counter(f.CounterDown)-downBefore, b.counter(f.CounterUp)-upBefore; d != 1 || u != 0 {
+				t.Errorf("the fault counted the forwarded datagram %d times as download and %d as upload, want 1 and 0", d, u)
+			}
+
+			b.probe("203.0.113.10", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
+			b.expect(b.srv, "tcp", "203.0.113.1", 8080, "ok")
+			down, up, other := b.probeCounter("down"), b.probeCounter("up"), b.probeCounter("other")
+			if down == 0 || up == 0 || other != 0 || b.probeCounter("first") != 1 {
+				t.Errorf("the forwarded TCP connection: %d packets with the download mark (first %d), %d with the upload mark, %d otherwise", down, b.probeCounter("first"), up, other)
+			}
+		})
+	}
+}
+
+// sendSYN opens a TCP connection from the device and gives up after half a second, before the first
+// retransmission: the connection's first packet, the SYN, is the one packet of it that crosses the prerouting
+// hook from the device (what answers it, a reset or nothing, does not come from the device).
+func sendSYN(t *testing.T, b *accessBed, ip string, port int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	script := fmt.Sprintf(`import socket
+s = socket.socket(); s.settimeout(0.5)
+try:
+    s.connect((%q, %d))
+except OSError:
+    pass`, ip, port)
+	if out, err := b.dev.Run(ctx, "python3", "-c", script); err != nil {
+		t.Fatalf("connect from %s: %v %s", b.dev.Short, err, out)
+	}
+	time.Sleep(300 * time.Millisecond)
+}
+
+// The redirects of the service namespace are DNATs too, and keep their classification as the initiator's with a
+// forward in the ruleset: the device's DNS query to the gateway (the service redirect), its NTP query to a
+// server behind the uplink (the redirect of its time fault) and its TLS connection to a server behind the
+// uplink (the TLS redirect of its TLS case) leave the hook with the device's upload mark and are counted once,
+// by the device's fault. The bed has no service namespace; its address lies on a dummy interface
+// svc0 of the gateway, which is enough for the prerouting hook (the packets go nowhere after it).
+func TestTheRedirectsKeepTheirClassificationWithAForwardOnTheRealKernel(t *testing.T) {
+	b := newForwardBed(t)
+	b.gw.Must("ip", "link", "add", ServiceHostIf, "type", "dummy")
+	b.gw.Must("ip", "addr", "add", ServiceHostCIDR.String(), "dev", ServiceHostIf)
+	b.gw.Must("ip", "link", "set", ServiceHostIf, "up")
+	b.w.addForward(fwdWeb, `{name: web, protocol: tcp, entry: uplink, external_port: 8080, target: {device: esp32-42}, target_port: 8883}`)
+	o := b.w.overlay(`{target: {device: esp32-42}, fault: {latency: 100ms}}`, 0)
+	b.w.overlay(`{target: {device: esp32-42}, time: {offset: 1h}}`, time.Second)
+	b.w.overlay(`{target: {device: esp32-42}, tls: {case: expired}}`, 2*time.Second)
+	tg := b.applyWith(func(in *Input) { in.ServiceNS = ServiceNSDefault })
+	if len(tg.TLSCases) == 0 {
+		t.Fatalf("the TLS case is not compiled: %+v", tg.Problems)
+	}
+	f := faultOf(t, tg, o.Id.String(), "")
+	for _, c := range []struct {
+		name string
+		tcp  bool
+		ip   string
+		port int
+	}{{"DNS to the gateway", false, "10.10.0.1", 53}, {"NTP behind the uplink", false, "203.0.113.10", 123}, {"TLS behind the uplink", true, "203.0.113.10", 443}} {
+		b.probe("10.10.0.42", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
+		up := b.counter(f.CounterUp)
+		if c.tcp {
+			sendSYN(t, b, c.ip, c.port)
+		} else {
+			sendDatagram(t, b, "dev", c.ip, c.port)
+		}
+		if n := b.probeCounter("up"); n != 1 || b.probeCounter("other") != 0 || b.probeCounter("down") != 0 {
+			t.Errorf("%s: %d packets with the device's upload mark, %d with the download mark, %d otherwise; want the one first packet as upload",
+				c.name, n, b.probeCounter("down"), b.probeCounter("other"))
+		}
+		if d := b.counter(f.CounterUp) - up; d != 1 {
+			t.Errorf("%s: the device's fault counted the first packet %d times, want once", c.name, d)
+		}
+	}
+	// the device's own connection to the server stays the initiator's too
+	b.probe("10.10.0.42", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
+	b.expect(b.dev, "tcp", "203.0.113.10", 8883, "ok")
+	if b.probeCounter("up") == 0 || b.probeCounter("down") == 0 || b.probeCounter("other") != 0 {
+		t.Errorf("the device's own connection: up %d, down %d, other %d", b.probeCounter("up"), b.probeCounter("down"), b.probeCounter("other"))
+	}
+	if !strings.Contains(b.gw.Must("nft", "list", "table", "inet", "chaosgw"), "dnat") {
+		t.Fatal("the ruleset has no DNAT: the test proves nothing")
+	}
+}

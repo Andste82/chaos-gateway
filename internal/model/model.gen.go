@@ -4981,9 +4981,11 @@ type Explanation struct {
 	} `json:"faults"`
 
 	// Forward Set when the traffic is a forwarded connection (M35a): `src` is a peer behind the entry side, `dst`
-	// the entry side's address and `port` an external port of an enabled forward. The access verdict is
-	// then decided with the forward's target as responder (see `AccessRuleBody`), and `faults` is empty:
-	// faults do not apply to forwarded connections (M35b), which `note` says.
+	// the entry side's address and `port` an external port of an enabled forward. The access verdict and
+	// the faults are then decided with the forward's target as responder (see `AccessRuleBody`, M35b, D43):
+	// `faults` lists the families `impairment` and `mtu` of the target (DNS faults, TLS cases, time faults,
+	// DHCP states and tunnel faults do not apply to a forwarded connection), and `kernel` gives the marks of
+	// the device's directions (upload is what the device sends).
 	Forward *struct {
 		Device *struct {
 			Id   *Uuid   `json:"id,omitempty"`
@@ -5004,8 +5006,9 @@ type Explanation struct {
 		Id    Uuid             `json:"id"`
 		Name  *string          `json:"name,omitempty"`
 
-		// Note Example: faults do not apply to forwarded connections (M35b)
-		Note string `json:"note"`
+		// Note No longer given. Before M35b it said that faults do not apply to forwarded connections.
+		// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
+		Note *string `json:"note,omitempty"`
 
 		// Status Whether the forward is in effect, and why not.
 		Status *PortForwardStatus `json:"status,omitempty"`
@@ -6728,8 +6731,11 @@ type Percentage = string
 // `target_port` 9000 forwards 8000 to 9000, 8001 to 9001, ..., 8010 to 9010.
 //
 // The forward itself opens the path through the access matrix; the access rules apply to the
-// forwarded connections with the device as responder (see `AccessRuleBody`). Faults do not apply to
-// forwarded connections (M35b); the preview and `explain` say so. Hairpin access (a device in a test
+// forwarded connections with the device as responder (see `AccessRuleBody`). The faults apply to them
+// in the same way (M35b, D43): those of the target's device, groups, network and of everything match
+// with the target as responder (a fault's ports against the target port, its destination against the
+// peer), only the families `impairment` and `mtu`, and upload and download from the device's view
+// (download is what reaches the device). Hairpin access (a device in a test
 // network using the entry address of a forward) is not supported.
 //
 // Refused with `validation_failed` at the forward's field: two forwards on the same protocol whose
@@ -6850,8 +6856,11 @@ type PortForwardView struct {
 	// `target_port` 9000 forwards 8000 to 9000, 8001 to 9001, ..., 8010 to 9010.
 	//
 	// The forward itself opens the path through the access matrix; the access rules apply to the
-	// forwarded connections with the device as responder (see `AccessRuleBody`). Faults do not apply to
-	// forwarded connections (M35b); the preview and `explain` say so. Hairpin access (a device in a test
+	// forwarded connections with the device as responder (see `AccessRuleBody`). The faults apply to them
+	// in the same way (M35b, D43): those of the target's device, groups, network and of everything match
+	// with the target as responder (a fault's ports against the target port, its destination against the
+	// peer), only the families `impairment` and `mtu`, and upload and download from the device's view
+	// (download is what reaches the device). Hairpin access (a device in a test
 	// network using the entry address of a forward) is not supported.
 	//
 	// Refused with `validation_failed` at the forward's field: two forwards on the same protocol whose
@@ -6969,9 +6978,8 @@ type Preview struct {
 		Wireguard *string `json:"wireguard,omitempty"`
 	} `json:"linux"`
 
-	// PortForwards The enabled port forwards after the change (M35a), sorted by name and id. Faults do not apply to
-	// forwarded connections (M35b): when a fault would select a forward's target, the `warnings` say so
-	// (`faults_not_on_forwards`, with the forward's path). Absent when there is none.
+	// PortForwards The enabled port forwards after the change (M35a), sorted by name and id. The faults of a forward's
+	// target apply to the connections through it (M35b, D43). Absent when there is none.
 	PortForwards *[]PreviewPortForward `json:"port_forwards,omitempty"`
 
 	// Queues The queues each winning fault (or part of an activated profile) creates after the change (plan §2.4, D18): with a
@@ -7006,7 +7014,7 @@ type Preview struct {
 	// JSON pointer of the field concerned when there is one: `fixed_ip_in_pool` at `/devices/{id}/fixed_ip` for a
 	// fixed address inside a DHCP pool of its network (while another client holds the address the device gets a
 	// pool address until that lease is released), `fixed_ip_dhcp_off` at `/devices/{id}/fixed_ip` for a fixed
-	// address in a network with DHCP off (no reservation is made), `faults_not_on_forwards` at a port forward, a
+	// address in a network with DHCP off (no reservation is made), a
 	// compiler warning at its network. The DNS names (#166): `domain_not_private` and `domain_is_top_level` at
 	// `/networks/{id}/dns/domain`, `static_entry_shadows_device` at `/networks/{id}/dns/static_entries/{i}/name`,
 	// `dhcp_domain_differs` at `/networks/{id}/dhcp/options/domain`, `dns_domain_bypassed` at
@@ -7062,7 +7070,8 @@ type PreviewPortForward struct {
 	// Example: 8000-8010
 	ExternalPorts string `json:"external_ports"`
 
-	// FaultsApply Always false - faults do not apply to forwarded connections (M35b).
+	// FaultsApply Always true: the faults of the target apply to the connections through the forward (M35b, D43). Kept
+	// for compatibility; it was false before M35b.
 	FaultsApply bool    `json:"faults_apply"`
 	Id          Uuid    `json:"id"`
 	Name        *string `json:"name,omitempty"`

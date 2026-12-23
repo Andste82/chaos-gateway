@@ -136,6 +136,11 @@ type faultBuild struct {
 	// hostRules are the rules of the faults that name a hostname: they stand in front of the lookup
 	// levels of the classify chain (hostnames.go).
 	hostRules []Rule
+	// rmaps are the lookup maps of the sources as the responders of forwarded connections, nil when
+	// the responder form looks up maps; rhostRules the hostname rules in the responder form
+	// (forwardfaults.go).
+	rmaps      []MapDef
+	rhostRules []Rule
 }
 
 // faultCounterName names the counter of a fault key and direction. It is derived from the key, not
@@ -369,38 +374,68 @@ func (t *Target) compileFaults(in Input, idx *domain.Index) {
 		return key, true
 	}
 	cells := 0
-	for i, src := range sources {
-		tab, err := w.Table(src, domain.FamilyImpairment)
+	// table builds the table of a source (as the responder of forwarded connections with notUplink) and
+	// registers the winners of its entries; ok is false when it cannot be built (the problem is reported)
+	table := func(src domain.Source, notUplink []netip.Prefix) (tab domain.Table, keys []string, ok bool) {
+		var err error
+		if notUplink != nil {
+			tab, err = w.ResponderTable(src, domain.FamilyImpairment, notUplink)
+		} else {
+			tab, err = w.Table(src, domain.FamilyImpairment)
+		}
 		if err != nil {
 			var big *domain.TableTooLargeError
 			if errors.As(err, &big) {
 				t.classificationProblem(fmt.Sprintf("the faults of %s select so many different destinations and ports that the classification maps would need more than %d cells; remove some of the faults that name a destination or ports", sourceName(idx, src), domain.MaxTableCells), big.Faults)
-				return
+				return tab, nil, false
 			}
 			t.errorf(CodeFaultInvalid, "", "the table of a source cannot be built: %v", err)
-			return
+			return tab, nil, false
 		}
 		if cells += tab.Cells; cells > MaxCompileCells {
 			t.classificationProblem(fmt.Sprintf("the classification of all sources needs more than %d cells (the work of the tables that differ); remove some of the faults that name a destination or ports", MaxCompileCells), nil)
-			return
+			return tab, nil, false
 		}
-		tables[i] = tab
-		t.addCoverage(tab)
-		entryKey[i] = make([]string, len(tab.Entries))
+		keys = make([]string, len(tab.Entries))
 		for j, e := range tab.Entries {
 			if e.Winner == nil {
 				continue
 			}
 			key, ok := register(*e.Winner, src)
 			if !ok {
-				return
+				return tab, nil, false
 			}
-			entryKey[i][j] = key
+			keys[j] = key
 		}
+		return tab, keys, true
+	}
+	for i, src := range sources {
+		tab, keys, ok := table(src, nil)
+		if !ok {
+			return
+		}
+		tables[i] = tab
+		t.addCoverage(tab)
+		entryKey[i] = keys
 	}
 	hostRules, ok := t.hostFaultRules(tables, sources, register)
 	if !ok {
 		return
+	}
+	// the tables of the sources as the responders of forwarded connections, where the destination
+	// `uplink` does not select the management network (forwardfaults.go); nil when they are the tables
+	// above
+	var rtables []domain.Table
+	var rEntryKey [][]string
+	if notUplink := t.responderNotUplink(w, domain.FamilyImpairment); notUplink != nil {
+		rtables, rEntryKey = make([]domain.Table, len(sources)), make([][]string, len(sources))
+		for i, src := range sources {
+			tab, keys, ok := table(src, notUplink)
+			if !ok {
+				return
+			}
+			rtables[i], rEntryKey[i] = tab, keys
+		}
 	}
 
 	// ---- tunnel faults: their own family, resolved per tunnel ----
@@ -452,7 +487,7 @@ func (t *Target) compileFaults(in Input, idx *domain.Index) {
 	}
 
 	// ---- the classification maps ------------------------------------------------------------
-	t.compileClassification(sources, tables, entryKey, hostRules)
+	t.compileClassification(sources, tables, entryKey, hostRules, rtables, rEntryKey)
 }
 
 // compileTC builds the classes of the active (id, direction)s and checks the class limit of an
@@ -784,23 +819,40 @@ func (r clsRow) rest() string {
 	return b.String()
 }
 
-func (t *Target) compileClassification(sources []domain.Source, tables []domain.Table, entryKey [][]string, hostRules []hostRule) {
-	byLevel, needZero, ok := t.classElements(sources, tables, func(i, j int) (int, bool) {
-		if tables[i].Entries[j].Winner == nil {
-			return 0, false
+// rtables and rEntryKey are the tables of the sources as the responders of forwarded connections and
+// the keys of their entries, nil when the responder form looks up the maps of tables (forwardfaults.go).
+func (t *Target) compileClassification(sources []domain.Source, tables []domain.Table, entryKey [][]string, hostRules []hostRule, rtables []domain.Table, rEntryKey [][]string) {
+	idOf := func(tables []domain.Table, entryKey [][]string) func(i, j int) (int, bool) {
+		return func(i, j int) (int, bool) {
+			if tables[i].Entries[j].Winner == nil {
+				return 0, false
+			}
+			id := 0
+			if k := entryKey[i][j]; k != "" {
+				id = t.FaultIDs[k]
+			}
+			return id, true
 		}
-		id := 0
-		if k := entryKey[i][j]; k != "" {
-			id = t.FaultIDs[k]
-		}
-		return id, true
-	}, MarkChainName)
+	}
+	byLevel, needZero, ok := t.classElements(sources, tables, idOf(tables, entryKey), MarkChainName)
 	if !ok {
 		return
 	}
 	t.faultBuild.maps = classMapDefs(byLevel)
+	if rtables != nil {
+		rByLevel, _, ok := t.classElements(sources, rtables, idOf(rtables, rEntryKey), MarkChainName)
+		if !ok {
+			return
+		}
+		t.faultBuild.rmaps = classMapDefs(rByLevel)
+		// the chain of id 0 is there while the responder maps are, whatever their elements name: a
+		// target's new address changes elements only
+		needZero = true
+	}
 
-	// the rules of the hostname faults, in front of the lookup levels (hostnames.go)
+	// the rules of the hostname faults, in front of the lookup levels (hostnames.go), in both forms
+	// while a forward is compiled
+	responder := t.responder()
 	for _, hr := range hostRules {
 		target := MarkChainName(0)
 		if hr.key == "" {
@@ -809,11 +861,14 @@ func (t *Target) compileClassification(sources []domain.Source, tables []domain.
 			target = MarkChainName(t.FaultIDs[hr.key])
 		}
 		t.faultBuild.hostRules = append(t.faultBuild.hostRules, newRule(append(append([]any(nil), hr.expr...), gotoChain(target))...))
+		if responder {
+			t.faultBuild.rhostRules = append(t.faultBuild.rhostRules, newRule(append(append([]any(nil), hr.rexpr...), gotoChain(target))...))
+		}
 	}
 
 	// the per-id chains and their counters
 	if needZero {
-		t.faultBuild.chains = append(t.faultBuild.chains, markChain(0, "", "", 0, 0))
+		t.faultBuild.chains = append(t.faultBuild.chains, markChain(0, "", "", 0, 0, responder))
 	}
 	for _, f := range t.Faults {
 		if f.Tunnel != nil {
@@ -826,7 +881,7 @@ func (t *Target) compileClassification(sources []domain.Source, tables []domain.
 		if f.Download != nil {
 			dupDown = f.Download.Duplicate
 		}
-		t.faultBuild.chains = append(t.faultBuild.chains, markChain(f.ID, f.CounterUp, f.CounterDown, dupUp, dupDown))
+		t.faultBuild.chains = append(t.faultBuild.chains, markChain(f.ID, f.CounterUp, f.CounterDown, dupUp, dupDown, responder))
 		t.faultBuild.counters = append(t.faultBuild.counters, f.CounterUp, f.CounterDown)
 	}
 	sort.Strings(t.faultBuild.counters)

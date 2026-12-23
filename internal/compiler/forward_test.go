@@ -466,9 +466,62 @@ func TestAnUplinkRuleDoesNotMatchAManagementPeerOfAForwardedConnection(t *testin
 	}
 }
 
-// forwardedGrid compares the compiled rules with the domain layer for every enabled forward, a few
-// peers and every external port, with the management facts the engine passes explain (the sources and
-// the interface's subnet). It returns how many tuples it checked and how many a rule decided.
+// A two-port gateway with allowed_sources narrower than the uplink's subnet: the subnet is the uplink's own
+// LAN, where the peers of a forward usually are, so the destination `uplink` of a rule matches a peer there
+// and only the allowed sources are excluded, in the kernel's set as in the domain layer that explain asks.
+func TestAnUplinkRuleMatchesAPeerInTheUplinkSubnetOfATwoPortGateway(t *testing.T) {
+	w := forwardWorld(t)
+	twoPortNarrow(w)
+	w.addConfigRule(ruleB, `{name: web-offline, source: {device: esp32-42}, destination: {uplink: true}, protocol: tcp, action: drop}`)
+	tg := w.compile(nil)
+	if tg.HasErrors() {
+		t.Fatalf("problems: %+v", tg.Problems)
+	}
+	if slices.Contains(tg.Access.peerNonUplink(), pfx("203.0.113.0/24")) {
+		t.Errorf("the responder form excludes the uplink's subnet: %v", tg.Access.peerNonUplink())
+	}
+	if r := tg.Access.Winner(ForwardedTuple(netip.MustParseAddr("203.0.113.50"), netip.MustParseAddr("203.0.113.1"), "tcp", 8080, netip.MustParseAddr("10.10.0.42"), 80)); r == nil || r.ID != ruleB {
+		t.Errorf("a forwarded connection from the uplink's subnet: %+v, want %s", r, ruleB)
+	}
+	if r := tg.Access.Winner(ForwardedTuple(netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("203.0.113.1"), "tcp", 8080, netip.MustParseAddr("10.10.0.42"), 80)); r != nil {
+		t.Errorf("the rule %s matches a forwarded connection from an allowed source", r.ID)
+	}
+	if checked, matched := forwardedGrid(t, w, tg); matched == 0 || matched == checked {
+		t.Fatalf("the grid is not useful: %d of %d matched", matched, checked)
+	}
+}
+
+// twoPortNarrow makes forwardWorld a two-port gateway (the management on wan0, whose subnet is
+// 203.0.113.0/24) with one allowed source; it drops the management side's forward, which the two-port
+// topology does not have.
+func twoPortNarrow(w *faultWorld) {
+	fwds := map[string]model.PortForward{}
+	for k, v := range *w.cfg.PortForwards {
+		if k != fwdMgmt {
+			fwds[k] = v
+		}
+	}
+	cfg := *w.cfg
+	cfg.PortForwards = &fwds
+	cfg.Management.Interface = model.InterfaceRef{Name: ptr("wan0")}
+	cfg.Management.AllowedSources = ptr([]string{"203.0.113.10/32"})
+	w.cfg = &cfg
+}
+
+// explainFacts are the management facts the engine gives explain (engine.accessFacts): the allowed
+// sources, the topology, and the management interface's subnet only in the three-port topology.
+func explainFacts(tg *Target) domain.AccessFacts {
+	f := domain.AccessFacts{Management: append([]netip.Prefix(nil), tg.Management.Sources...)}
+	f.TwoPort = tg.Management.Name != "" && tg.Management.Name == tg.Uplink.Name
+	if !f.TwoPort {
+		f.ManagementSubnet = tg.Management.Subnet
+	}
+	return f
+}
+
+// forwardedGrid compares the compiled rules with the domain layer for every compiled forward, a few
+// peers and every external port, with the management facts the engine passes explain (explainFacts).
+// It returns how many tuples it checked and how many a rule decided.
 func forwardedGrid(t *testing.T, w *faultWorld, tg *Target) (checked, matched int) {
 	t.Helper()
 	world, err := domain.NewWorld(w.cfg, w.overlays)
@@ -477,11 +530,11 @@ func forwardedGrid(t *testing.T, w *faultWorld, tg *Target) (checked, matched in
 	}
 	idx, _ := domain.BuildIndex(w.cfg)
 	facts := domain.ForwardFacts{Identity: w.id}
-	mgmt := append(append([]netip.Prefix(nil), tg.Management.Sources...), tg.Management.Subnet)
+	access := explainFacts(tg)
 	entries := map[string]netip.Addr{domain.EntryUplink: netip.MustParseAddr("203.0.113.1"), domain.EntryManagement: netip.MustParseAddr("192.168.56.1")}
-	peers := []string{"198.51.100.7", "203.0.113.50", "8.8.8.8", "192.168.56.20", "192.168.56.5"}
+	peers := []string{"198.51.100.7", "203.0.113.50", "203.0.113.10", "8.8.8.8", "192.168.56.20", "192.168.56.5"}
 	for _, f := range domain.Forwards(w.cfg) {
-		if !f.Enabled {
+		if _, ok := tg.Forward(f.ID); !f.Enabled || !ok {
 			continue
 		}
 		st := idx.ForwardStatus(f, facts)
@@ -490,7 +543,7 @@ func forwardedGrid(t *testing.T, w *faultWorld, tg *Target) (checked, matched in
 			peer := netip.MustParseAddr(p)
 			for port := f.ExtFrom; port <= f.ExtTo; port++ {
 				q := domain.ForwardedQuery{Forward: f, Target: st.Target, Network: st.Network, Device: dev, Peer: peer, Protocol: f.Protocol, Port: port}
-				want := world.ForwardedDecision(q, domain.AccessFacts{Management: mgmt})
+				want := world.ForwardedDecision(q, access)
 				got := tg.Access.Winner(ForwardedTuple(peer, entries[f.Entry], f.Protocol, port, st.Target, f.TargetPortOf(port)))
 				wantID, gotID := want.Rule, ""
 				if got != nil {
@@ -618,6 +671,11 @@ func scenarioForward(t *testing.T) *Target {
 	w.addConfigRule(ruleA, `{name: web-down, source: {device: esp32-42}, destination: {uplink: true}, protocol: tcp, ports: [80], action: reset, cut_existing: true}`)
 	w.addConfigRule(ruleB, `{name: lab-office, source: {network: Lab}, destination: {cidr: 198.51.100.0/24}, action: reject}`)
 	w.ruleOverlay(`{target: {group: sensors}, rule: {action: drop, protocol: udp}}`, time.Second)
+	// the faults of the targets apply to the forwarded connections (M35b): a device fault of the uplink's forward,
+	// a group fault and an icmp MTU fault of the management forward's target
+	w.overlay(`{target: {device: esp32-42}, fault: {upload: {latency: 100ms, duplicate: 1%}, download: {latency: 50ms}}}`, 2*time.Second)
+	w.overlay(`{target: {device: esp32-43}, fault: {latency: 30ms}}`, 3*time.Second)
+	w.overlay(`{target: {device: esp32-43}, fault: {family: mtu, mtu: {size: 1300, mode: icmp}}}`, 4*time.Second)
 	return w.compile(func(in *Input) { in.ServiceNS = ServiceNSDefault })
 }
 
@@ -641,6 +699,34 @@ func describeForwards(tg *Target) string {
 		chains = append(chains, c.Name)
 	}
 	sort.Strings(chains)
+	// the chains of the prerouting hook with their priorities, and the rules of those that stand between the DNAT
+	// and the routing (the classification of forwarded connections, M35b)
+	b.WriteString("# prerouting hook\n")
+	var hook []Chain
+	for _, c := range tg.Nft.Chains {
+		if c.Base != nil && c.Base.Hook == "prerouting" {
+			hook = append(hook, c)
+		}
+	}
+	sort.SliceStable(hook, func(i, j int) bool { return hook[i].Base.Prio < hook[j].Base.Prio })
+	for _, c := range hook {
+		fmt.Fprintf(&b, "  %d %s %s\n", c.Base.Prio, c.Base.Type, c.Name)
+	}
+	for _, c := range hook {
+		if c.Base.Prio > -100 && c.Base.Prio < 0 {
+			fmt.Fprintf(&b, "# chain %s\n", c.Name)
+			for _, r := range c.Rules {
+				fmt.Fprintf(&b, "  %s\n", renderRule(r))
+			}
+		}
+	}
+	// the tc tree of the management interface, which carries the answers of the management forward
+	b.WriteString("# tc mgmt0\n")
+	if tr := tg.TreeOf("mgmt0"); tr != nil {
+		for _, l := range tr.Lines("mgmt0") {
+			fmt.Fprintf(&b, "  %s\n", l)
+		}
+	}
 	for _, name := range []string{"prerouting", ForwardReplyChain} {
 		fmt.Fprintf(&b, "# chain %s\n", name)
 		for _, c := range tg.Nft.Chains {

@@ -420,27 +420,6 @@ func TestAccessRulesJudgeAForwardedConnectionWithTheDeviceAsResponder(t *testing
 	}
 }
 
-func TestThePreviewNotesTheFaultsThatDoNotApplyToAForward(t *testing.T) {
-	a := netip.MustParseAddr
-	known := ForwardFacts{Identity: Identity{Addresses: map[string][]netip.Addr{idESP: {a("10.10.0.42")}}}}
-	// the example's faults select esp32-42: its own latency wins, and the mtu fault names a destination
-	w, f := forwardWorld(t, nil)
-	notes := w.ForwardFaultNotes([]Forward{f}, known)
-	if len(notes) != 1 || notes[0].Fault.ID != idFaultDev || notes[0].Fault.Family != FamilyImpairment || notes[0].Forward.ID != idForward {
-		t.Fatalf("notes = %+v", notes)
-	}
-	// without faults, or for a disabled forward, there is nothing to say
-	w, f = forwardWorld(t, func(c *model.Configuration) { c.Faults, c.Scenarios, c.Profiles = nil, nil, nil })
-	if notes := w.ForwardFaultNotes([]Forward{f}, known); len(notes) != 0 {
-		t.Fatalf("without faults: %+v", notes)
-	}
-	w, f = forwardWorld(t, nil)
-	f.Enabled = false
-	if notes := w.ForwardFaultNotes([]Forward{f}, known); len(notes) != 0 {
-		t.Fatalf("disabled: %+v", notes)
-	}
-}
-
 // A device that moved to a new address keeps its old one while a connection of its own still comes from
 // it (a stale neighbor entry, the address it had before); the forward sends to the new address all the
 // same, also when the old one sorts lower. Of two leases the newer one wins, of two confirmed neighbor

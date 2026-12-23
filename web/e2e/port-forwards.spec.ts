@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { FWD_ADMIN, FWD_RANGE, FWD_SENSOR, FWD_WEB, MockGateway, toast, withForwards, withNetworks } from './mock';
+import type { Explanation } from '../src/api/generated/model';
 
 // M35a, the UI of port forwarding (plan §2.17 "Networks" and "Device detail"): the uplink card and the
 // management card list their forwards with counter and status; add, edit, disable and delete go through
 // the form, the configuration draft, the unapplied-changes bar, the preview-and-apply drawer and the
 // concurrent-change dialog, never through commit-confirm; the gateway's messages stand at their fields; a
-// range; the device detail lists the forwards to the device with a link to edit them; the preview says
-// that faults do not apply to forwarded connections.
+// range; the device detail lists the forwards to the device with a link to edit them; faults apply to forwarded
+// connections (M35b): the preview and explain treat them like any other connection of the target.
 
 const ESP = 'a1b2c3d4-0000-4000-8000-000000000042';
 const SENSOR9 = 'a1b2c3d4-0000-4000-8000-000000000059';
@@ -180,9 +181,9 @@ test("port forwards: a port the gateway refuses is shown at its field, and Fix o
   await expect(forward(page, 'TCP 8444 → ESP32-42:8444').getByTestId('forward-mark')).toHaveCount(0);
 });
 
-test('port forwards: the preview says that faults do not apply to forwarded connections, and names the fault of the target', async ({ page }) => {
+test('port forwards: the preview lists the forwards and says that the faults of the target apply to them (M35b)', async ({ page }) => {
   await open(page);
-  // ESP32-42 has a fault overlay (sample lab): it does not impair the connections through esp-web
+  // ESP32-42 has a fault overlay (sample lab): since M35b it impairs the connections through esp-web too
   await forward(page, 'esp-web').getByRole('button', { name: 'Edit esp-web' }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit esp-web' });
   await dialog.getByLabel('Target port').fill('8080');
@@ -192,10 +193,13 @@ test('port forwards: the preview says that faults do not apply to forwarded conn
   await expect(forwards).toContainText('TCP 8080 from the uplink → device ESP32-42:8080');
   // a changed forward is CHANGED in the preview too, as on the cards
   await expect(forwards.getByTestId('preview-forward-mark')).toHaveText('CHANGED');
-  await expect(drawer(page).getByTestId('preview-forwards-note')).toContainText('Faults do not apply to forwarded connections');
-  await expect(drawer(page).getByTestId('preview-warnings')).toContainText(
-    'faults do not apply to forwarded connections (M35b): the impairment fault f0000000-0000-4000-8000-000000000001 of device ESP32-42 does not impair the connections through the forward esp-web',
+  // the note says that the faults and the rules of the target apply, from the device's view; the old note and warning are gone
+  await expect(drawer(page).getByTestId('preview-forwards-note')).toHaveText(
+    'The faults and the access rules of the target apply to the forwarded connections, with the device as responder: upload is what the device sends.',
   );
+  await expect(drawer(page)).not.toContainText('Faults do not apply to forwarded connections');
+  await expect(drawer(page)).not.toContainText('faults do not apply to forwarded connections');
+  await expect(drawer(page)).not.toContainText('does not impair the connections through the forward');
   // the disabled forward is not in effect after the change: it is not listed
   await expect(forwards).not.toContainText('esp-admin');
 });
@@ -209,6 +213,8 @@ test('port forwards: the device detail lists the forwards to the device, and Edi
   await expect(list.filter({ hasText: 'TCP 8080' })).toContainText('12 connections');
   await expect(list.filter({ hasText: 'TCP 8443' })).toContainText('from the management network');
   await expect(list.filter({ hasText: 'TCP 8443' })).toContainText('disabled');
+  // faults apply to forwarded connections (M35b): the card does not say otherwise
+  await expect(page.getByText('Faults do not apply to forwarded connections')).toHaveCount(0);
   await page.getByRole('link', { name: 'Edit the port forward esp-web' }).click();
   await expect(page).toHaveURL(/\/networks$/);
   const dialog = page.getByRole('dialog', { name: 'Edit esp-web' });
@@ -276,12 +282,13 @@ test('port forwards: from the management network in the three-port topology', as
   await expect(forward(page, 'TCP 2201').getByTestId('forward-mark')).toHaveText('NEW');
 });
 
-test("port forwards: explain shows a forwarded connection's forward, the access layer of the forward and its note on faults", async ({ page }) => {
+test("port forwards: explain shows a forwarded connection's forward, the access layer of the forward and the faults of its target", async ({ page }) => {
   // The card renders the forward of an answer (P31-M35a-08; the API test
   // TestExplainNamesTheForwardAndTheRuleThatDecidesAForwardedConnection covers the question, and flows.spec.ts the
-  // source "an address behind the uplink" that asks it). The mock answers with the shape the gateway gives for one:
-  // a peer behind the uplink, which is no device, to the uplink's address on a forwarded port; the test checks that
-  // the card renders it.
+  // source "an address behind the uplink" that asks it). The mock answers with the shape the gateway gives for one
+  // since M35b: a peer behind the uplink, which is no device, to the uplink's address on a forwarded port, with the
+  // faults of the target resolved with the device as responder; the test checks that the card renders them like
+  // those of any other connection.
   const gw = withForwards(withNetworks(MockGateway.sample()));
   gw.explanation = {
     generation: 42,
@@ -295,10 +302,16 @@ test("port forwards: explain shows a forwarded connection's forward, the access 
       target_ip: '10.10.0.42',
       target_port: 80,
       device: { id: ESP, name: 'ESP32-42' },
-      note: 'faults do not apply to forwarded connections (M35b)',
     },
-    faults: [],
-  };
+    faults: [
+      {
+        family: 'impairment',
+        winner: { family: 'impairment', id: 'f0000000-0000-4000-8000-000000000001', layer: 'config', level: 4, name: 'esp-slow', summary: '200 ms' },
+        overridden: [{ family: 'impairment', id: 'f0000000-0000-4000-8000-000000000002', layer: 'config', name: 'iot-slow', reason: 'level 4 beats level 8' }],
+      },
+    ],
+    kernel: { fault_id: 3, mark_upload: '0x00000030', mark_download: '0x00010030' },
+  } as Explanation;
   await open(page, '/faults', gw);
   const explain = page.getByRole('region', { name: 'Explain' });
   await explain.getByLabel('Device').selectOption({ label: 'ESP32-42' });
@@ -307,8 +320,11 @@ test("port forwards: explain shows a forwarded connection's forward, the access 
   const result = page.getByTestId('explain-result');
   await expect(result).toContainText('by the port forward (no rule decided) — no rule decided; the forward esp-web accepts it');
   await expect(result.getByTestId('explain-forward')).toContainText('port forward esp-web from the uplink to ESP32-42:80');
-  await expect(result.getByTestId('explain-forward')).toContainText('faults do not apply to forwarded connections (M35b)');
-  await expect(result).toContainText('No fault applies');
+  await expect(result.getByTestId('explain-forward')).not.toContainText('do not apply');
+  await expect(result).not.toContainText('No fault applies');
+  await expect(result.getByTestId('explain-family')).toHaveCount(1);
+  await expect(result.getByTestId('explain-family')).toContainText('Impairment: fault esp-slow (200 ms) wins (configuration, level 4)');
+  await expect(result.getByTestId('explain-family')).toContainText('fault iot-slow lost: level 4 beats level 8');
 });
 
 test('port forwards: enabling a disabled forward and changing a target say that the change is not applied yet', async ({ page }) => {

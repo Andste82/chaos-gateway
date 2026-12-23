@@ -161,8 +161,10 @@ type AccessPlan struct {
 	Responder bool `json:"responder,omitempty"`
 	// PeerNonUplink are the prefixes the destination "uplink" excludes in the responder form, where it
 	// is matched against the peer of a forwarded connection: NonUplink and the management network (its
-	// sources and its own subnet, plan §2.4), so a peer in the management network is not "uplink" even
-	// when allowed_sources is unset or narrower. Nil when it adds nothing to NonUplink.
+	// sources and, in the three-port topology, its own subnet, plan §2.4; managementPeers), so a peer in
+	// the management network is not "uplink" even when allowed_sources is unset or narrower. In the
+	// two-port topology the subnet is the uplink's own and only the allowed sources are excluded, as in
+	// the domain layer (ForwardedQuery.ResponderQuery). Nil when it adds nothing to NonUplink.
 	PeerNonUplink []netip.Prefix `json:"peer_non_uplink,omitempty"`
 }
 
@@ -627,10 +629,7 @@ func (t *Target) compileAccess(in Input, idx *domain.Index) {
 	}
 	plan.Responder = len(t.Forwards) > 0
 	if plan.Responder {
-		peers := append(append([]netip.Prefix(nil), plan.NonUplink...), t.Management.Sources...)
-		if t.Management.Subnet.IsValid() {
-			peers = append(peers, t.Management.Subnet)
-		}
+		peers := append(append([]netip.Prefix(nil), plan.NonUplink...), t.managementPeers()...)
 		if peers = domain.CollapsePrefixes(peers); !slices.Equal(peers, plan.NonUplink) {
 			plan.PeerNonUplink = peers
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sort"
 
 	"github.com/Andste82/chaos-gateway/internal/bird"
@@ -47,6 +48,9 @@ const (
 	PMTUTableFirst = PolicyTable + 3
 	// PMTURulePriority is before the policy rules and after the rule of the service selection.
 	PMTURulePriority = PolicyRulePriority - 50
+	// PMTUReplyRulePriority is the priority of the mirrors' rules for the replies of a management-side
+	// forward: in front of their own rule (ForwardReplyRulePriority, pmtuReplyRouting).
+	PMTUReplyRulePriority = ForwardReplyRulePriority - 5
 	// PMTUClassifyChain is the chain of the second lookup, jumped to from the classify chain.
 	PMTUClassifyChain = "classify_pmtu"
 	pmtuChainPrefix   = "pmtu_"
@@ -137,6 +141,10 @@ type pmtuBuild struct {
 	// hostRules are the rules of the MTU faults that name a hostname (hostnames.go), in front of the
 	// lookup levels of the MTU lookup chain.
 	hostRules []Rule
+	// rmaps and rhostRules are the maps and the hostname rules of the sources as the responders of
+	// forwarded connections (forwardfaults.go), as in faultBuild.
+	rmaps      []MapDef
+	rhostRules []Rule
 }
 
 // compilePMTU resolves the winning MTU faults of every source, gives the icmp sizes their mirror
@@ -167,33 +175,59 @@ func (t *Target) compilePMTU(in Input, w *domain.World, sources []domain.Source,
 		return k
 	}
 	cells := 0
-	for i, src := range sources {
-		tab, err := w.Table(src, domain.FamilyMTU)
+	// table builds the MTU table of a source (as the responder of forwarded connections with notUplink)
+	// and registers the winners of its entries; ok is false when it cannot be built (the problem is
+	// reported)
+	table := func(src domain.Source, notUplink []netip.Prefix) (tab domain.Table, ok bool) {
+		var err error
+		if notUplink != nil {
+			tab, err = w.ResponderTable(src, domain.FamilyMTU, notUplink)
+		} else {
+			tab, err = w.Table(src, domain.FamilyMTU)
+		}
 		if err != nil {
 			var big *domain.TableTooLargeError
 			if errors.As(err, &big) {
 				t.classificationProblem(fmt.Sprintf("the MTU faults of %s select so many different destinations and ports that the classification maps would need more than %d cells; remove some of the faults that name a destination or ports", sourceName(idx, src), domain.MaxTableCells), big.Faults)
-				return
+				return tab, false
 			}
 			t.errorf(CodeFaultInvalid, "", "the MTU table of a source cannot be built: %v", err)
-			return
+			return tab, false
 		}
 		if cells += tab.Cells; cells > MaxCompileCells {
 			t.classificationProblem(fmt.Sprintf("the MTU classification of all sources needs more than %d cells; remove some of the faults that name a destination or ports", MaxCompileCells), nil)
-			return
+			return tab, false
 		}
-		tables[i] = tab
-		t.addCoverage(tab)
 		for _, e := range tab.Entries {
 			if e.Winner == nil || e.Winner.MTU == nil {
 				continue
 			}
 			register(*e.Winner)
 		}
+		return tab, true
+	}
+	for i, src := range sources {
+		tab, ok := table(src, nil)
+		if !ok {
+			return
+		}
+		tables[i] = tab
+		t.addCoverage(tab)
 	}
 	hostRules, ok := t.hostFaultRules(tables, sources, func(c domain.Candidate, _ domain.Source) (string, bool) { return register(c), true })
 	if !ok {
 		return
+	}
+	// the tables of the sources as the responders of forwarded connections (forwardfaults.go), nil
+	// when they are the tables above
+	var rtables []domain.Table
+	if notUplink := t.responderNotUplink(w, domain.FamilyMTU); notUplink != nil {
+		rtables = make([]domain.Table, len(sources))
+		for i, src := range sources {
+			if rtables[i], ok = table(src, notUplink); !ok {
+				return
+			}
+		}
 	}
 	if len(keys) == 0 {
 		return
@@ -246,22 +280,37 @@ func (t *Target) compilePMTU(in Input, w *domain.World, sources []domain.Source,
 	for i, k := range keys {
 		ordinal[k] = i
 	}
-	byLevel, _, ok := t.classElements(sources, tables, func(i, j int) (int, bool) {
-		e := tables[i].Entries[j]
-		if e.Winner == nil || e.Winner.MTU == nil {
-			return 0, false
+	idOf := func(tables []domain.Table) func(i, j int) (int, bool) {
+		return func(i, j int) (int, bool) {
+			e := tables[i].Entries[j]
+			if e.Winner == nil || e.Winner.MTU == nil {
+				return 0, false
+			}
+			return ordinal[baseKey(*e.Winner)], true
 		}
-		return ordinal[baseKey(*e.Winner)], true
-	}, func(id int) string { return faults[keys[id]].Chain })
+	}
+	chainOf := func(id int) string { return faults[keys[id]].Chain }
+	byLevel, _, ok := t.classElements(sources, tables, idOf(tables), chainOf)
 	if !ok {
 		return
 	}
 	t.pmtuBuild = &pmtuBuild{maps: classMapDefs(byLevel)}
+	if rtables != nil {
+		rByLevel, _, ok := t.classElements(sources, rtables, idOf(rtables), chainOf)
+		if !ok {
+			return
+		}
+		t.pmtuBuild.rmaps = classMapDefs(rByLevel)
+	}
+	responder := t.responder()
 	for _, hr := range hostRules {
 		t.pmtuBuild.hostRules = append(t.pmtuBuild.hostRules, newRule(append(append([]any(nil), hr.expr...), gotoChain(faults[hr.key].Chain))...))
+		if responder {
+			t.pmtuBuild.rhostRules = append(t.pmtuBuild.rhostRules, newRule(append(append([]any(nil), hr.rexpr...), gotoChain(faults[hr.key].Chain))...))
+		}
 	}
 	for _, f := range t.PMTU {
-		t.pmtuBuild.chains = append(t.pmtuBuild.chains, f.chain())
+		t.pmtuBuild.chains = append(t.pmtuBuild.chains, f.chain(responder))
 		t.pmtuBuild.counters = append(t.pmtuBuild.counters, f.CounterUp, f.CounterDown)
 		if f.CounterDrop != "" {
 			t.pmtuBuild.counters = append(t.pmtuBuild.counters, f.CounterDrop)
@@ -273,11 +322,11 @@ func (t *Target) compilePMTU(in Input, w *domain.World, sources []domain.Source,
 }
 
 // chain is the mark chain of an MTU winner: it counts the packet in the counter of its direction and
-// does what the mode says.
-func (f PMTUFault) chain() Chain {
+// does what the mode says. byMark reads the direction from the mark, as markChain does.
+func (f PMTUFault) chain(byMark bool) Chain {
 	rules := []Rule{
-		newRule(match(ctKey("direction"), "==", "original"), counter(f.CounterUp)),
-		newRule(match(ctKey("direction"), "==", "reply"), counter(f.CounterDown)),
+		newRule(directionMatch(Upload, byMark), counter(f.CounterUp)),
+		newRule(directionMatch(Download, byMark), counter(f.CounterDown)),
 	}
 	switch f.Mode {
 	case PMTUModeICMP:
@@ -294,16 +343,18 @@ func (f PMTUFault) chain() Chain {
 	return Chain{Name: f.Chain, Rules: rules}
 }
 
+// pmtuTab is a mirror table in use: its index and the size it locks in.
+type pmtuTab struct{ index, size int }
+
 // pmtuRouting writes the mirror tables: for every index in use a copy of the policy table's routes
 // with the size locked in, and the rule that sends traffic marked with the index through it.
 func (t *Target) pmtuRouting() {
 	if len(t.PMTUTables) == 0 {
 		return
 	}
-	type tbl struct{ index, size int }
-	var tabs []tbl
+	var tabs []pmtuTab
 	for s, i := range t.PMTUTables {
-		tabs = append(tabs, tbl{i, s})
+		tabs = append(tabs, pmtuTab{i, s})
 	}
 	sort.Slice(tabs, func(i, j int) bool { return tabs[i].index < tabs[j].index })
 	policy := make([]executor.Route, 0, len(t.Routes))
@@ -320,6 +371,38 @@ func (t *Target) pmtuRouting() {
 		}
 		t.Rules = append(t.Rules, executor.Rule{Action: "add", Family: 4, Priority: PMTURulePriority,
 			Fwmark: fmt.Sprintf("0x%x/0x%x", PMTUMarkOf(x.index), PMTUMarkMask), Table: table})
+	}
+	t.pmtuReplyRouting(tabs)
+}
+
+// pmtuReplyRouting lets an MTU fault in icmp mode reach the replies of a management-side forward
+// (M35b, D43): their rule (ForwardReplyMark, priority 925) comes before the mirrors' (950), so they
+// would take table 101 without the size. While a forward from the management side is compiled, every
+// mirror table also holds the routes of table 101 to the management interface's own subnet with the size
+// locked in, and a rule in front of 925 sends a reply with both marks to a peer in that subnet there. A
+// peer behind the management network's router takes table 101 as before, without the size: the mirror's
+// default is the uplink, and such a reply must never leave through it. The device's own traffic with the
+// PMTU mark to the management subnet takes the mirror's route of the subnet too, out through the
+// management interface, where the management guard (rules.go) drops it as it drops it on the uplink.
+func (t *Target) pmtuReplyRouting(tabs []pmtuTab) {
+	if !t.managementReplies() || !t.forwardsFrom(domain.EntryManagement) {
+		return
+	}
+	var subnet []executor.Route
+	for _, r := range t.Routes {
+		if r.Table == ForwardReplyTable && r.Dst != "default" && r.Type == "" {
+			subnet = append(subnet, r)
+		}
+	}
+	for _, x := range tabs {
+		table := PMTUTableOf(x.index)
+		for _, r := range subnet {
+			r.Table, r.MTU = table, x.size
+			t.Routes = append(t.Routes, r)
+		}
+		t.Rules = append(t.Rules, executor.Rule{Action: "add", Family: 4, Priority: PMTUReplyRulePriority,
+			Fwmark: fmt.Sprintf("0x%x/0x%x", ForwardReplyMarkBit|PMTUMarkOf(x.index), ForwardReplyMarkBit|PMTUMarkMask),
+			To:     t.Management.Subnet.String(), Table: table})
 	}
 }
 

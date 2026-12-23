@@ -475,7 +475,7 @@ useApiScreen('this device', () => [
             </li>
           </ul>
           <p v-if="forwardBlocked" class="mt-2 mb-0 text-xs text-text-2" data-testid="device-forwards-blocked">{{ forwardBlocked }}</p>
-          <p class="mt-2 mb-0 text-xs text-text-3">Faults do not apply to forwarded connections; the access rules do.</p>
+          <p class="mt-2 mb-0 text-xs text-text-3">The device's faults and the access rules apply to forwarded connections too, with the device as responder.</p>
         </SectionCard>
 
         <SectionCard title="Identity">

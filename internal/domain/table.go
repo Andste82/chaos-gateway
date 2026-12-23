@@ -317,6 +317,12 @@ func elementary(cover []span, limit uint64) []span {
 // whose addresses are not known. A destination that names nothing known (an unknown network)
 // has no spans and matches nothing, like destinationMatches.
 func (w *World) destSpans(d *model.Destination) (spans []span, ok bool) {
+	return w.destSpansNotUplink(d, nil)
+}
+
+// destSpansNotUplink is destSpans with prefixes the destination `uplink` does not match besides the
+// configured networks and the management sources (Query.NotUplink).
+func (w *World) destSpansNotUplink(d *model.Destination, notUplink []netip.Prefix) (spans []span, ok bool) {
 	switch {
 	case d.Hostname != nil:
 		return nil, false
@@ -329,6 +335,11 @@ func (w *World) destSpans(d *model.Destination) (spans []span, ok bool) {
 		}
 		for _, p := range w.mgmt {
 			known = append(known, prefixSpan(p))
+		}
+		for _, p := range notUplink {
+			if p.Addr().Is4() {
+				known = append(known, prefixSpan(p.Masked()))
+			}
 		}
 		return complementSpans(known), true
 	case d.Network != nil:
@@ -556,6 +567,30 @@ type tableResult struct {
 // and a port-only candidate meet in it. Every other cell is skipped without looking at it. The
 // build is refused with a *TableTooLargeError when the cells to look at exceed MaxTableCells.
 func (w *World) Table(src Source, family string) (Table, error) {
+	return w.table(src, family, nil)
+}
+
+// ResponderTable is the table of a source as the responder of forwarded connections (M35b, D43): the
+// destination of an entry is the peer, and the destination `uplink` does not match the prefixes of
+// notUplink (the management sources and the management interface's subnet, Query.NotUplink), so the
+// table's lookup gives what Resolve gives the responder query (ForwardedQuery.ResponderQuery). With no
+// such prefix it is Table.
+func (w *World) ResponderTable(src Source, family string, notUplink []netip.Prefix) (Table, error) {
+	return w.table(src, family, notUplink)
+}
+
+// SelectsUplink reports whether a fault of the family (a profile's part included) names the destination
+// `uplink`: only then does a ResponderTable differ from the Table of the same source.
+func (w *World) SelectsUplink(family string) bool {
+	for _, c := range w.candidates() {
+		if c.Family == family && c.Match.Destination != nil && c.Match.Destination.Uplink != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) table(src Source, family string, notUplink []netip.Prefix) (Table, error) {
 	if family != FamilyImpairment && family != FamilyMTU {
 		return Table{}, fmt.Errorf("domain: the family %s has no classification table (it is not selected by destination and port)", family)
 	}
@@ -567,6 +602,9 @@ func (w *World) Table(src Source, family string) (Table, error) {
 	var sels []PortSel
 	var key strings.Builder
 	key.WriteString(family)
+	for _, p := range notUplink {
+		key.WriteString("!" + p.String())
+	}
 	for ci, c := range w.candidates() {
 		if c.Family != family || !w.scopeMatches(c.Scope, src.Subject) {
 			continue
@@ -574,7 +612,7 @@ func (w *World) Table(src Source, family string) (Table, error) {
 		fmt.Fprintf(&key, ",%d", ci)
 		x := tableCand{c: c}
 		if c.Match.Destination != nil {
-			spans, ok := w.destSpans(c.Match.Destination)
+			spans, ok := w.destSpansNotUplink(c.Match.Destination, notUplink)
 			if !ok {
 				unresolved = append(unresolved, c) // a hostname: it takes no part in the table
 				continue

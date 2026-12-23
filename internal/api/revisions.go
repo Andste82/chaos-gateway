@@ -300,11 +300,10 @@ func (s *Server) PreviewRevision(c *gin.Context, revisionId model.RevisionId) {
 		if p.Base != 0 {
 			_, base, _ = s.cfg.Store.Get(p.Base)
 		}
-		fwds, notes := s.previewForwards(cand, base)
-		if len(fwds) > 0 {
+		if fwds := s.previewForwards(cand, base); len(fwds) > 0 {
 			body["port_forwards"] = fwds
 		}
-		body["warnings"] = append(warnings, notes...)
+		body["warnings"] = warnings
 	}
 	if len(p.Capacity) > 0 {
 		cs := make([]gin.H, 0, len(p.Capacity))

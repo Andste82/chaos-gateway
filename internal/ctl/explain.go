@@ -134,7 +134,10 @@ func printExplanation(w io.Writer, ex *model.Explanation, dst, protocol string, 
 		if fw.TargetIp != nil {
 			fmt.Fprintf(w, " on %s", *fw.TargetIp)
 		}
-		fmt.Fprintf(w, "; %s\n", fw.Note)
+		if fw.Note != nil && *fw.Note != "" {
+			fmt.Fprintf(w, "; %s", *fw.Note)
+		}
+		fmt.Fprintln(w)
 	}
 	if len(ex.Faults) == 0 {
 		fmt.Fprintln(w, "faults: none")

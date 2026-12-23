@@ -253,7 +253,7 @@ async function run() {
         A forwarded connection: port forward {{ result.forward.name ?? result.forward.id }} from the
         {{ result.forward.entry === 'management' ? 'management network' : 'uplink' }} to
         <span class="mono">{{ result.forward.device?.name ?? result.forward.target_ip ?? 'its device' }}:{{ result.forward.target_port }}</span>.
-        {{ result.forward.note }}
+        Its faults are those of the target, matched with the device as responder.
       </p>
       <p v-if="result.access.verdict !== 'allow'" class="m-0 text-[13px] text-text-2">The faults below take effect only for traffic that is allowed.</p>
       <p v-if="result.faults.length === 0" class="m-0 text-text-2">No fault applies: the traffic passes unimpaired.</p>

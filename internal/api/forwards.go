@@ -107,13 +107,13 @@ func (s *Server) GetPortForward(c *gin.Context, forwardId model.Ref, params mode
 	s.write(c, notFound("port forward", forwardId))
 }
 
-// previewForwards are the enabled forwards of a revision as the preview lists them (M35a), with the
-// warnings that faults do not apply to the connections through them (M35b) where a fault selects
-// their target. base is the active configuration, nil before the first revision.
-func (s *Server) previewForwards(cfg, base *model.Configuration) ([]model.PreviewPortForward, []gin.H) {
+// previewForwards are the enabled forwards of a revision as the preview lists them (M35a). Faults apply to
+// the connections through them (M35b, D43): faults_apply is true for each. base is the active
+// configuration, nil before the first revision.
+func (s *Server) previewForwards(cfg, base *model.Configuration) []model.PreviewPortForward {
 	fs := domain.Forwards(cfg)
 	if len(fs) == 0 {
-		return nil, nil
+		return nil
 	}
 	idx, _ := domain.BuildIndex(cfg)
 	var before map[string]model.PortForward
@@ -127,7 +127,7 @@ func (s *Server) previewForwards(cfg, base *model.Configuration) ([]model.Previe
 			continue
 		}
 		pf := model.PreviewPortForward{Id: id, Protocol: model.PortForwardProtocol(f.Protocol), Entry: model.PortForwardEntry(f.Entry),
-			ExternalPorts: f.ExternalPorts(), Target: idx.TargetLabel(f), TargetPorts: f.TargetPorts()}
+			ExternalPorts: f.ExternalPorts(), Target: idx.TargetLabel(f), TargetPorts: f.TargetPorts(), FaultsApply: true}
 		if f.Name != "" {
 			pf.Name = ptr(f.Name)
 		}
@@ -136,29 +136,7 @@ func (s *Server) previewForwards(cfg, base *model.Configuration) ([]model.Previe
 		}
 		out = append(out, pf)
 	}
-	world, err := domain.NewWorld(cfg, s.cfg.Engine.Snapshot().Overlays)
-	if err != nil {
-		return out, nil
-	}
-	facts, _ := s.cfg.Engine.ForwardFacts(cfg)
-	var warnings []gin.H
-	for _, n := range world.ForwardFaultNotes(fs, facts) {
-		fault := n.Fault.Name
-		if fault == "" {
-			fault = n.Fault.ID
-		}
-		if n.Fault.IsProfilePart() {
-			fault += " (profile " + n.Fault.ProfileName + ")"
-		}
-		fwd := n.Forward.Name
-		if fwd == "" {
-			fwd = n.Forward.ID
-		}
-		warnings = append(warnings, gin.H{"code": "faults_not_on_forwards", "path": "/port_forwards/" + n.Forward.ID,
-			"message": domain.FaultsNotOnForwards + ": the " + n.Fault.Family + " fault " + fault + " of " + idx.TargetLabel(n.Forward) +
-				" does not impair the connections through the forward " + fwd})
-	}
-	return out, warnings
+	return out
 }
 
 // sameJSON reports whether two values have the same JSON form.

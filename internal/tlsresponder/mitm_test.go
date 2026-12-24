@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -384,14 +385,21 @@ func newInterceptRig(t *testing.T, o riglOpt) *interceptRig {
 	return ir
 }
 
+// freeAddr is an address that nothing listens on. Its port is below the kernel's ephemeral range (32768 and up by default), so no
+// connection or listener on port 0 of a test running alongside takes it before the proxy binds it (nightly run 51549736561: the
+// proxy found its port taken and the rig then reached whoever held it).
 func freeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for range 100 {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", 20000+rand.IntN(12000)))
+		if err != nil {
+			continue
+		}
+		defer func() { _ = ln.Close() }()
+		return ln.Addr().String()
 	}
-	defer func() { _ = ln.Close() }()
-	return ln.Addr().String()
+	t.Fatal("no free port below the ephemeral range")
+	return ""
 }
 
 // device is an HTTP client that reaches the server through the responder, as a device behind the gateway does, and trusts the

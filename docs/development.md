@@ -667,8 +667,11 @@ over from before a restart are bounded too.
 
 This runs synchronously, right after the commit, in the same owner turn: a sibling candidate based
 on the revision that just got superseded is reclaimed immediately, so a concurrent apply of it that
-is already in flight (a second admin editing at the same time) finds it gone (`not_found`) rather
-than getting `revision_conflict` with the new active id. A deferred prune would preserve that
+is already in flight (a second admin editing at the same time) mostly finds it gone (`not_found`)
+rather than getting `revision_conflict` with the new active id. The API checks an apply before it
+reaches the owner, though, so a check that reads the store between the commit and the prune finds the
+candidate on a base that is no longer active and answers `revision_conflict`: the loser gets one of
+the two, never a second apply. A deferred prune would preserve that
 response, but on the fake clock this codebase tests with it would arm an extra timer indistinguishable
 from the ones several tests wait for with `clock.Fake.BlockUntil`, which is worse: it was tried and
 reverted after it silently broke unrelated WireGuard and routing status tests by letting their own

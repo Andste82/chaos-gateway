@@ -16,7 +16,7 @@ platform=${1:-}
 image=${2:-chaos-gateway:${CHAOSGW_VERSION:-latest}}
 kea_version=3.0.3
 bird_version=2.18
-mitmproxy_version=12.2.3
+mitmproxy_version=12.3.2
 
 fail() {
 	echo "image smoke test failed${platform:+ ($platform)}: $*" >&2

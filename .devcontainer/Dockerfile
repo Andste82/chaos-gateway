@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # --- Go (official toolchain) --------------------------------------------------
 ENV PATH=/usr/local/go/bin:$PATH
-RUN GO_VERSION=1.27.1 && ARCH="$(dpkg --print-architecture)" \
+RUN GO_VERSION=1.27.5 && ARCH="$(dpkg --print-architecture)" \
     && curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${ARCH}.tar.gz" -o /tmp/go.tgz \
     && tar -C /usr/local -xzf /tmp/go.tgz \
     && rm /tmp/go.tgz \
@@ -100,7 +100,7 @@ RUN set -eux; \
     ls -l /boot/vmlinuz-*
 
 # --- mitmproxy (TLS interception sidecar, spike S4) ---------------------------
-ARG MITMPROXY_VERSION=12.2.3
+ARG MITMPROXY_VERSION=12.3.2
 RUN python3 -m venv /opt/mitm-venv \
     && /opt/mitm-venv/bin/pip install --no-cache-dir "mitmproxy==${MITMPROXY_VERSION}" \
     && /opt/mitm-venv/bin/mitmdump --version
@@ -108,7 +108,7 @@ RUN python3 -m venv /opt/mitm-venv \
 # --- Go tools -----------------------------------------------------------------
 # Project-specific generators (oapi-codegen) are pinned in go.mod as `go tool`
 # dependencies, not here.
-ARG GOLANGCI_LINT_VERSION=v2.14.0
+ARG GOLANGCI_LINT_VERSION=v2.16.0
 RUN curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/${GOLANGCI_LINT_VERSION}/install.sh \
         | sh -s -- -b /usr/local/bin "${GOLANGCI_LINT_VERSION}" \
     && golangci-lint version
@@ -116,7 +116,7 @@ RUN curl -fsSL https://raw.githubusercontent.com/golangci/golangci-lint/${GOLANG
 # --- Node.js LTS + Playwright system dependencies -----------------------------
 # Browser binaries match the project's @playwright/test version and are installed
 # by `npx playwright install chromium`; only their OS libraries are baked in here.
-ARG PLAYWRIGHT_VERSION=1.63.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && npx -y "playwright@${PLAYWRIGHT_VERSION}" install-deps chromium \

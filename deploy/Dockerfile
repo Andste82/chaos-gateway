@@ -17,7 +17,7 @@ COPY api ../api
 COPY web ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.1 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -37,7 +37,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
       -ldflags "-s -w -X github.com/Andste82/chaos-gateway/internal/version.Version=${VERSION} -X github.com/Andste82/chaos-gateway/internal/version.Commit=${COMMIT} -X github.com/Andste82/chaos-gateway/internal/version.Date=${DATE}" \
       -o /out/ ./cmd/...
 
-FROM ubuntu:26.04@sha256:f144425ff09be612d6d9ad965196e9cdc23dae1f42110a8a11a3e9a8198759f7
+FROM ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 # the executor runs these tools (plan §3.4; bird2 gives it `bird -p` and `birdc`, and the BIRD container
 # runs the daemon from the same image; kmod gives it `modprobe` for the kernel modules the host setup did not load; tcpdump is for
 # the administrator, who runs `docker compose exec exec tcpdump -i br-iot`, the gateway's own captures are AF_PACKET sockets, M17).
@@ -47,7 +47,7 @@ ARG KEA_VERSION=3.0.3-1
 ARG BIRD_VERSION=2.18-1
 # the interception proxy (plan §2.8, §3.7, M22): mitmproxy in a virtualenv of its own, pinned to the version the tests of the
 # sidecar run against (.devcontainer/Dockerfile has the same pin); the Python of the core is none, it is the sidecar's alone
-ARG MITMPROXY_VERSION=12.2.3
+ARG MITMPROXY_VERSION=12.3.2
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
         iproute2 nftables iptables ethtool procps wireguard-tools "bird2=${BIRD_VERSION}" conntrack kmod tcpdump \
         "kea-dhcp4-server=${KEA_VERSION}" \

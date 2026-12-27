@@ -1,5 +1,5 @@
 # Python tooling for `make generate` and `make check-spec` (installed into .venv by `make tools`).
-openapi-python-client==0.29.1
+openapi-python-client==0.30.0
 openapi-spec-validator
 PyYAML
 jsonschema

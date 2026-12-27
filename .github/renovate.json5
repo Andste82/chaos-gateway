@@ -32,6 +32,12 @@
       groupName: 'Go modules',
     },
     {
+      description: 'oapi-codegen writes the generated server and model, which a pull request has to bring along',
+      matchPackageNames: ['github.com/oapi-codegen/oapi-codegen/v2'],
+      groupName: 'oapi-codegen',
+      prBodyNotes: ['Run `make generate-go` and commit what it changes: `make check-generated` in CI fails until then.'],
+    },
+    {
       description: 'the Go version: go.mod, the build stage of the image and the devcontainer',
       matchPackageNames: ['go', 'golang'],
       groupName: 'Go',
@@ -65,9 +71,23 @@
       automerge: true,
     },
     {
+      description: 'the Python and Node of the workflows: mitmproxy and the Python tooling run on that Python, the web app on that Node',
+      matchManagers: ['github-actions'],
+      matchDepNames: ['python', 'node'],
+      groupName: 'Python and Node of the workflows',
+      automerge: false,
+    },
+    {
       description: 'the release workflow runs on a tag only, so CI does not test its actions',
       matchFileNames: ['.github/workflows/image.yml', '.github/workflows/release-install.yml'],
       automerge: false,
+    },
+    {
+      description: 'another Ubuntu release is a decision of the project (plan §3.7: the pinned Kea and BIRD are those of 26.04), not an update',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['ubuntu'],
+      matchUpdateTypes: ['major', 'minor'],
+      enabled: false,
     },
     {
       description: 'the base images of the image and the devcontainer',
@@ -85,6 +105,12 @@
       description: 'Kea and BIRD, pinned to the packages of Ubuntu 26.04 (plan §3.7)',
       matchPackageNames: ['kea-dhcp4-server', 'bird2'],
       groupName: 'Kea and BIRD',
+      // a package is in the suite of the release, and in the updates and the security suite once it has an update
+      registryUrls: [
+        'https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main,universe&binaryArch=amd64',
+        'https://archive.ubuntu.com/ubuntu?suite=resolute-security&components=main,universe&binaryArch=amd64',
+        'https://archive.ubuntu.com/ubuntu?suite=resolute&components=main,universe&binaryArch=amd64',
+      ],
     },
     {
       description: 'the Python tooling of make tools, of the examples and of the client',
@@ -113,7 +139,6 @@
       depNameTemplate: 'kea-dhcp4-server',
       datasourceTemplate: 'deb',
       versioningTemplate: 'deb',
-      registryUrlTemplate: 'https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main,universe&binaryArch=amd64',
     },
     {
       customType: 'regex',
@@ -123,7 +148,6 @@
       depNameTemplate: 'bird2',
       datasourceTemplate: 'deb',
       versioningTemplate: 'deb',
-      registryUrlTemplate: 'https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main,universe&binaryArch=amd64',
     },
     {
       customType: 'regex',

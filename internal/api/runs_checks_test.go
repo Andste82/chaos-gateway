@@ -63,7 +63,11 @@ func (g *gw) afterRead(clk *clock.Fake) {
 			g.t.Fatal("the checks do not read the connections")
 		}
 		clk.Advance(250 * time.Millisecond)
-		time.Sleep(2 * time.Millisecond)
+		// the poll gets up to 100 ms of real time before the clock moves on: a busy machine (-race, the whole suite) would
+		// otherwise see the fake clock run past a window of 20 s before the check read once (CI run 52165490795)
+		for wait := time.Now().Add(100 * time.Millisecond); g.k.ConntrackReads() <= n && time.Now().Before(wait); {
+			time.Sleep(2 * time.Millisecond)
+		}
 	}
 }
 

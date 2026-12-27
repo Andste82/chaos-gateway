@@ -703,13 +703,15 @@ func TestALowDiskRefusesNewCapturesAndStopsRunningOnes(t *testing.T) {
 	if len(g.cap.Opened()) != 1 {
 		t.Errorf("the refused capture reached the executor: %d requests", len(g.cap.Opened()))
 	}
+	// the events are delivered asynchronously: under load the last one is not there yet when the capture reads as stopped
 	types := map[string]map[string]any{}
+	deadline := time.After(5 * time.Second)
 loop:
-	for {
+	for types["capture_started"] == nil || types["capture_stopped"] == nil || types["disk_low"] == nil {
 		select {
 		case ev := <-sub:
 			types[ev.Type] = ev.Data
-		default:
+		case <-deadline:
 			break loop
 		}
 	}

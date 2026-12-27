@@ -8230,7 +8230,7 @@ Python clients and checks that they compile and import. CI runs all three.
 
 ## CI
 
-`.github/workflows/ci.yml`: level 0 with the generated-code checks and the example suites of `clients/examples` (`make test-examples`, M18), the job `docs` (the shell examples of `docs/*.md` against the simulated gateway,
+`.github/workflows/ci.yml`: level 0 with the generated-code checks and the example suites of `clients/examples` (`make test-examples`, M18), the job `vuln` (`make vuln`: govulncheck fails on a known vulnerability the code reaches, in a module or in the Go version of `go.mod`; the nightly job `vuln` checks `main` every night, as the database grows), the job `docs` (the shell examples of `docs/*.md` against the simulated gateway,
 `make test-docs`, M30), the Playwright tests, the
 testbed tests in a VM and in a privileged container, the browser flows of the web app against the real stack
 (`testbed-ui`, a privileged container that builds the app and installs Chromium first; the flows of M12, M13 and M14), the arm64 job (multi-arch image build,

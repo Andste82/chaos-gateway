@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  GOLANGCI_LINT_VERSION: v2.14.0
+  GOLANGCI_LINT_VERSION: v2.16.0
 
 # Every job has a timeout-minutes of its own (without one a hung job runs for the 6 hours of GitHub's default), about twice the longest run
 # seen so far (tools/ciconfig checks that none is missing): level0 26 minutes (85.8 once), testbed-vm 152 (-vm-timeout 4h is below its
@@ -57,7 +57,7 @@ jobs:
       - name: Install mitmproxy
         run: |
           python -m venv "$RUNNER_TEMP/mitm"
-          "$RUNNER_TEMP/mitm/bin/pip" install -q mitmproxy==12.2.3
+          "$RUNNER_TEMP/mitm/bin/pip" install -q mitmproxy==12.3.2
           echo "CHAOSGW_MITM_PYTHON=$RUNNER_TEMP/mitm/bin/python" >> "$GITHUB_ENV"
           echo "CHAOSGW_REQUIRE_MITMPROXY=1" >> "$GITHUB_ENV"
       - run: make test
@@ -65,6 +65,18 @@ jobs:
       - run: make test-examples
       # 7 minutes of fuzzing on the executor's interface and the NTP packet parser (plan M3, M29, M34: seven targets, a minute each); the nightly run goes longer
       - run: make fuzz
+
+  # The known vulnerabilities (govulncheck, the Go vulnerability database): a module or the Go version of go.mod with a vulnerability the code
+  # reaches fails the job; the nightly job vuln runs the same check on main, so a vulnerability published after the last push is found too.
+  vuln:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make vuln
 
   # The examples of the user documentation (M30): the shell examples of docs/*.md run against a gateway on the simulated kernel with the real
   # engine, their printed output is compared with what the documents show (internal/api/docs_test.go). The lint of the blocks, the checks

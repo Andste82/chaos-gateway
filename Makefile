@@ -13,6 +13,8 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 GO      ?= go
+# govulncheck (make vuln), run with go run at this version; Renovate keeps it current
+GOVULNCHECK_VERSION ?= v1.11.0
 PKG     := github.com/Andste82/chaos-gateway
 VENV    := .venv
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -24,7 +26,7 @@ LDFLAGS := -s -w -X $(PKG)/internal/version.Version=$(VERSION) -X $(PKG)/interna
 RACE := $(shell command -v gcc >/dev/null 2>&1 && echo -race)
 
 .PHONY: help tools generate generate-go generate-web generate-python \
-        check-spec check-generated check-clients check-compose compose lint test fuzz test-web test-examples test-docs test-testbed test-vm test-appliance test-appliance-upgrade \
+        check-spec check-generated check-clients check-compose compose lint vuln test fuzz test-web test-examples test-docs test-testbed test-vm test-appliance test-appliance-upgrade \
         test-privileged vm-up vm-down vm-status vm-test vm-exec test-arm64 test-e2e build build-web dev image image-local clean
 
 help: ## list the targets
@@ -89,6 +91,9 @@ check-clients: generate-web generate-python ## the generated TypeScript and Pyth
 lint: $(WEBDEPS) ## golangci-lint and the TypeScript type check
 	golangci-lint run ./...
 	cd web && npm run typecheck
+
+vuln: ## govulncheck: the known vulnerabilities the code reaches, in the modules and in the Go version of go.mod
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
 # ---- tests ------------------------------------------------------------------------------------
 

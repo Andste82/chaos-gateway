@@ -18,6 +18,17 @@ permissions:
   contents: read
 
 jobs:
+  # The known vulnerabilities (as the CI job vuln): the database grows every day, so main is checked every night, not only when it changes.
+  vuln:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make vuln
+
   # Long fuzz runs on the executor's interface (plan M3, M29) and on the NTP server's packet parser (M34): the CI run fuzzes for 7 minutes,
   # this one for 45 minutes per target (the seven targets of `make fuzz`: the operation decoder, the request handling, the connection, the
   # capture request, the capture filter, the NTP packet and the capture files). A crashing input is uploaded: it is the reproducer, and

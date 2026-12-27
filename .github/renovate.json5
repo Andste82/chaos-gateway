@@ -1,0 +1,161 @@
+// Renovate keeps the dependencies current with pull requests: once a week, grouped by kind, majors only after approval in the
+// Dependency Dashboard issue. It merges by itself only what CI fully covers (the dev dependencies of the web app and the actions
+// of the workflows CI runs), and only once every check of the pull request is green; the repository merges by rebase only.
+// Versions that must be the same in several files (mitmproxy, Go, golangci-lint, Playwright) are updated together in one pull
+// request, so tools/ciconfig's checks of their agreement stay green.
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['config:recommended', ':dependencyDashboard'],
+  timezone: 'Europe/Berlin',
+  schedule: ['before 6am on monday'],
+  labels: ['dependencies'],
+  semanticCommits: 'disabled',
+  commitMessagePrefix: 'deps:',
+  // Renovate checks the checks itself before it merges, instead of handing the merge to GitHub
+  platformAutomerge: false,
+  automergeStrategy: 'rebase',
+  // a known vulnerability of a dependency opens its pull request at once, outside the schedule (govulncheck in CI fails on it too)
+  osvVulnerabilityAlerts: true,
+  vulnerabilityAlerts: {labels: ['dependencies', 'security']},
+  postUpdateOptions: ['gomodTidy'],
+  packageRules: [
+    {
+      description: 'majors wait for approval in the Dependency Dashboard',
+      matchUpdateTypes: ['major'],
+      dependencyDashboardApproval: true,
+    },
+    {
+      description: 'Go modules',
+      matchManagers: ['gomod'],
+      matchDepTypes: ['require', 'indirect'],
+      matchUpdateTypes: ['minor', 'patch', 'digest'],
+      groupName: 'Go modules',
+    },
+    {
+      description: 'the Go version: go.mod, the build stage of the image and the devcontainer',
+      matchPackageNames: ['go', 'golang'],
+      groupName: 'Go',
+    },
+    {
+      description: 'the web app, its dependencies that ship',
+      matchManagers: ['npm'],
+      matchDepTypes: ['dependencies'],
+      matchUpdateTypes: ['minor', 'patch'],
+      groupName: 'web dependencies',
+    },
+    {
+      description: 'the web app, its tooling: CI runs the type check, the unit tests and the browser tests',
+      matchManagers: ['npm'],
+      matchDepTypes: ['devDependencies'],
+      matchUpdateTypes: ['minor', 'patch'],
+      groupName: 'web dev dependencies',
+      automerge: true,
+    },
+    {
+      description: 'Playwright: the npm package and the browsers of the devcontainer',
+      matchPackageNames: ['playwright', '@playwright/test'],
+      groupName: 'Playwright',
+      automerge: false,
+    },
+    {
+      description: 'the actions of the workflows',
+      matchManagers: ['github-actions'],
+      matchUpdateTypes: ['minor', 'patch', 'digest'],
+      groupName: 'GitHub Actions',
+      automerge: true,
+    },
+    {
+      description: 'the release workflow runs on a tag only, so CI does not test its actions',
+      matchFileNames: ['.github/workflows/image.yml', '.github/workflows/release-install.yml'],
+      automerge: false,
+    },
+    {
+      description: 'the base images of the image and the devcontainer',
+      matchDatasources: ['docker'],
+      matchPackageNames: ['!golang'],
+      groupName: 'base images',
+    },
+    {
+      description: 'the interception proxy: the image, the devcontainer, the level 0 job and the image smoke test',
+      matchPackageNames: ['mitmproxy'],
+      groupName: 'mitmproxy',
+    },
+    {
+      // the image smoke test (deploy/smoke-image.sh) checks the upstream version: a new upstream version needs it changed by hand
+      description: 'Kea and BIRD, pinned to the packages of Ubuntu 26.04 (plan §3.7)',
+      matchPackageNames: ['kea-dhcp4-server', 'bird2'],
+      groupName: 'Kea and BIRD',
+    },
+    {
+      description: 'the Python tooling of make tools, of the examples and of the client',
+      matchManagers: ['pip_requirements', 'pep621'],
+      groupName: 'Python tooling',
+    },
+  ],
+  customManagers: [
+    {
+      customType: 'regex',
+      description: 'mitmproxy',
+      managerFilePatterns: ['/(^|/)Dockerfile$/', '/^\\.github/workflows/ci\\.yml$/', '/^deploy/smoke-image\\.sh$/'],
+      matchStrings: [
+        'ARG MITMPROXY_VERSION=(?<currentValue>\\S+)',
+        'mitmproxy==(?<currentValue>[0-9][^\\s"]*)\\s',
+        'mitmproxy_version=(?<currentValue>\\S+)',
+      ],
+      depNameTemplate: 'mitmproxy',
+      datasourceTemplate: 'pypi',
+    },
+    {
+      customType: 'regex',
+      description: 'Kea, from the archive of Ubuntu 26.04 (its updates)',
+      managerFilePatterns: ['/(^|/)Dockerfile$/'],
+      matchStrings: ['ARG KEA_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'kea-dhcp4-server',
+      datasourceTemplate: 'deb',
+      versioningTemplate: 'deb',
+      registryUrlTemplate: 'https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main,universe&binaryArch=amd64',
+    },
+    {
+      customType: 'regex',
+      description: 'BIRD',
+      managerFilePatterns: ['/(^|/)Dockerfile$/'],
+      matchStrings: ['ARG BIRD_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'bird2',
+      datasourceTemplate: 'deb',
+      versioningTemplate: 'deb',
+      registryUrlTemplate: 'https://archive.ubuntu.com/ubuntu?suite=resolute-updates&components=main,universe&binaryArch=amd64',
+    },
+    {
+      customType: 'regex',
+      description: 'the Go version of the devcontainer',
+      managerFilePatterns: ['/^\\.devcontainer/Dockerfile$/'],
+      matchStrings: ['GO_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'go',
+      datasourceTemplate: 'golang-version',
+    },
+    {
+      customType: 'regex',
+      description: 'golangci-lint: the level 0 job and the devcontainer',
+      managerFilePatterns: ['/^\\.github/workflows/ci\\.yml$/', '/^\\.devcontainer/Dockerfile$/'],
+      matchStrings: ['GOLANGCI_LINT_VERSION[:=] ?(?<currentValue>v\\S+)'],
+      depNameTemplate: 'golangci/golangci-lint',
+      datasourceTemplate: 'github-releases',
+    },
+    {
+      customType: 'regex',
+      description: 'govulncheck (make vuln)',
+      managerFilePatterns: ['/^Makefile$/'],
+      matchStrings: ['GOVULNCHECK_VERSION \\?= (?<currentValue>v\\S+)'],
+      depNameTemplate: 'golang.org/x/vuln',
+      datasourceTemplate: 'go',
+    },
+    {
+      customType: 'regex',
+      description: 'the Playwright browsers of the devcontainer',
+      managerFilePatterns: ['/^\\.devcontainer/Dockerfile$/'],
+      matchStrings: ['ARG PLAYWRIGHT_VERSION=(?<currentValue>\\S+)'],
+      depNameTemplate: 'playwright',
+      datasourceTemplate: 'npm',
+    },
+  ],
+}

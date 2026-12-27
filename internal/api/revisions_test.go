@@ -188,21 +188,23 @@ func TestConcurrentAppliesOfTwoCandidatesExactlyOneSucceeds(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	// the one that commits first reclaims the other's candidate in the same step (M2-01), so the
-	// loser finds it already gone rather than getting a revision_conflict.
-	ok, notFound := 0, 0
+	// the one that commits first reclaims the other's candidate right after its commit (M2-01), so the
+	// loser mostly finds it already gone; one whose check reads the store between the commit and that
+	// prune finds the candidate on a base that is no longer active and gets a revision_conflict (nightly
+	// run 52083926761). Both refuse it, which is what matters.
+	ok, refused := 0, 0
 	for _, r := range results {
 		switch {
 		case r.Status == 200:
 			ok++
-		case r.Status == 404 && r.code(t) == "not_found":
-			notFound++
+		case r.Status == 404 && r.code(t) == "not_found", r.Status == 409 && r.code(t) == "revision_conflict":
+			refused++
 		default:
 			t.Errorf("%d %s", r.Status, r.Body)
 		}
 	}
-	if ok != 1 || notFound != 1 {
-		t.Errorf("%d applied, %d not found", ok, notFound)
+	if ok != 1 || refused != 1 {
+		t.Errorf("%d applied, %d refused", ok, refused)
 	}
 }
 

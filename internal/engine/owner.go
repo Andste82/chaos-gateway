@@ -401,8 +401,8 @@ func (o *owner) scheduleRetry() {
 // candidate's still-unused rotated keys would already be unreachable by the time the WireGuard
 // prune looks for candidates to protect. A side effect worth knowing: a sibling candidate based on
 // the same, now-superseded revision is reclaimed in this same step, so a concurrent apply of it
-// that is still in flight finds it already gone (store.ErrNotFound) rather than getting a
-// revision_conflict with the new active id — see the "Revision retention" note below.
+// that is still in flight mostly finds it already gone (store.ErrNotFound); one whose check reads the
+// store between the commit and this prune gets a revision_conflict with the new active id instead.
 func (o *owner) prune(cfg *model.Configuration) {
 	if o.e.cfg.Secrets == nil {
 		o.pruneRevisions(cfg)

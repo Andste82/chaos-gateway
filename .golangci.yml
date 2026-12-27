@@ -61,6 +61,12 @@ linters:
       - path: ^internal/appliance/
         linters:
           - forbidigo
+      # errcheck of golangci-lint 2.16 also reports a bare receive from a channel of errors: in the tests that is the wait for a
+      # goroutine to end (a server after its cancel, a killed process), whose error the test checks elsewhere or does not ask for
+      - path: _test\.go$
+        linters:
+          - errcheck
+        source: '^\s*(case )?<-[\w.]+:?\s*$|; <-[\w.]+ \}\)'
 
 formatters:
   enable:

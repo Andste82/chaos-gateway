@@ -20,7 +20,7 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "6.0.1",
     "@fontsource/ibm-plex-sans": "6.0.1",
-    "@tanstack/vue-query": "5.108.11",
+    "@tanstack/vue-query": "5.109.0",
     "pinia": "4.1.1",
     "qrcode-generator": "2.0.4",
     "reka-ui": "2.13.1",

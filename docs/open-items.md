@@ -81,6 +81,10 @@ This file holds the audits of the phases of `docs/plan.md` §5, what they left o
 - **Release 1.1.0** (prepared 2026-12-03 on `main`; it contains M34 and the issues #164 to #179, its notes are
   `docs/release-notes/v1.1.0.md`): the open items that stay open with it are P34-11 (M34), I166-01 to I166-04, I167-01 to I167-03 and
   I169-01 to I169-04 above, H1 on ARM64 hardware (issue #151) and the Activity screen (issue #180); none blocks the release.
+- **Release 1.2.0** (prepared 2026-12-27 on `main`; it contains M35b, issue #180 and the dependencies at their newest versions, its
+  notes are `docs/release-notes/v1.2.0.md`): the open items that stay open with it are P34-11 (M34), I166-01 to I166-04, I167-01 to
+  I167-03 and I169-01 to I169-04 above and H1 on ARM64 hardware (issue #151); none blocks the release. The items of issue #180 and of
+  M35b are closed.
 
 ## Phase 1 audit result
 

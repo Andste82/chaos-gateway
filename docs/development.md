@@ -8074,7 +8074,7 @@ outside the API's data directory; the update test of level 2 below covers both.
 The reopen (`internal/api/releasedata_test.go`) opens a copy of every set with this build and checks, in this order: the migration and its
 backups, no safe mode and the same active revision applied, the compiled output against what the release applied, the revision history,
 every revision field by field, the object views, the CA and the certificate, the WireGuard keys and exports, the old runs and captures, the
-audit log, the idempotency keys, what the faults the release keeps only as overlays compile to, every token with its scope and the admin
+audit log and (from v1.2.0 on) its export, the idempotency keys, what the faults the release keeps only as overlays compile to, every token with its scope and the admin
 password. **A difference is never ignored**: a difference of the compiled output (`GET /state/linux` and a projection of the engine's
 target, `releasedata_projection_test.go`) must be an entry of `upgradeDifferences`, and a difference of what the API serves an entry of
 `releaseDataDifferences`, each with its reason and issue; an entry that matches nothing fails as stale. A compiler change that alters what
@@ -8107,7 +8107,7 @@ with what `POST /revisions` runs (`domain.NewCandidate`: the schema, Normalize a
 applied without being validated again, and what this build writes to the audit log after the release's entries must have higher ids, each
 once.
 
-The sets are v1.0.0 and v1.1.0. The lab of v1.1.0 is v1.0.0's with what 1.1.0 added: DNS names (a network's and a WireGuard hub's
+The sets are v1.0.0, v1.1.0 and v1.2.0. The lab of v1.1.0 is v1.0.0's with what 1.1.0 added: DNS names (a network's and a WireGuard hub's
 `dns.domain`, a device's `dns_name`, names derived from a device's and a client's name, a client renamed after it was applied), the
 presence settings (`presence.probe_interval`), the time service per network (`ntp.enabled`, `ntp.redirect_hardcoded`), two stored
 profiles with a time part, a stored scenario never run with every other field of a time fault (`answer` and `kiss_code`, `leap`, a host
@@ -8119,6 +8119,26 @@ its store is at schema version 2, so the reopen checks that this build leaves it
 to go back from until the store's schema version goes up. The nightly job `release-data` runs every set, so the way back to 1.0.0 with
 v1.0.0's own code (the migration 1 to 2, its backups, `schema-restore`, the refusal and the reopen) still runs every night
 (`TestTheNightlyReleaseDataJobRunsTheDowngradeCheckWithTheTags`).
+
+The lab of v1.2.0 is v1.1.0's with what 1.2.0 added: faults on forwarded connections (M35b) with a second port forward, from the
+management side (`entry: management`) to Camera_Hall, and two faults of Camera_Hall that apply to its connections, an impairment on the
+target port and an MTU fault of the mode `icmp` toward the management subnet (the management interface carries a tc tree; with the
+leases of the overlays the MTU fault compiles into the lookups of the forward and the chain `fwd_classify_pmtu`, which the overlay
+comparison covers, while the impairment is overridden there by the overlay of the profile `clock-in-2038` on the same device;
+esp32-42's faults apply to the forward from the uplink); `settings.retention.audit` (4380h: not the default year, and far longer than
+the reopen's audit clock, an hour after the data was written) beside the deprecated `settings.retention.events`, which is still accepted; a run with a lease that was
+renewed and an overlay with a lease that was renewed (`run.renew`, `overlay.renew`), and an export of the audit log (`GET
+/audit/export`, up to an `until` before which only the generator wrote, which records itself as `audit.export`). The reopen exports the
+log again with the same filter and compares the lines with the release's (`releaseDataDifferences`), and
+`TestTheRetentionOfTheAuditLogThatAReleaseSetsApplies` opens the data with the audit log's clock a day before and a day after the
+release's retention runs out: every line of the release is kept, then none. Its store is at schema version 2 too, so
+`check-downgrade.sh v1.2.0` has nothing to go back from yet; once it has, the release's own lines expire there half a year after the data
+was written, not a year. The stale-clock run of the generator moves the API clock in steps of 25 ms with as long a pause (v1.1.0's: 50 ms
+and 10 ms), as v1.2.0 reads the counters of the overlays a step removes in real time before it hands the step over. Both sides read the compiled
+output only once the engine holds no retired tc class (`waitRetired`, `rdWaitRetired`): make-before-break keeps the classes of a fault
+id that lost its traffic for the largest configured delay plus a second of the real clock (`apply.Retirer`), and when the overlays'
+leases give Camera_Hall its address, cam-stream-lossy wins until the profile's overlay overrides it a moment later, so the kernel had
+its classes or not by the speed of the machine.
 
 ### The check of the stored schemas
 

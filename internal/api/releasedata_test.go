@@ -114,6 +114,12 @@ type releaseManifest struct {
 		MAC      string `json:"mac"`
 		Hostname string `json:"hostname"`
 	} `json:"overlay_leases"`
+	// AuditExport is the export of the audit log the generator made (from v1.2.0 on): GET Path, whose body is
+	// expected/<File>; Path names an end (until) before which only the generator wrote
+	AuditExport struct {
+		Path string `json:"path"`
+		File string `json:"file"`
+	} `json:"audit_export"`
 	Files map[string]string `json:"files"`
 }
 
@@ -951,6 +957,17 @@ func TestTheDataOfEveryEarlierReleaseOpensWithThisBuild(t *testing.T) {
 				checkAuditKept(t, g, s)
 			})
 
+			// GET /audit/export is from v1.2.0 on; no skip for the releases before, as the job of the real kernel fails on a skip
+			if s.m.AuditExport.Path != "" {
+				t.Run("the export of the audit log has the lines the release exported", func(t *testing.T) {
+					r := g.do("GET", s.m.AuditExport.Path, nil, nil, nil)
+					if r.Status != 200 {
+						t.Fatalf("GET %s: %d %s", s.m.AuditExport.Path, r.Status, r.Body)
+					}
+					shown = append(shown, rdLineDiff("audit export", string(s.expected(t, s.m.AuditExport.File)), string(r.Body))...)
+				})
+			}
+
 			t.Run("an idempotency key of the release is still answered", func(t *testing.T) {
 				body := s.expected(t, s.m.Idempotency.BodyFile)
 				if sha256Hex(body) != s.m.Idempotency.BodySHA256 {
@@ -1273,6 +1290,7 @@ var (
 func compiledNow(t *testing.T, g *gw, s releaseSet, root string, ids map[string]string) compiledOutput {
 	t.Helper()
 	ctx := context.Background()
+	waitRetired(t, g)
 	if _, err := g.e.Barrier(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -1309,6 +1327,19 @@ func compiledNow(t *testing.T, g *gw, s releaseSet, root string, ids map[string]
 		ntpJSON, _ = json.Marshal(rdProjectNTP(serviceGet(t, g, filepath.Join(root, s.m.ServiceTokenFile), "/internal/ntp/config")))
 	}
 	return compiledOutputOf(t, linux.json(t), projJSON, tlsJSON, ntpJSON, ids)
+}
+
+// waitRetired waits until the engine has deleted every tc class it keeps standing after a fault id lost its last
+// traffic (make-before-break, apply.Retirer: the largest configured delay plus a second of the real clock, which the
+// engine of the harness runs on): such a class is what an earlier apply left behind for the packets queued in it, not what
+// the configuration compiles to. A transient winner makes one: when the leases of the overlays give Camera_Hall its
+// address, its fault cam-stream-lossy (v1.2.0's lab) wins until the overlay of the profile clock-in-2038 on the same
+// device overrides it a moment later, and whether its classes were still standing when the kernel was read depended on
+// the speed of the machine. The generator of v1.2.0 waits in the same way (rdWaitRetired).
+func waitRetired(t *testing.T, g *gw) {
+	t.Helper()
+	eventuallyTrueDescribed(t, "the retired tc classes are deleted", func() bool { return len(g.e.RetiringTC()) == 0 },
+		func() string { return fmt.Sprintf("%+v", g.e.RetiringTC()) })
 }
 
 // compiledChange lists what the overlays (and the leases they act on) change in the compiled output: the differences
@@ -1592,6 +1623,49 @@ func checkAuditKept(t *testing.T, g *gw, s releaseSet) {
 		if n, err := strconv.Atoi(id); err != nil || n < 1 {
 			t.Errorf("an audit entry with the id %q", id)
 		}
+	}
+}
+
+// The retention of the audit log a release's active revision sets (settings.retention.audit, which v1.2.0 applies) applies
+// after the update too: with the audit log's clock a day before it runs out every line of the release is kept, a day after
+// it none is (the default, a year, would keep them).
+func TestTheRetentionOfTheAuditLogThatAReleaseSetsApplies(t *testing.T) {
+	for _, s := range releaseSets(t) {
+		rev, _ := s.expectedJSON(t, "revisions/"+itoa(s.m.Revisions.Active)+".json").(map[string]any)
+		cfg, _ := rev["configuration"].(map[string]any)
+		settings, _ := cfg["settings"].(map[string]any)
+		retention, _ := settings["retention"].(map[string]any)
+		audit, _ := retention["audit"].(string)
+		if audit == "" {
+			continue
+		}
+		t.Run(s.name, func(t *testing.T) {
+			keep, err := time.ParseDuration(audit)
+			if err != nil {
+				t.Fatalf("settings.retention.audit %q of the release: %v", audit, err)
+			}
+			last, _ := strconv.Atoi(s.m.AuditLastID)
+			// the release's lines are told by their time, before the API clock of the generator ended (with the real clock
+			// of its audit log, a minute or so): what this build writes has the time of the reopen's audit clock, and once
+			// every line is gone the log may hand out their ids again
+			before := s.m.APIClock.End.Add(time.Hour)
+			releaseLines := func(g *gw) int {
+				n := 0
+				for _, e := range auditServed(t, g) {
+					if at, err := time.Parse(time.RFC3339Nano, e["time"].(string)); err == nil && at.Before(before) {
+						n++
+					}
+				}
+				return n
+			}
+			g, _, _ := openReleaseSetWith(t, s, clock.NewFake(s.m.GeneratedAt.Add(keep-24*time.Hour)))
+			if n := releaseLines(g); n != last {
+				t.Errorf("a day before the retention of %s runs out %d of the release's %d audit lines are served", audit, n, last)
+			}
+			g, _, _ = openReleaseSetWith(t, s, clock.NewFake(s.m.GeneratedAt.Add(keep+24*time.Hour)))
+			// the retention applies with the revision, which the start applies
+			eventuallyTrue(t, "the release's audit lines past the retention are dropped", func() bool { return releaseLines(g) == 0 })
+		})
 	}
 }
 

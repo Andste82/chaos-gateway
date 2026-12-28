@@ -16,7 +16,8 @@ current build, as an update does, and checks that the gateway comes up with ever
   expected/       what the release's API served from that data: the revisions, the exports, the object views, the run
                   reports, the certificate, the CA, the kernel state (linux.json), the projection of what the engine
                   compiled for the active revision (target.json, see releasedata_projection_test.go) and what the TLS
-                  responder and, from v1.1.0 on, the NTP server were given (tls-config.json, ntp-config.json)
+                  responder and, from v1.1.0 on, the NTP server were given (tls-config.json, ntp-config.json) and, from
+                  v1.2.0 on, an export of the audit log (audit-export.jsonl)
 ```
 
 The lab of each release is `tools/releasedata/<tag>/lab.yaml` and the generator that set it up through the release's own
@@ -43,6 +44,18 @@ stored scenario has a time step, the waits `ntp_query_seen` and the check `ntp_q
 NTP server does), a second token expires (of the scope overlays). Among the overlays made for a while are the profile with the time part
 and two time faults (one for one server, on Bench, whose time service is off). The store is at schema version 2, as v1.1.0 writes it.
 
+For v1.2.0 it is the lab of v1.1.0 with what 1.2.0 added: a second port forward, from the management side to Camera_Hall, and two
+faults of Camera_Hall that apply to the connections through it (M35b), an impairment on the target port and an MTU fault of the mode
+`icmp` toward the management subnet (with the overlays' leases the MTU fault compiles to the PMTU lookups of the forward, while the
+overlay of the profile clock-in-2038 on Camera_Hall overrides the impairment); esp32-42's faults apply to the forward from the uplink.
+The compiled output is read once no retired tc class is left (make-before-break keeps one for a moment after its fault lost its
+traffic, as cam-stream-lossy does when the profile's overlay comes). The settings have `retention.audit` (4380h, half a year: not the default, and far longer than
+the reopen's audit clock) and the deprecated `retention.events`, which is still accepted. The first run of lab-outage has a lease
+and was renewed (`run.renew`), an overlay with a lease was renewed and removed (`overlay.renew`), and the audit log was exported
+(`GET /audit/export` up to a time before which only the generator wrote, `expected/audit-export.jsonl`, the path in the manifest's
+`audit_export`), which records itself (`audit.export`). The reopen exports it again and compares the lines, and checks that the
+release's retention of the audit log still applies. The store is at schema version 2, as v1.1.0 and v1.2.0 write it.
+
 ## Test secrets
 
 The keys, tokens, passwords and CAs in these directories are **test secrets** that the generator made for this purpose.
@@ -64,7 +77,7 @@ whose private key is public in this repository. A secret scanner that reports th
 - The certificates in the data are valid until 2036; the API clock of the reopen is set to the end of the generator's,
   the audit log's to an hour after the data was written, so that nothing in it expires with time. The downgrade check
   runs with the real audit clock (the release keeps what it writes); a year after the data was written the release's own
-  audit lines expire there, which it allows for.
+  audit lines expire there (half a year for v1.2.0, whose lab sets `settings.retention.audit` to 4380h), which it allows for.
 
 ## The records of the stored schemas, and the way back
 
@@ -80,7 +93,7 @@ whose private key is public in this repository. A secret scanner that reports th
 - `tools/releasedata/check-downgrade.sh <tag>` (the nightly job `release-data`) upgrades the data of a release with this build
   and goes back with `chaosgw schema-restore`: the release's own code must refuse the migrated data and read the restored
   data (the old side is in `tools/releasedata/<tag>/releasedata_test.go`). The job runs every set: one whose
-  store is at this build's schema version (v1.1.0) has nothing to go back from and passes as such, and the way back to v1.0.0 (the
+  store is at this build's schema version (v1.1.0, v1.2.0) has nothing to go back from and passes as such, and the way back to v1.0.0 (the
   migration 1 to 2, its backups, `schema-restore`) runs every night with v1.0.0's own code.
 
 ## What is not covered here

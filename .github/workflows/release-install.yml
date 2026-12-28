@@ -1,4 +1,4 @@
-name: Release install
+name: Release install test
 
 # Level 2 of a published release (docs/release.md): a clean Ubuntu host in a QEMU VM installs the release the way the documents say,
 # `curl -fsSL .../releases/download/vX/install.sh | sudo sh -s -- --version X --test-interface lan0`: the files come from the GitHub
@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   install:
-    name: install from the release (level 2, Ubuntu ${{ matrix.release }})
+    name: Install from the release (Ubuntu ${{ matrix.release }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:

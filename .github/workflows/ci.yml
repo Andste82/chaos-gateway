@@ -1,4 +1,4 @@
-name: CI
+name: Tests
 
 on:
   push:
@@ -8,11 +8,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to a pull request makes the run of the older one pointless. A push to main is never cancelled, neither by a later push nor
-# while it waits (every commit of main has its own group): the run is the verdict on that commit, and image.yml asks for it before a tag
-# is published.
+# A newer push to a pull request makes the run of the older one pointless, so it cancels it. main has one queue (decided by the maintainer on
+# 2026-12-28): a run of main is never cancelled while it runs, since it is the verdict on its commit and image.yml asks for it before a
+# tag is published, but of the commits that wait behind it only the newest runs (GitHub cancels a waiting run when a newer one joins the
+# group). A commit whose run was cancelled that way has no verdict; to tag it, re-run its run (docs/release.md).
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -25,6 +26,7 @@ jobs:
   # Level 0 (plan §4.5): everything that needs no root. Generated code is checked here too:
   # the spec lints, the examples validate, the Go code is current and all clients compile.
   level0:
+    name: Unit tests and lint
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -63,12 +65,13 @@ jobs:
       - run: make test
       # the example suites for pytest and Jest (M18) against a gateway on the simulated kernel
       - run: make test-examples
-      # 7 minutes of fuzzing on the executor's interface and the NTP packet parser (plan M3, M29, M34: seven targets, a minute each); the nightly run goes longer
+      # 7 minutes of fuzzing on the executor's interface and the NTP packet parser (plan M3, M29, M34: seven targets, a minute each); the weekly run goes longer
       - run: make fuzz
 
   # The known vulnerabilities (govulncheck, the Go vulnerability database): a module or the Go version of go.mod with a vulnerability the code
   # reaches fails the job; the nightly job vuln runs the same check on main, so a vulnerability published after the last push is found too.
   vuln:
+    name: Known vulnerabilities
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -82,6 +85,7 @@ jobs:
   # engine, their printed output is compared with what the documents show (internal/api/docs_test.go). The lint of the blocks, the checks
   # against the schemas of the spec and the links are level 0 tests (internal/docscheck, run by `make test`).
   docs:
+    name: Documentation examples
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -93,6 +97,7 @@ jobs:
 
   # Playwright end-to-end tests of the web app.
   e2e:
+    name: Web app in the browser
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -105,9 +110,14 @@ jobs:
       - run: cd web && npm ci && npx playwright install --with-deps chromium
       - run: make test-e2e
 
-  # The devcontainer image holds all test tools and the stock kernels for level 1b.
+  # The devcontainer image holds all test tools and the stock kernels for level 1b. It runs on the commits of main only, not on a pull
+  # request (decided by the maintainer on 2026-12-28): a pull request is merged once the other jobs are green, without waiting for the
+  # two hours of this one, which held a runner for every push and kept the runs of main waiting for one. It is what level 1 cannot be,
+  # the stock Ubuntu kernel booted fresh, and stays the verdict on every commit of main, which image.yml asks for before a tag; the nightly
+  # kernel matrix runs the same tests on every kernel of the devcontainer.
   testbed-vm:
-    name: testbed (level 1b, VM)
+    name: Kernel tests in a VM (KVM)
+    if: github.event_name == 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -163,7 +173,7 @@ jobs:
   # hosted kernel lacked a module (netem, for one) the preflight would fail the job with the list.
   # The first run showed that the hosted ubuntu-24.04 kernel has them.
   testbed-privileged:
-    name: testbed (level 1, privileged container)
+    name: Kernel tests
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -219,7 +229,7 @@ jobs:
   # within them (closed open item P3-M14-04). Level 1 (a privileged container) like the job above; the tag browser keeps the
   # tests out of the other testbed jobs, which have no web build and no browser.
   testbed-ui:
-    name: testbed UI flow (level 1, privileged container)
+    name: Browser flows on the kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -242,6 +252,7 @@ jobs:
   # arm64: the image is built for both architectures, and the unit tests run as arm64 binaries
   # under qemu-user (functional only; ARM64 measurements need hardware, H1).
   arm64:
+    name: Image build and arm64 tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -343,6 +354,7 @@ jobs:
   # start nothing from it), and the container of deploy/compose.tlsproxy.yaml starts from it, loads the addon, passes its healthcheck and carries a
   # request (deploy/smoke-tlsproxy.sh). It needs no namespace and no capability, so a hosted runner is enough.
   tlsproxy-image:
+    name: TLS proxy container
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -367,6 +379,7 @@ jobs:
   # machine with root and the kernel modules; the script assigns no interface and applies no configuration, so the runner's own
   # connection is not touched. The level 2 test (nightly) does the same on clean Ubuntu hosts with a test interface and a run.
   deployment:
+    name: Compose deployment
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -389,6 +402,7 @@ jobs:
   # is started from its real compose file (privileged, its volumes and binds), with `sleep` instead of the
   # executor, since the mounts are made before the process runs.
   mounts:
+    name: Container mounts
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

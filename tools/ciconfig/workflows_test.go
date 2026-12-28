@@ -27,6 +27,7 @@ type step struct {
 
 type job struct {
 	Name        string            `yaml:"name"`
+	If          string            `yaml:"if"`
 	Timeout     int               `yaml:"timeout-minutes"`
 	Permissions map[string]string `yaml:"permissions"`
 	Steps       []step            `yaml:"steps"`
@@ -240,9 +241,10 @@ func makeVars(t *testing.T, name string) []string {
 	return strings.Fields(m[1])
 }
 
-// FuzzCaptureOpenFiles reaches the creation of files only with CAP_NET_RAW: the nightly job runs that target as root and no other, and
-// keeps the corpus from night to night (also after a run that failed), keyed by the fuzz tests so that a changed one starts anew.
-func TestTheNightlyFuzzJobRunsTheFileTargetAsRootAndKeepsItsCorpus(t *testing.T) {
+// FuzzCaptureOpenFiles reaches the creation of files only with CAP_NET_RAW: the weekly job runs that target as root and no other, and
+// keeps the corpus from week to week (also after a run that failed), keyed by the fuzz tests so that a changed one starts anew. The long
+// fuzzing is weekly.yml's only (since 2026-12-28): nightly.yml has no fuzz job any more.
+func TestTheWeeklyFuzzJobRunsTheFileTargetAsRootAndKeepsItsCorpus(t *testing.T) {
 	targets, root := makeVars(t, "FUZZ_TARGETS"), makeVars(t, "FUZZ_ROOT_TARGETS")
 	if len(root) != 1 || root[0] != "./internal/executor:FuzzCaptureOpenFiles" || targets[len(targets)-1] != root[0] {
 		t.Errorf("FUZZ_ROOT_TARGETS is %v, want the file target, which is the last of %v", root, targets)
@@ -280,11 +282,12 @@ func TestTheNightlyFuzzJobRunsTheFileTargetAsRootAndKeepsItsCorpus(t *testing.T)
 		}
 	}
 
-	var fuzz job
-	for id, j := range parseWorkflow(t, "nightly.yml").Jobs {
-		if id == "fuzz" {
-			fuzz = j
-		}
+	if _, ok := parseWorkflow(t, "nightly.yml").Jobs["fuzz"]; ok {
+		t.Error("nightly.yml has a fuzz job: the long fuzzing is weekly")
+	}
+	fuzz, ok := parseWorkflow(t, "weekly.yml").Jobs["fuzz"]
+	if !ok {
+		t.Fatal("weekly.yml has no job fuzz")
 	}
 	run := stepIndex(t, fuzz, "that runs make fuzz", func(s step) bool { return strings.Contains(s.Run, "make fuzz") })
 	if !strings.Contains(fuzz.Steps[run].Run, `FUZZ_ROOT_CMD="sudo -E env PATH=$PATH HOME=$HOME"`) || !strings.Contains(fuzz.Steps[run].Run, "FUZZTIME=45m") {
@@ -347,15 +350,71 @@ func TestTheActionsOfTheReleaseWorkflowArePinnedToACommit(t *testing.T) {
 	}
 }
 
-// A run of CI on main is the verdict on that commit (image.yml asks for it before it publishes a tag): a later push must not cancel it, nor
-// replace it while it waits. Only the runs of a pull request are cancelled by a newer push to the same pull request.
-func TestTheCIRunsOfMainAreNeverCancelled(t *testing.T) {
+// A run of CI on main is the verdict on that commit (image.yml asks for it before it publishes a tag): a later push must not cancel it while
+// it runs. main has one queue (decided by the maintainer on 2026-12-28): of the commits that wait behind the running one only the newest
+// runs, which is what a group of its own for main with cancel-in-progress off does (GitHub replaces the waiting run of a group). Only the
+// runs of a pull request are cancelled by a newer push to the same pull request.
+func TestTheCIRunOfMainIsNeverCancelledWhileItRunsAndOnlyTheNewestWaits(t *testing.T) {
 	w := parseWorkflow(t, "ci.yml")
 	if got := w.Concurrency.CancelInProgress; got != "${{ github.event_name == 'pull_request' }}" {
 		t.Errorf("cancel-in-progress is %v: it cancels the runs of pushes to main", got)
 	}
-	// the group of a push is the commit, the group of a pull request its ref
-	if g := w.Concurrency.Group; !strings.Contains(g, "github.event_name == 'pull_request' && github.ref || github.sha") {
-		t.Errorf("the concurrency group %q lets a push to main wait in the group of the branch, where a later push replaces it", g)
+	// the group of a pull request is its ref, the group of a push the one queue of main
+	if g := w.Concurrency.Group; !strings.Contains(g, "github.event_name == 'pull_request' && github.ref || 'main'") {
+		t.Errorf("the concurrency group %q does not give main one queue of its own", g)
+	}
+	var on struct {
+		On struct {
+			Push struct {
+				Branches []string `yaml:"branches"`
+			} `yaml:"push"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal([]byte(read(t, ".github", "workflows", "ci.yml")), &on); err != nil {
+		t.Fatal(err)
+	}
+	if b := on.On.Push.Branches; len(b) != 1 || b[0] != "main" {
+		t.Errorf("ci.yml runs on pushes to %v: the queue of main would hold the commits of other branches too", b)
+	}
+}
+
+// The level 1b job runs on the commits of main only (decided by the maintainer on 2026-12-28): a pull request does not wait for its two
+// hours. On main it stays, so every commit that can be tagged has the stock kernel's verdict, and so does the nightly kernel matrix.
+func TestTheVMJobRunsOnMainOnly(t *testing.T) {
+	ci := parseWorkflow(t, "ci.yml")
+	vm, ok := ci.Jobs["testbed-vm"]
+	if !ok {
+		t.Fatal("ci.yml has no job testbed-vm")
+	}
+	if vm.If != "github.event_name == 'push'" {
+		t.Errorf("the job testbed-vm runs if %q, want on a push (to main) only", vm.If)
+	}
+	for id, j := range ci.Jobs {
+		if id != "testbed-vm" && j.If != "" {
+			t.Errorf("the job %s of ci.yml runs only if %q: every other job runs on every pull request", id, j.If)
+		}
+	}
+	if _, ok := parseWorkflow(t, "nightly.yml").Jobs["testbed-matrix"]; !ok {
+		t.Error("nightly.yml has no job testbed-matrix")
+	}
+}
+
+// Every job has a name a person reads in the list of checks: words, not the job's id or the levels of the plan (decided by the
+// maintainer on 2026-12-28), and no two jobs of a workflow share one.
+func TestEveryJobHasAReadableName(t *testing.T) {
+	jargon := regexp.MustCompile(`(?i)\blevel ?[0-9]|testbed|\(level|^[a-z0-9-]+$`)
+	for _, file := range workflowFiles {
+		seen := map[string]string{}
+		for id, j := range parseWorkflow(t, file).Jobs {
+			switch {
+			case j.Name == "":
+				t.Errorf("%s: the job %s has no name", file, id)
+			case jargon.MatchString(j.Name):
+				t.Errorf("%s: the job %s is named %q", file, id, j.Name)
+			case seen[j.Name] != "":
+				t.Errorf("%s: the jobs %s and %s are both named %q", file, seen[j.Name], id, j.Name)
+			}
+			seen[j.Name] = id
+		}
 	}
 }

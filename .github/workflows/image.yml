@@ -1,8 +1,8 @@
-name: Image
+name: Release image
 
 # Builds the multi-arch image (linux/amd64, linux/arm64) and pushes it to ghcr.io (M28).
 #
-#   manual     Actions > Image > Run workflow: pushes ghcr.io/<owner>/chaos-gateway:<tag> and
+#   manual     Actions > Release image > Run workflow: pushes ghcr.io/<owner>/chaos-gateway:<tag> and
 #              :sha-<commit> from the selected branch; use it for test containers
 #   release    a pushed tag v* pushes :<version> (v1.2.3 gives 1.2.3, 1.2 and 1) and, if it is the highest release version,
 #              :latest, and attaches the files of the deployment to the release of the tag; a tag with a pre-release
@@ -48,6 +48,7 @@ jobs:
   # pinned to the commit of a release (the version is in the comment) and a moved tag cannot change what runs here; tools/ciconfig checks
   # it. An update is a new commit hash taken from the release it names.
   image:
+    name: Build and publish
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
@@ -67,8 +68,8 @@ jobs:
         run: deploy/release-check.sh "$GITHUB_REF_NAME"
 
       # a release is a commit that passed CI: a tag on a commit with no successful run of ci.yml (a red one, one still running, or one that
-      # was cancelled) publishes nothing. When the run of that commit was cancelled (a newer push to a pull request branch does that), open it
-      # in Actions > CI and re-run all its jobs, then re-run this workflow.
+      # was cancelled) publishes nothing. When the run of that commit was cancelled (a newer commit of main does that while the run waits
+      # in the queue of main, ci.yml), open it in Actions > Tests and re-run all its jobs, then re-run this workflow.
       - name: Check that CI passed on the commit
         if: startsWith(github.ref, 'refs/tags/')
         env:

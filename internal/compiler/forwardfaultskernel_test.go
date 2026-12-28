@@ -98,6 +98,23 @@ func (b *accessBed) applyWith(mod func(*Input)) *Target {
 	return tg
 }
 
+// settled reads two counters of the gateway once they keep still for 500 ms (up to 10 s): the echo server of the
+// device closes a connection only when Python collects its socket, so the FIN of a connection an earlier step
+// made can cross the hook at any time, and a global fault counts it as an upload of the device.
+func (b *accessBed) settled(x, y string) (int, int) {
+	b.t.Helper()
+	a, c := b.counter(x), b.counter(y)
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
+		time.Sleep(500 * time.Millisecond)
+		na, nc := b.counter(x), b.counter(y)
+		if na == a && nc == c {
+			break
+		}
+		a, c = na, nc
+	}
+	return a, c
+}
+
 // sendDatagram sends one UDP datagram from ns and expects no answer.
 func sendDatagram(t *testing.T, b *accessBed, from string, ip string, port int) {
 	t.Helper()
@@ -129,7 +146,7 @@ func TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKe
 			tg := b.apply()
 			f := faultOf(t, tg, o.Id.String(), "")
 			b.probe("203.0.113.10", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
-			downBefore, upBefore := b.counter(f.CounterDown), b.counter(f.CounterUp)
+			downBefore, upBefore := b.settled(f.CounterDown, f.CounterUp)
 
 			sendDatagram(t, b, "srv", "203.0.113.1", 5454)
 			if n := b.probeCounter("first"); n != 1 {

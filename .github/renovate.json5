@@ -1,6 +1,6 @@
 // Renovate keeps the dependencies current with pull requests: once a week, grouped by kind, majors only after approval in the
 // Dependency Dashboard issue. It merges by itself only what CI fully covers (the dev dependencies of the web app and the actions
-// of the workflows CI runs), and only once every check of the pull request is green; the repository merges by rebase only.
+// of the workflows CI runs; actions/cache only the nightly and the weekly workflow use, so it waits for a review), and only once every check of the pull request is green; the repository merges by rebase only.
 // Versions that must be the same in several files (mitmproxy, Go, golangci-lint, Playwright) are updated together in one pull
 // request, so tools/ciconfig's checks of their agreement stay green.
 {
@@ -75,6 +75,12 @@
       matchManagers: ['github-actions'],
       matchDepNames: ['python', 'node'],
       groupName: 'Python and Node of the workflows',
+      automerge: false,
+    },
+    {
+      description: 'actions/cache runs in the nightly and the weekly workflow only (the fuzz corpus), so CI does not test it',
+      matchManagers: ['github-actions'],
+      matchPackageNames: ['actions/cache', 'actions/cache/**'],
       automerge: false,
     },
     {

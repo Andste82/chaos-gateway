@@ -11,7 +11,8 @@ permissions:
 # A newer push to a pull request makes the run of the older one pointless, so it cancels it. main has one queue (decided by the maintainer on
 # 2026-12-28): a run of main is never cancelled while it runs, since it is the verdict on its commit and image.yml asks for it before a
 # tag is published, but of the commits that wait behind it only the newest runs (GitHub cancels a waiting run when a newer one joins the
-# group). A commit whose run was cancelled that way has no verdict; to tag it, re-run its run (docs/release.md).
+# group). A commit whose run was cancelled that way has no verdict; to tag it, re-run its run while the queue is empty, as the re-run waits in
+# it too (docs/release.md).
 concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

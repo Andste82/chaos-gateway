@@ -7,13 +7,15 @@ Nothing else is needed: the workflow uses the `GITHUB_TOKEN` of the job and has 
 
 ## Before the tag
 
-1. `main` is green in CI at the commit you tag: every job of the **Tests** workflow (`ci.yml`), the kernel tests in the VM included,
-   which run on the commits of `main` only. `main` has one queue: of the commits that wait behind a running run only the newest runs, the
-   others are cancelled and have no verdict. To tag such a commit, re-run its run (Actions > Tests > the run > Re-run all jobs) and wait
-   for it; `image.yml` refuses a commit without a successful run.
+1. `main` is green in CI at the commit you tag: every job of the **Tests** workflow (`ci.yml`) in the run of its push to `main`, the
+   kernel tests in the VM included, which run on the commits of `main` only (`image.yml` counts no run of a pull request). `main` has one
+   queue: of the commits that wait behind a running run only the newest runs, the others are cancelled and have no verdict. Tag a commit
+   whose run finished green, the newest one of a burst of merges does. To tag another one, re-run its run (Actions > Tests > the run >
+   Re-run all jobs) when no run of `main` is running or waiting: a re-run waits in the same queue, so it would replace the run that waits
+   there (that commit then has no verdict either), and a newer commit of `main` replaces the re-run. Afterwards check that the head of
+   `main` has a run, and re-run it too if not.
 2. The last scheduled **Nightly tests** run is green, or a manual run on that commit is: it runs the level 2 tests on clean Ubuntu 24.04
-   and 26.04 hosts (`gh workflow run nightly.yml`). The last scheduled **Weekly tests** run is green too: it has the long fuzzing and
-   the runs under software emulation (`gh workflow run weekly.yml` on `main`, about six hours). A release that was never installed on a clean host is not tested (`TestInstallAndUninstallOnCleanUbuntuHosts` is part of that run: it installs, removes and installs again with the scripts of the checkout and the image of the run, not with the files of a published release).
+   and 26.04 hosts (`gh workflow run nightly.yml`). A release that was never installed on a clean host is not tested (`TestInstallAndUninstallOnCleanUbuntuHosts` is part of that run: it installs, removes and installs again with the scripts of the checkout and the image of the run, not with the files of a published release). The job **Long fuzzing** of the last scheduled **Weekly tests** run is green too (it was a job of the Nightly until 2026-12-28; the emulated jobs of the Weekly are no condition of a release, P7-CI-01): a run on `main` is enough, as the fuzz targets change rarely, and `gh workflow run weekly.yml` starts one (all four jobs, up to six hours).
 3. `docs/release-notes/vMAJOR.MINOR.PATCH.md` exists and is true: it names what the release contains and what is not validated. The release
    uses that file as its text; without it the text is generated from the commits and the workflow says so as a warning. A release candidate
    needs no notes of its own, but see the note after item 8.

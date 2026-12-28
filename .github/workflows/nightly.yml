@@ -1,14 +1,14 @@
-name: Nightly
+name: Nightly tests
+
+# Every night on main (decided by the maintainer on 2026-12-28): the known vulnerabilities, which change without a commit, and the tests of a
+# whole installation that are too long for every commit (level 2 on clean Ubuntu hosts, the update from the last release, the way back of
+# the release data, the kernel matrix). The long fuzzing and the emulated runs are weekly.yml's.
 
 on:
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
-      fuzz:
-        description: 'run the fuzz job too (seven targets, 45 minutes each)'
-        type: boolean
-        default: false
       previous_release:
         description: 'the published release the job upgrade updates from, without the v (1.0.0); default: the repository variable CHAOSGW_PREVIOUS_RELEASE, and without it the newest release before the commit under test (tools/releasedata/previous-release.sh)'
         type: string
@@ -20,6 +20,7 @@ permissions:
 jobs:
   # The known vulnerabilities (as the CI job vuln): the database grows every day, so main is checked every night, not only when it changes.
   vuln:
+    name: Known vulnerabilities
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -29,51 +30,13 @@ jobs:
           go-version-file: go.mod
       - run: make vuln
 
-  # Long fuzz runs on the executor's interface (plan M3, M29) and on the NTP server's packet parser (M34): the CI run fuzzes for 7 minutes,
-  # this one for 45 minutes per target (the seven targets of `make fuzz`: the operation decoder, the request handling, the connection, the
-  # capture request, the capture filter, the NTP packet and the capture files). A crashing input is uploaded: it is the reproducer, and
-  # belongs in the testdata/fuzz of its package.
-  # FuzzCaptureOpenFiles runs as root (FUZZ_ROOT_TARGETS of the Makefile): an unprivileged capture fails at the raw socket before it makes
-  # a file, which is what the target is about. The corpus that Go finds (GOCACHE/fuzz) is kept from night to night, so that a night goes on
-  # where the last one stopped and does not start from the seeds again; it is saved after a failed run too, and a change of a fuzz test
-  # (its arguments are what a corpus entry holds) starts a new one. The 345 minutes are the seven targets of 45 minutes (observed with six:
-  # 271, so about 317 with seven); the 45 minutes per target stay, the limit of the job goes up by 15 (the limit of GitHub is 360).
-  fuzz:
-    if: github.event_name == 'schedule' || inputs.fuzz
-    runs-on: ubuntu-24.04
-    timeout-minutes: 345
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/go-build/fuzz
-          key: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-${{ github.run_id }}
-          restore-keys: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-
-      - run: make fuzz FUZZTIME=45m FUZZ_ROOT_CMD="sudo -E env PATH=$PATH HOME=$HOME"
-      - uses: actions/cache/save@v6
-        if: always()
-        with:
-          path: ~/.cache/go-build/fuzz
-          key: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-${{ github.run_id }}
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: fuzz-crashers
-          path: |
-            internal/executor/testdata/fuzz
-            internal/capture/testdata/fuzz
-            internal/ntpserver/testdata/fuzz
-          if-no-files-found: ignore
-
   # The way back from an upgrade, with the real code of the last release (issue #179, plan D41, docs/development.md "Upgrades and schema
   # versions"): tools/releasedata/check-downgrade.sh builds chaosgw of the newest release that has release data from its tag, upgrades
   # that data with this build and goes back with chaosgw schema-restore; the release's schema check, its store and its API must refuse
   # the migrated data with the schema version, and its gateway must read the restored data. Every pull request runs a stand-in of the
   # release's schema check (internal/store); this one needs the tags (fetch-depth 0) and Go, no Docker and no privileges.
   release-data:
+    name: Release data
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -103,7 +66,7 @@ jobs:
   # runners offer /dev/kvm (plan Q1). Run it by hand on a branch with
   # `gh workflow run nightly.yml --ref <branch>`.
   appliance:
-    name: appliance (level 2, Ubuntu ${{ matrix.release }})
+    name: Appliance (Ubuntu ${{ matrix.release }})
     runs-on: ubuntu-24.04
     timeout-minutes: 210
     strategy:
@@ -177,7 +140,7 @@ jobs:
   # 2 x 100 minutes of a KVM runner. By hand on a candidate (the image is built from the ref the run is started on):
   #   gh workflow run nightly.yml --ref v1.1.0-rc.1 -f previous_release=1.0.0
   upgrade:
-    name: upgrade from the previous release (level 2, Ubuntu ${{ matrix.release }})
+    name: Upgrade from the last release (Ubuntu ${{ matrix.release }})
     runs-on: ubuntu-24.04
     timeout-minutes: 130
     strategy:
@@ -255,14 +218,14 @@ jobs:
           if-no-files-found: ignore
 
   # Nightly kernel matrix (plan §4.4, M1-02): the same level 1b tests ci.yml's testbed-vm job
-  # runs on every commit, once per kernel the devcontainer carries, with the same `-expect-pass` lists
+  # runs on every commit of main, once per kernel the devcontainer carries, with the same `-expect-pass` lists
   # (.github/level1-tests.env): a level 1 test that skips on one kernel fails the night. The kernel list must
   # match .devcontainer/Dockerfile's ARG KERNELS. 26.04 has no HWE kernel of its own yet (plan §4.4); as
   # of this writing 24.04's HWE kernel is version-identical to 26.04's GA kernel (both
   # 7.0.0-38-generic), so there is no third, distinct kernel to add here today — once they
   # diverge, add its version both here and to ARG KERNELS.
   testbed-matrix:
-    name: testbed matrix (level 1b, ${{ matrix.kernel }})
+    name: Kernel tests in a VM (kernel ${{ matrix.kernel }})
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:

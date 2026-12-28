@@ -1,4 +1,7 @@
-name: Weekly
+name: Weekly tests
+
+# Every week on main (decided by the maintainer on 2026-12-28): the stability of what changes rarely, the long fuzzing and the runs under
+# software emulation (no KVM), which take hours.
 
 on:
   schedule:
@@ -14,8 +17,51 @@ permissions:
   contents: read
 
 jobs:
+  # Long fuzz runs on the executor's interface (plan M3, M29) and on the NTP server's packet parser (M34), weekly since 2026-12-28 (nightly
+  # before; decided by the maintainer): the CI run fuzzes for 7 minutes,
+  # this one for 45 minutes per target (the seven targets of `make fuzz`: the operation decoder, the request handling, the connection, the
+  # capture request, the capture filter, the NTP packet and the capture files). A crashing input is uploaded: it is the reproducer, and
+  # belongs in the testdata/fuzz of its package.
+  # FuzzCaptureOpenFiles runs as root (FUZZ_ROOT_TARGETS of the Makefile): an unprivileged capture fails at the raw socket before it makes
+  # a file, which is what the target is about. The corpus that Go finds (GOCACHE/fuzz) is kept from week to week, so that a run goes on
+  # where the last one stopped and does not start from the seeds again; it is saved after a failed run too, and a change of a fuzz test
+  # (its arguments are what a corpus entry holds) starts a new one. The 345 minutes are the seven targets of 45 minutes (observed with six:
+  # 271, so about 317 with seven); the 45 minutes per target stay, the limit of the job goes up by 15 (the limit of GitHub is 360).
+  # GitHub removes a cache nobody read for 7 days: the corpus is saved at the end of a run and read at the start of the next, about 6 days
+  # and 18 hours later, so a run that is missed or delayed by more than some hours starts from the seeds again (and so it does when the
+  # cache of the repository is full and the corpus is the oldest entry).
+  fuzz:
+    name: Long fuzzing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 345
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-
+      - run: make fuzz FUZZTIME=45m FUZZ_ROOT_CMD="sudo -E env PATH=$PATH HOME=$HOME"
+      - uses: actions/cache/save@v6
+        if: always()
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-crashers
+          path: |
+            internal/executor/testdata/fuzz
+            internal/capture/testdata/fuzz
+            internal/ntpserver/testdata/fuzz
+          if-no-files-found: ignore
+
   testbed-no-kvm:
-    name: testbed (level 1b, emulated)
+    name: Kernel tests in a VM (no KVM, emulated)
     runs-on: ubuntu-24.04
     timeout-minutes: 270
     steps:
@@ -45,7 +91,7 @@ jobs:
             make test-vm ARGS="-no-kvm -test-timeout 150m -vm-timeout 3h30m $pkgs"'
 
   testbed-engine-no-kvm:
-    name: testbed (level 1b, emulated, engine)
+    name: Engine tests in a VM (no KVM, emulated)
     runs-on: ubuntu-24.04
     timeout-minutes: 330
     steps:
@@ -117,7 +163,7 @@ jobs:
   # the two-port topology run on x86-64 every night). It takes hours, hence weekly. Performance and the accuracy of the faults need
   # hardware (H1); this is the proof that the image and the deployment work on the architecture, not of its speed.
   appliance-arm64:
-    name: appliance (level 2, arm64 emulated, Ubuntu 24.04)
+    name: Appliance on emulated arm64
     runs-on: ubuntu-24.04
     timeout-minutes: 345
     steps:

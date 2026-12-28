@@ -207,8 +207,8 @@ Where the record is kept:
 - **Nightly:** every job of the kernel matrix (`nightly.yml`, `testbed-matrix`) runs with
   `-measurements measurements.jsonl` and uploads the file as the artifact `measurements-<kernel>`,
   kept for 90 days; the job summary gives the number of lines and of failed checks.
-- **Every commit:** `ci.yml` uploads the record of level 1 (`measurements-level1`, native) and of
-  level 1b (`measurements-level1b`, KVM) the same way.
+- **Every commit:** `ci.yml` uploads the record of level 1 (`measurements-level1`, native) the same way, and on the commits of `main`
+  the one of level 1b (`measurements-level1b`, KVM).
 - **Comparison:** `go run ./tools/measurements [-match REGEXP] [-tsv] FILE|DIR...` prints, for every
   check, one line per run, oldest first: the value, its ratio to the configured value and where it
   lies between the bounds (0 % the lower, 100 % the upper bound), with the last attempt and the
@@ -390,7 +390,7 @@ case in `Decode`, golden tests in `plan_test.go`, rejection tests in `decode_tes
 stay in scope.
 
 `make fuzz` runs the seven fuzz targets (the six of the executor's interface and the NTP packet parser of M34) for `FUZZTIME` each (default 60s, 7 minutes in CI; the list is in "Security hardening (M29)"); the
-nightly workflow runs them for 45 minutes each. A crashing input lands in
+weekly workflow runs them for 45 minutes each. A crashing input lands in
 `testdata/fuzz/` of its package (`internal/executor`, `internal/capture` or `internal/ntpserver`); commit it as a regression test with the fix.
 
 Captures (M17) are not operations of this queue: a capture lives as long as a connection of its own, like a watch,
@@ -8230,6 +8230,27 @@ Python clients and checks that they compile and import. CI runs all three.
 
 ## CI
 
+Five workflows (decided by the maintainer on 2026-12-28); the names are what the list of checks shows, the ids in parentheses are what
+the workflow files, `tools/ciconfig` and this guide use:
+
+| When | Workflow | Jobs |
+|---|---|---|
+| every pull request | **Tests** (`ci.yml`) | Unit tests and lint (`level0`), Known vulnerabilities (`vuln`), Documentation examples (`docs`), Web app in the browser (`e2e`), Kernel tests (`testbed-privileged`, level 1), Browser flows on the kernel (`testbed-ui`), Image build and arm64 tests (`arm64`), TLS proxy container (`tlsproxy-image`), Compose deployment (`deployment`), Container mounts (`mounts`) |
+| every commit of `main` | **Tests** (`ci.yml`) | the same, and Kernel tests in a VM (KVM) (`testbed-vm`, level 1b) |
+| every night | **Nightly tests** (`nightly.yml`) | Known vulnerabilities (`vuln`), Release data (`release-data`), Appliance (Ubuntu 24.04 and 26.04, `appliance`, level 2), Upgrade from the last release (`upgrade`), Kernel tests in a VM for each kernel of the devcontainer (`testbed-matrix`) |
+| every week | **Weekly tests** (`weekly.yml`) | Long fuzzing (`fuzz`), Kernel tests in a VM (no KVM, emulated) (`testbed-no-kvm`), Engine tests in a VM (no KVM, emulated) (`testbed-engine-no-kvm`), Appliance on emulated arm64 (`appliance-arm64`) |
+| a pushed tag | **Release image** (`image.yml`) | Build and publish (`image`) |
+| by hand, after a tag | **Release install test** (`release-install.yml`) | Install from the release (Ubuntu 24.04 and 26.04, `install`) |
+
+A pull request runs what the development VPS cannot (level 1, the browser flows on the real kernel, everything with Docker) and the
+cheap checks it could, since the pull requests of Renovate are tested by CI alone. It does not run level 1b: a pull request is merged
+once the other jobs are green, and the two hours of the VM job held a runner for every push. `main` runs everything, in one queue: a
+run is never cancelled while it runs, and of the commits that wait behind it only the newest runs (`concurrency` of `ci.yml`). The night
+checks the known vulnerabilities, which change without a commit, and what a whole installation needs; the week the stability, with the
+long fuzzing and the runs under software emulation. `tools/ciconfig` checks the split (`TestTheVMJobRunsOnMainOnly`,
+`TestTheCIRunOfMainIsNeverCancelledWhileItRunsAndOnlyTheNewestWaits`, `TestTheWeeklyFuzzJobRunsTheFileTargetAsRootAndKeepsItsCorpus`)
+and that every job has a readable name (`TestEveryJobHasAReadableName`).
+
 `.github/workflows/ci.yml`: level 0 with the generated-code checks and the example suites of `clients/examples` (`make test-examples`, M18), the job `vuln` (`make vuln`: govulncheck fails on a known vulnerability the code reaches, in a module or in the Go version of `go.mod`; the nightly job `vuln` checks `main` every night, as the database grows), the job `docs` (the shell examples of `docs/*.md` against the simulated gateway,
 `make test-docs`, M30), the Playwright tests, the
 testbed tests in a VM and in a privileged container, the browser flows of the web app against the real stack
@@ -8275,7 +8296,7 @@ the testbed tests directly in 12 s.
 `.github/workflows/image.yml` builds the multi-arch image (amd64, arm64) and pushes it to
 `ghcr.io/andste82/chaos-gateway`.
 
-- **Manual:** Actions > Image > Run workflow, or `gh workflow run image.yml -f tag=test` (add
+- **Manual:** Actions > Release image > Run workflow, or `gh workflow run image.yml -f tag=test` (add
   `--ref <branch>` for a branch). It pushes `:<tag>` and `:sha-<commit>`; with `push` off it only
   builds. Use it for test containers.
 - **Release:** pushing a tag `v1.2.3` pushes `:1.2.3`, `:1.2`, `:1` and `:latest` (no `:0` for `v0.x`) and makes the GitHub release, whose

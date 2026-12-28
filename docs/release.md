@@ -7,9 +7,13 @@ Nothing else is needed: the workflow uses the `GITHUB_TOKEN` of the job and has 
 
 ## Before the tag
 
-1. `main` is green in CI at the commit you tag: every job of the `CI` workflow, the level 1 and level 1b jobs included.
-2. The last scheduled **Nightly** is green, or a manual run on that commit is: it runs the level 2 tests on clean Ubuntu 24.04 and 26.04
-   hosts (`gh workflow run nightly.yml`, add `-f fuzz=true` for the fuzz job). A release that was never installed on a clean host is not tested (`TestInstallAndUninstallOnCleanUbuntuHosts` is part of that run: it installs, removes and installs again with the scripts of the checkout and the image of the run, not with the files of a published release).
+1. `main` is green in CI at the commit you tag: every job of the **Tests** workflow (`ci.yml`), the kernel tests in the VM included,
+   which run on the commits of `main` only. `main` has one queue: of the commits that wait behind a running run only the newest runs, the
+   others are cancelled and have no verdict. To tag such a commit, re-run its run (Actions > Tests > the run > Re-run all jobs) and wait
+   for it; `image.yml` refuses a commit without a successful run.
+2. The last scheduled **Nightly tests** run is green, or a manual run on that commit is: it runs the level 2 tests on clean Ubuntu 24.04
+   and 26.04 hosts (`gh workflow run nightly.yml`). The last scheduled **Weekly tests** run is green too: it has the long fuzzing and
+   the runs under software emulation (`gh workflow run weekly.yml` on `main`, about six hours). A release that was never installed on a clean host is not tested (`TestInstallAndUninstallOnCleanUbuntuHosts` is part of that run: it installs, removes and installs again with the scripts of the checkout and the image of the run, not with the files of a published release).
 3. `docs/release-notes/vMAJOR.MINOR.PATCH.md` exists and is true: it names what the release contains and what is not validated. The release
    uses that file as its text; without it the text is generated from the commits and the workflow says so as a warning. A release candidate
    needs no notes of its own, but see the note after item 8.
@@ -69,7 +73,7 @@ What the workflow does for a tag, in this order, and what stops it:
 | Step | Stops the release when |
 |---|---|
 | `deploy/release-check.sh` | the tag is not `vMAJOR.MINOR.PATCH` (with an optional `-rc.1`), or its commit is not on the history of `main`; for a release, the record of its stored schemas is missing or not of its commit, or the release before it has no release data |
-| check of CI | the `CI` workflow has no successful run for the tagged commit (it failed, still runs, or was cancelled: re-run it in *Actions* > *CI*, then re-run the *Image* run) |
+| check of CI | the *Tests* workflow (`ci.yml`) has no successful run for the tagged commit (it failed, still runs, or was cancelled, also by a newer commit of `main` while it waited: re-run it in *Actions* > *Tests*, then re-run the *Release image* run) |
 | smoke test of the amd64 image and of the arm64 image (under qemu-user) | a binary or a tool does not start, a pinned version is not the pinned one, Kea does not accept its configuration |
 | build and push of the multi-arch image | the build fails |
 | check of the manifest | the pushed image does not hold both platforms |
@@ -141,7 +145,7 @@ git push origin :refs/tags/v1.0.1
 
 The image versions are deleted on GitHub, under the package's *Package settings* (or with the REST API `DELETE /user/packages/container/chaos-gateway/versions/ID`);
 `:latest` is moved by the next release, and until then a pull of `latest` gives the version you withdrew unless you re-run the workflow of the
-previous tag (*Actions* > *Image* > *Re-run*; delete the tag of the withdrawn version first, as above, or the previous tag is not the newest release). Hosts that have the bad version go back with
+previous tag (*Actions* > *Release image* > *Re-run*; delete the tag of the withdrawn version first, as above, or the previous tag is not the newest release). Hosts that have the bad version go back with
 `sudo /opt/chaosgw/update.sh --version OLD`, as long as the configuration was not migrated to a newer schema (the update script refuses a
 configuration that the old version cannot read); after a migration, `chaosgw schema-restore` of the bad version comes first
 ([recovery](recovery.md#going-back-to-an-older-release)).

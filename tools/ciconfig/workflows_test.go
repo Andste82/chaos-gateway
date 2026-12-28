@@ -34,6 +34,7 @@ type job struct {
 }
 
 type workflow struct {
+	Name        string `yaml:"name"`
 	Concurrency struct {
 		Group            string `yaml:"group"`
 		CancelInProgress any    `yaml:"cancel-in-progress"`
@@ -144,8 +145,9 @@ func stepIndex(t *testing.T, j job, what string, match func(step) bool) int {
 	return -1
 }
 
-// A tag is published only for a commit that passed CI: the step asks for a successful run of ci.yml on the commit, before the first build, and
-// the job may read the runs of the repository and nothing more than it has to write.
+// A tag is published only for a commit that passed CI: the step asks for a successful run of ci.yml on the commit, of a push (to main, the
+// only branch ci.yml runs on for a push), before the first build, and the job may read the runs of the repository and nothing more than it
+// has to write. The run of a pull request does not count: it has no kernel tests in the VM (TestTheVMJobRunsOnMainOnly).
 func TestTheReleaseWorkflowRequiresASuccessfulCIRunOfTheTaggedCommit(t *testing.T) {
 	j := parseWorkflow(t, "image.yml").Jobs["image"]
 	if want := (map[string]string{"contents": "write", "packages": "write", "actions": "read"}); len(j.Permissions) != len(want) || j.Permissions["actions"] != "read" {
@@ -161,8 +163,8 @@ func TestTheReleaseWorkflowRequiresASuccessfulCIRunOfTheTaggedCommit(t *testing.
 	if s.If != "startsWith(github.ref, 'refs/tags/')" {
 		t.Errorf("the check of CI runs for %q, a manual run has no tag to check", s.If)
 	}
-	if !strings.Contains(s.Run, `gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success`) {
-		t.Errorf("the check does not ask for a successful run of ci.yml on the commit: %s", s.Run)
+	if !strings.Contains(s.Run, `gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --status success`) {
+		t.Errorf("the check does not ask for a successful run of ci.yml of a push on the commit: %s", s.Run)
 	}
 	if !strings.Contains(read(t, ".github", "workflows", "image.yml"), "was cancelled") {
 		t.Error("image.yml does not say what to do when the CI run of the commit was cancelled")
@@ -170,7 +172,7 @@ func TestTheReleaseWorkflowRequiresASuccessfulCIRunOfTheTaggedCommit(t *testing.
 	// the check itself, against a gh that finds none or one
 	gh := `echo "$*" >> "$RUNNER_TEMP/gh.log"; echo "$COUNT"`
 	env := []string{"GITHUB_SHA=abc123", "GITHUB_REPOSITORY=o/r"}
-	if out, code := runScript(t, s.Run+"\ncat \"$RUNNER_TEMP/gh.log\"", append(env, "COUNT=1"), map[string]string{"gh": gh}, nil); code != 0 || !strings.Contains(out, "--commit abc123") {
+	if out, code := runScript(t, s.Run+"\ncat \"$RUNNER_TEMP/gh.log\"", append(env, "COUNT=1"), map[string]string{"gh": gh}, nil); code != 0 || !strings.Contains(out, "--commit abc123 --event push") {
 		t.Errorf("a commit with a successful run: exit %d\n%s", code, out)
 	}
 	for _, count := range []string{"0", ""} {
@@ -310,7 +312,7 @@ func TestTheWeeklyFuzzJobRunsTheFileTargetAsRootAndKeepsItsCorpus(t *testing.T) 
 		t.Errorf("the keys of the corpus cache are %q (saved) and %q (restored, prefix %q): a key per run and a prefix of the fuzz tests to restore from", key, r["key"], prefix)
 	}
 	if fuzz.Steps[save].If != "always()" {
-		t.Errorf("the corpus is saved if %q: a night with a crasher would lose what it found", fuzz.Steps[save].If)
+		t.Errorf("the corpus is saved if %q: a run with a crasher would lose what it found", fuzz.Steps[save].If)
 	}
 }
 
@@ -399,13 +401,24 @@ func TestTheVMJobRunsOnMainOnly(t *testing.T) {
 	}
 }
 
-// Every job has a name a person reads in the list of checks: words, not the job's id or the levels of the plan (decided by the
-// maintainer on 2026-12-28), and no two jobs of a workflow share one.
+// Every workflow and every job has a name a person reads in the list of checks: words, not the file's or the job's id or the levels of
+// the plan (decided by the maintainer on 2026-12-28), and no two workflows and no two jobs of a workflow share one.
 func TestEveryJobHasAReadableName(t *testing.T) {
-	jargon := regexp.MustCompile(`(?i)\blevel ?[0-9]|testbed|\(level|^[a-z0-9-]+$`)
+	jargon := regexp.MustCompile(`(?i:\blevel ?[0-9]|testbed|\(level|^ci$)|^[a-z0-9-]+$`)
+	workflows := map[string]string{}
 	for _, file := range workflowFiles {
+		w := parseWorkflow(t, file)
+		switch {
+		case w.Name == "":
+			t.Errorf("%s has no name", file)
+		case jargon.MatchString(w.Name):
+			t.Errorf("%s is named %q", file, w.Name)
+		case workflows[w.Name] != "":
+			t.Errorf("%s and %s are both named %q", workflows[w.Name], file, w.Name)
+		}
+		workflows[w.Name] = file
 		seen := map[string]string{}
-		for id, j := range parseWorkflow(t, file).Jobs {
+		for id, j := range w.Jobs {
 			switch {
 			case j.Name == "":
 				t.Errorf("%s: the job %s has no name", file, id)
@@ -415,6 +428,26 @@ func TestEveryJobHasAReadableName(t *testing.T) {
 				t.Errorf("%s: the jobs %s and %s are both named %q", file, seen[j.Name], id, j.Name)
 			}
 			seen[j.Name] = id
+		}
+	}
+}
+
+// GitHub drops a cache that nobody read for 7 days, and the scheduled Weekly starts hours late: the nightly job fuzz-corpus reads the
+// corpus of the weekly fuzz job every night, with the fuzz job's own key and restore key, so that a late week does not start from the seeds.
+func TestTheNightlyJobKeepsTheFuzzCorpus(t *testing.T) {
+	keep, ok := parseWorkflow(t, "nightly.yml").Jobs["fuzz-corpus"]
+	if !ok {
+		t.Fatal("nightly.yml has no job fuzz-corpus")
+	}
+	fuzz := parseWorkflow(t, "weekly.yml").Jobs["fuzz"]
+	restore := func(j job) map[string]any {
+		t.Helper()
+		return j.Steps[stepIndex(t, j, "that restores the corpus", func(s step) bool { return strings.HasPrefix(s.Uses, "actions/cache/restore@") })].With
+	}
+	k, f := restore(keep), restore(fuzz)
+	for _, field := range []string{"path", "restore-keys"} {
+		if k[field] == nil || k[field] != f[field] {
+			t.Errorf("the job fuzz-corpus restores %s %v, the fuzz job %v", field, k[field], f[field])
 		}
 	}
 }

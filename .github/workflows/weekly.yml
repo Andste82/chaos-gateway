@@ -27,9 +27,8 @@ jobs:
   # where the last one stopped and does not start from the seeds again; it is saved after a failed run too, and a change of a fuzz test
   # (its arguments are what a corpus entry holds) starts a new one. The 345 minutes are the seven targets of 45 minutes (observed with six:
   # 271, so about 317 with seven); the 45 minutes per target stay, the limit of the job goes up by 15 (the limit of GitHub is 360).
-  # GitHub removes a cache nobody read for 7 days: the corpus is saved at the end of a run and read at the start of the next, about 6 days
-  # and 18 hours later, so a run that is missed or delayed by more than some hours starts from the seeds again (and so it does when the
-  # cache of the repository is full and the corpus is the oldest entry).
+  # GitHub removes a cache nobody read for 7 days, and the scheduled runs start hours late, so the nightly job fuzz-corpus reads the corpus
+  # every night (nightly.yml); it is still lost when the cache of the repository is full and the corpus is its oldest entry.
   fuzz:
     name: Long fuzzing
     runs-on: ubuntu-24.04

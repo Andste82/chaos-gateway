@@ -7,7 +7,7 @@ name: Release image
 #   release    a pushed tag v* pushes :<version> (v1.2.3 gives 1.2.3, 1.2 and 1) and, if it is the highest release version,
 #              :latest, and attaches the files of the deployment to the release of the tag; a tag with a pre-release
 #              part (v1.0.0-rc.1) pushes only :<version> and makes a pre-release of the GitHub release. The tag must be a
-#              version on the history of main (deploy/release-check.sh) and the CI workflow must have passed on its commit;
+#              version on the history of main (deploy/release-check.sh) and the Tests workflow (ci.yml) must have passed on its commit, in a run of main;
 #              nothing is built before that is checked
 #
 # The image is the whole gateway: chaosgw and chaosctl, the tools of the containers, Kea, BIRD, the
@@ -67,8 +67,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: deploy/release-check.sh "$GITHUB_REF_NAME"
 
-      # a release is a commit that passed CI: a tag on a commit with no successful run of ci.yml (a red one, one still running, or one that
-      # was cancelled) publishes nothing. When the run of that commit was cancelled (a newer commit of main does that while the run waits
+      # a release is a commit that passed CI: a tag on a commit with no successful run of ci.yml on main (a red one, one still running, or one
+      # that was cancelled) publishes nothing. Only a run of a push counts (--event push, and ci.yml runs on pushes to main only): the run of a
+      # pull request has no kernel tests in the VM, and its head can be the commit of main when a branch is pushed to main as it is. When the run of that commit was cancelled (a newer commit of main does that while the run waits
       # in the queue of main, ci.yml), open it in Actions > Tests and re-run all its jobs, then re-run this workflow.
       - name: Check that CI passed on the commit
         if: startsWith(github.ref, 'refs/tags/')
@@ -76,9 +77,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)
+          passed=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --status success --json databaseId --jq length)
           if [ "${passed:-0}" -eq 0 ]; then
-            echo "::error::the CI workflow has no successful run for $GITHUB_SHA: wait for it, or re-run it if it was cancelled or failed by chance"
+            echo "::error::the Tests workflow (ci.yml) has no successful run on main for $GITHUB_SHA: wait for it, or re-run it if it was cancelled or failed by chance"
             exit 1
           fi
 

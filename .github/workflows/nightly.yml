@@ -2,7 +2,7 @@ name: Nightly tests
 
 # Every night on main (decided by the maintainer on 2026-12-28): the known vulnerabilities, which change without a commit, and the tests of a
 # whole installation that are too long for every commit (level 2 on clean Ubuntu hosts, the update from the last release, the way back of
-# the release data, the kernel matrix). The long fuzzing and the emulated runs are weekly.yml's.
+# the release data, the kernel matrix). The long fuzzing and the emulated runs are weekly.yml's; the night only keeps the fuzz corpus.
 
 on:
   schedule:
@@ -29,6 +29,21 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make vuln
+
+  # The corpus of the weekly fuzz job (weekly.yml) is read every night: GitHub drops a cache that nobody read for 7 days, the corpus is saved
+  # at the end of a weekly run and read at the start of the next, and the scheduled runs start hours late (the Weekly of 2026-12-06 began at
+  # 12:13, the next at 18:01), so without this a late week would start from the seeds. The key and the restore key are the fuzz job's.
+  fuzz-corpus:
+    name: Keep the fuzz corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build/fuzz
+          key: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ hashFiles('internal/executor/fuzz*_test.go', 'internal/capture/fuzz_test.go', 'internal/ntpserver/fuzz_test.go') }}-
 
   # The way back from an upgrade, with the real code of the last release (issue #179, plan D41, docs/development.md "Upgrades and schema
   # versions"): tools/releasedata/check-downgrade.sh builds chaosgw of the newest release that has release data from its tag, upgrades

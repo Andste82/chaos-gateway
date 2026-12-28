@@ -3361,7 +3361,7 @@ Major items: P7-AUDIT-01, P7-AUDIT-02, P7-AUDIT-11, P7-AUDIT-27, P7-AUDIT-28, P7
 | P7-AUDIT-67 | cross | minor | The budget of the VM job is thin (152 of 180 minutes), only 3 jobs have a `timeout-minutes` | fixed: PR #137: every job has one, chosen from the observed maxima |
 | P7-AUDIT-68 | cross | minor | The third-party actions of the release job are pinned by tag only | fixed: PR #137: pinned by commit in `image.yml` |
 | P7-AUDIT-69 | cross | minor | Nothing in the release procedure makes the package public | fixed differently: PR #134: `docs/release.md` says it; the setting in GitHub is the maintainer's |
-| P7-AUDIT-70 | cross | minor | Fuzz crashers are uploaded as public artifacts before triage | accepted: the repository is public and a crasher is a reproducer for the privileged interface: the maintainer triages a failed nightly fuzz run before anyone else fetches the artifact (see the remaining points) |
+| P7-AUDIT-70 | cross | minor | Fuzz crashers are uploaded as public artifacts before triage | accepted: the repository is public and a crasher is a reproducer for the privileged interface: the maintainer triages a failed fuzz run (weekly since 2026-12-28, `weekly.yml`; nightly before) before anyone else fetches the artifact (see the remaining points) |
 
 ### Phase 7 audit: what only a run on the real thing can prove
 
@@ -3382,7 +3382,7 @@ These fixes are tested at level 0 and wait for a run that is not available on th
 - The weekly emulated level 1b jobs are red, for three tests that have nothing to do with Phase 7: P7-CI-01.
 - Level 1 failed once for a probe namespace that no test of its own owns (`cgp-3a1f7c52`), probably made by a test of another package running at the same time; the level 1 job runs the packages one at a time since PR #142: P7-CI-02.
 - The reviewers' scratch tests were not kept; the fix tests are the ones listed above.
-- Fuzz crashers of the nightly job are public artifacts of a public repository (P7-AUDIT-70, accepted): triage a failed nightly fuzz run before anyone fetches its artifact.
+- Fuzz crashers of the fuzz job (weekly since 2026-12-28, `weekly.yml`; nightly before) are public artifacts of a public repository (P7-AUDIT-70, accepted): triage a failed fuzz run before anyone fetches its artifact.
 
 ## Phase 7 open items
 

@@ -31,15 +31,19 @@ while True:
 
 // markProbe is the test's own table: counters of the packets of the connections from src by the fault mark
 // (id and direction, MarkMask) they leave the prerouting hook with; "first" counts the first packet of a
-// connection (ct state new) with the download mark.
+// connection (ct state new) with the download mark, and "anyup" every packet with the upload mark, of any
+// source: a global fault also marks what the fresh namespaces of the bed send by themselves (IPv6 router
+// solicitations and MLD reports), at any time in their first seconds.
 func markProbe(src string, up, down uint32) string {
 	return fmt.Sprintf(`table inet m35b {
 	counter first {}
 	counter down {}
 	counter up {}
 	counter other {}
+	counter anyup {}
 	chain probe {
 		type filter hook prerouting priority 10; policy accept;
+		meta mark & 0x%[4]x == 0x%[2]x counter name "anyup"
 		ct original ip saddr %[1]s ct state new meta mark & 0x%[4]x == 0x%[3]x counter name "first"
 		ct original ip saddr %[1]s meta mark & 0x%[4]x == 0x%[3]x counter name "down" accept
 		ct original ip saddr %[1]s meta mark & 0x%[4]x == 0x%[2]x counter name "up" accept
@@ -98,23 +102,6 @@ func (b *accessBed) applyWith(mod func(*Input)) *Target {
 	return tg
 }
 
-// settled reads two counters of the gateway once they keep still for 500 ms (up to 10 s): the echo server of the
-// device closes a connection only when Python collects its socket, so the FIN of a connection an earlier step
-// made can cross the hook at any time, and a global fault counts it as an upload of the device.
-func (b *accessBed) settled(x, y string) (int, int) {
-	b.t.Helper()
-	a, c := b.counter(x), b.counter(y)
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); {
-		time.Sleep(500 * time.Millisecond)
-		na, nc := b.counter(x), b.counter(y)
-		if na == a && nc == c {
-			break
-		}
-		a, c = na, nc
-	}
-	return a, c
-}
-
 // sendDatagram sends one UDP datagram from ns and expects no answer.
 func sendDatagram(t *testing.T, b *accessBed, from string, ip string, port int) {
 	t.Helper()
@@ -146,14 +133,15 @@ func TestAFaultOfTheTargetMarksAForwardedConnectionFromItsFirstPacketOnTheRealKe
 			tg := b.apply()
 			f := faultOf(t, tg, o.Id.String(), "")
 			b.probe("203.0.113.10", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
-			downBefore, upBefore := b.settled(f.CounterDown, f.CounterUp)
+			downBefore, upBefore := b.counter(f.CounterDown), b.counter(f.CounterUp)
 
 			sendDatagram(t, b, "srv", "203.0.113.1", 5454)
 			if n := b.probeCounter("first"); n != 1 {
 				t.Errorf("the first packet of the forwarded datagram has the download mark %d times, want 1 (other marks: %d)", n, b.probeCounter("other"))
 			}
-			if d, u := b.counter(f.CounterDown)-downBefore, b.counter(f.CounterUp)-upBefore; d != 1 || u != 0 {
-				t.Errorf("the fault counted the forwarded datagram %d times as download and %d as upload, want 1 and 0", d, u)
+			// what else the fault counted as upload meanwhile has the upload mark: the datagram is not among it
+			if d, u, stray := b.counter(f.CounterDown)-downBefore, b.counter(f.CounterUp)-upBefore, b.probeCounter("anyup"); d != 1 || u != stray {
+				t.Errorf("the fault counted the forwarded datagram %d times as download and %d as upload, want 1 and %d (the other packets with the upload mark)", d, u, stray)
 			}
 
 			b.probe("203.0.113.10", MarkOf(f.ID, Upload), MarkOf(f.ID, Download))
